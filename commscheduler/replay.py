@@ -135,7 +135,7 @@ def replay_plan(
         rows = arithmetic.prepare(rows)
     origins, stats = _origin_layout(plan)
     layout = _execution_layout(plan)
-    input_ids, state_size, input_spans = layout[4], layout[5], layout[7]
+    input_ids, state_size, input_spans = layout[4], layout[5], layout[6]
     if width == 1 and arithmetic is None:
         states = [None] * state_size
         for (start, stop), row in zip(input_spans, rows, strict=True):

@@ -169,8 +169,10 @@ def _execution_layout(plan):
         rounds.append(tuple(compiled))
         fast_rounds.append((tuple(transfers), tuple(reductions)))
     outputs = []
+    output_rows = []
     for rank, row in enumerate(plan.outputs):
         ids = tuple(identify(rank, index) for index in row)
+        output_rows.append(ids)
         if not ids:
             outputs.append(None)
         elif len(ids) == 1:
@@ -186,6 +188,21 @@ def _execution_layout(plan):
         if not any(reductions for _, reductions in fast_rounds)
         else None
     )
+    flat_outputs = None
+    if flat_transfers is not None:
+        roots = list(range(next_id))
+        for source_id, target_id in flat_transfers:
+            roots[target_id] = roots[source_id]
+        flat_view = []
+        for ids in output_rows:
+            row = tuple(roots[index] for index in ids)
+            if not row:
+                flat_view.append(None)
+            elif len(row) == 1:
+                flat_view.append(row[0])
+            else:
+                flat_view.append(itemgetter(*row))
+        flat_outputs = tuple(flat_view)
     cached = (
         tuple(rounds),
         tuple(group.name for group in plan.topology.capacity_groups),
@@ -193,9 +210,9 @@ def _execution_layout(plan):
         tuple(outputs),
         input_ids,
         next_id,
-        flat_transfers,
         input_spans,
         binary_reductions,
+        flat_outputs,
     )
     object.__setattr__(plan, "_execution_layout", cached)
     return cached
@@ -325,18 +342,35 @@ def _execute(plan, state, combine, *, record_round=None):
 
 
 def _execute_validated(plan, states, combine, width):
-    _, _, rounds, outputs, _, _, flat_transfers, _, all_binary = _execution_layout(plan)
+    _, _, rounds, outputs, _, _, _, _, flat_outputs = _execution_layout(plan)
     # Validation rejects overwrites and ensures every source exists before its
     # round, so validated plans can write directly without a pending snapshot.
-    if flat_transfers is not None:
-        for source_id, target_id in flat_transfers:
+    if flat_outputs is not None:
+        result = []
+        append = result.append
+        if width == 1:
+            first = itemgetter(0)
+            for getter in flat_outputs:
+                if getter is None:
+                    append(())
+                elif type(getter) is int:
+                    append(states[getter])
+                else:
+                    append(tuple(map(first, getter(states))))
+            return tuple(result)
+        for getter in flat_outputs:
+            if getter is None:
+                append(())
+            elif type(getter) is int:
+                append(states[getter])
+            else:
+                append(tuple(chain.from_iterable(getter(states))))
+        return tuple(result)
+    for transfers, reductions in rounds:
+        for source_id, target_id in transfers:
             states[target_id] = states[source_id]
-    else:
-        for transfers, reductions in rounds:
-            for source_id, target_id in transfers:
-                states[target_id] = states[source_id]
-            for source_ids, target_id in reductions:
-                states[target_id] = combine([states[key] for key in source_ids])
+        for source_ids, target_id in reductions:
+            states[target_id] = combine([states[key] for key in source_ids])
     if width == 1:
         first = itemgetter(0)
         result = []
@@ -362,11 +396,21 @@ def _execute_validated(plan, states, combine, width):
 
 
 def _execute_validated_scalars(plan, states, combine):
-    _, _, rounds, outputs, _, _, flat_transfers, _, all_binary = _execution_layout(plan)
-    if flat_transfers is not None:
-        for source_id, target_id in flat_transfers:
-            states[target_id] = states[source_id]
-    elif combine is _numeric_sum and all_binary:
+    _, _, rounds, outputs, _, _, _, all_binary, flat_outputs = (
+        _execution_layout(plan)
+    )
+    if flat_outputs is not None:
+        result = []
+        append = result.append
+        for getter in flat_outputs:
+            if getter is None:
+                append(())
+            elif type(getter) is int:
+                append((states[getter],))
+            else:
+                append(getter(states))
+        return tuple(result)
+    if combine is _numeric_sum and all_binary:
         for transfers, reductions in rounds:
             for source_id, target_id in transfers:
                 states[target_id] = states[source_id]
