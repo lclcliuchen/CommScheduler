@@ -280,14 +280,17 @@ class Reduce:
 
     def __post_init__(self):
         sources = tuple(self.sources)
-        if not isinstance(self.target, Slot) or any(
-            not isinstance(src, Slot) for src in sources
-        ):
+        target = self.target
+        if not isinstance(target, Slot):
             raise ValueError("reduction operands must be Slot records")
+        for source in sources:
+            if not isinstance(source, Slot):
+                raise ValueError("reduction operands must be Slot records")
         if len(sources) < 2 or len(set(sources)) != len(sources):
             raise ValueError("reductions require at least two distinct source slots")
-        if any(source.rank != self.target.rank for source in sources):
-            raise ValueError("reductions are local to one rank")
+        for source in sources:
+            if source.rank != target.rank:
+                raise ValueError("reductions are local to one rank")
         object.__setattr__(self, "sources", sources)
 
 

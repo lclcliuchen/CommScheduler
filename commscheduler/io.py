@@ -142,10 +142,11 @@ def _cached_slot(rank, index):
 
 
 def _read_slot(value):
-    pair = _array(value, "slot")
-    if len(pair) != 2:
+    if not isinstance(value, list):
+        raise ValueError("slot must be an array")
+    if len(value) != 2:
         raise ValueError("a slot must contain its rank and index")
-    rank, index = pair
+    rank, index = value
     if type(rank) is int and type(index) is int:
         return _cached_slot(rank, index)
     return Slot(rank, index)
@@ -202,14 +203,16 @@ def _read_operation(value):
         raise ValueError("operation must be an object")
     kind = value.get("kind")
     if kind == "transfer":
-        op = _record(value, "transfer", ("kind", "target", "source"))
-        return Transfer(_read_slot(op["source"]), _read_slot(op["target"]))
+        if len(value) != 3 or "source" not in value or "target" not in value:
+            _record(value, "transfer", ("kind", "target", "source"))
+        return Transfer(_read_slot(value["source"]), _read_slot(value["target"]))
     if kind == "reduce":
-        op = _record(value, "reduce", ("kind", "target", "sources"))
-        sources = tuple(
-            _read_slot(src) for src in _array(op["sources"], "reduction sources")
-        )
-        return Reduce(sources, _read_slot(op["target"]))
+        if len(value) != 3 or "sources" not in value or "target" not in value:
+            _record(value, "reduce", ("kind", "target", "sources"))
+        sources = value["sources"]
+        if not isinstance(sources, list):
+            raise ValueError("reduction sources must be an array")
+        return Reduce(tuple(map(_read_slot, sources)), _read_slot(value["target"]))
     op = _record(value, "operation", ("kind", "target"), ("source", "sources"))
     raise ValueError(f"unknown operation kind {op['kind']!r}")
 
@@ -249,7 +252,7 @@ def read_plan(value):
     topology = read_topology(obj["topology"])
     request = _read_request(obj["request"])
     rounds = tuple(
-        tuple(_read_operation(op) for op in _array(row, "round"))
+        tuple(map(_read_operation, _array(row, "round")))
         for row in _array(obj["rounds"], "rounds")
     )
     outputs = tuple(
