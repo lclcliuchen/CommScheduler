@@ -318,6 +318,16 @@ class Plan:
     _execution_layout: tuple | None = field(
         init=False, default=None, repr=False, compare=False
     )
+    _hash_cache: int | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
+
+    def __hash__(self):
+        cached = self._hash_cache
+        if cached is None:
+            cached = hash((self.topology, self.request, self.rounds, self.outputs))
+            object.__setattr__(self, "_hash_cache", cached)
+        return cached
 
     def __post_init__(self):
         if not isinstance(self.topology, Topology) or not isinstance(
