@@ -371,18 +371,18 @@ def _execute_validated_scalars(plan, states, combine):
             for source_id, target_id in transfers:
                 states[target_id] = states[source_id]
             for source_ids, target_id in reductions:
-                try:
-                    value = sum(
-                        (
-                            states[source_ids[0]],
-                            states[source_ids[1]],
-                        )
-                    )
-                except OverflowError as error:
-                    raise ValueError(
-                        "numeric reduction overflowed; symbolic validation "
-                        "remains available"
-                    ) from error
+                left = states[source_ids[0]]
+                right = states[source_ids[1]]
+                if left or right:
+                    value = left + right
+                else:
+                    try:
+                        value = sum((left, right))
+                    except OverflowError as error:
+                        raise ValueError(
+                            "numeric reduction overflowed; symbolic validation "
+                            "remains available"
+                        ) from error
                 if type(value) is not int and (
                     type(value) is not float or not isfinite(value)
                 ):
