@@ -135,12 +135,11 @@ def replay_plan(
         rows = arithmetic.prepare(rows)
     origins, stats = _origin_layout(plan)
     layout = _execution_layout(plan)
-    input_ids, state_size = layout[4], layout[5]
+    input_ids, state_size, input_spans = layout[4], layout[5], layout[7]
     if width == 1 and arithmetic is None:
         states = [None] * state_size
-        for ids, row in zip(input_ids, rows, strict=True):
-            for key, value in zip(ids, row):
-                states[key] = value
+        for (start, stop), row in zip(input_spans, rows, strict=True):
+            states[start:stop] = row
         values = _execute_validated_scalars(plan, states, _numeric_sum)
         return PlanReplayResult(
             values,

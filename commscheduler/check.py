@@ -101,10 +101,16 @@ def _execution_layout(plan):
             next_id += 1
         return value
 
-    input_ids = tuple(
-        tuple(identify(rank, index) for index in range(count))
-        for rank, count in enumerate(counts)
-    )
+    input_ids = []
+    input_spans = []
+    for rank, count in enumerate(counts):
+        start = next_id
+        input_ids.append(
+            tuple(identify(rank, index) for index in range(count))
+        )
+        input_spans.append((start, next_id))
+    input_ids = tuple(input_ids)
+    input_spans = tuple(input_spans)
     capacity = {
         link.source * ranks + link.target: link.capacity
         for link in plan.topology.links
@@ -189,6 +195,7 @@ def _execution_layout(plan):
         input_ids,
         next_id,
         flat_transfers,
+        input_spans,
     )
     object.__setattr__(plan, "_execution_layout", cached)
     return cached
@@ -196,7 +203,7 @@ def _execution_layout(plan):
 
 def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
-    rounds, group_names, _, _, _, _, _ = _execution_layout(plan)
+    rounds, group_names, _, _, _, _, _, _ = _execution_layout(plan)
     group_peaks = dict.fromkeys(group_names, 0)
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
@@ -318,7 +325,7 @@ def _execute(plan, state, combine, *, record_round=None):
 
 
 def _execute_validated(plan, states, combine, width):
-    _, _, rounds, outputs, _, _, flat_transfers = _execution_layout(plan)
+    _, _, rounds, outputs, _, _, flat_transfers, _ = _execution_layout(plan)
     # Validation rejects overwrites and ensures every source exists before its
     # round, so validated plans can write directly without a pending snapshot.
     if flat_transfers is not None:
@@ -355,7 +362,7 @@ def _execute_validated(plan, states, combine, width):
 
 
 def _execute_validated_scalars(plan, states, combine):
-    _, _, rounds, outputs, _, _, flat_transfers = _execution_layout(plan)
+    _, _, rounds, outputs, _, _, flat_transfers, _ = _execution_layout(plan)
     if flat_transfers is not None:
         for source_id, target_id in flat_transfers:
             states[target_id] = states[source_id]
@@ -364,7 +371,14 @@ def _execute_validated_scalars(plan, states, combine):
             for source_id, target_id in transfers:
                 states[target_id] = states[source_id]
             for source_ids, target_id in reductions:
-                states[target_id] = combine([states[key] for key in source_ids])
+                if len(source_ids) == 2:
+                    states[target_id] = combine(
+                        (states[source_ids[0]], states[source_ids[1]])
+                    )
+                else:
+                    states[target_id] = combine(
+                        [states[key] for key in source_ids]
+                    )
     result = []
     append = result.append
     for getter in outputs:
