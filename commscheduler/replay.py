@@ -56,27 +56,38 @@ def _charge_plan(plan, inputs, width, work):
             + sum(len(group.links) for group in plan.topology.capacity_groups)
             + len(plan.rounds)
         )
-        steps = []
+        transfers = reductions = reduction_sources = 0
         for step in plan.rounds:
-            transfers = reductions = reduction_sources = 0
             for operation in step:
                 if isinstance(operation, Transfer):
                     transfers += 1
                 else:
                     reductions += 1
                     reduction_sources += len(operation.sources)
-            steps.append((transfers, reductions, reduction_sources))
-        profile = (base, outputs, origins, tuple(steps))
-        object.__setattr__(plan, "_charge_profile", profile)
-    base, outputs, origins, steps = profile
-    total_inputs = sum(inputs)
-    work.charge(base + width * (total_inputs + outputs + origins))
-    for transfers, reductions, reduction_sources in steps:
-        work.charge(
-            2 * width * transfers
-            + width * reductions
-            + reduction_sources * (width + total_inputs)
+        profile = (
+            base,
+            outputs,
+            origins,
+            transfers,
+            reductions,
+            reduction_sources,
         )
+        object.__setattr__(plan, "_charge_profile", profile)
+    (
+        base,
+        outputs,
+        origins,
+        transfers,
+        reductions,
+        reduction_sources,
+    ) = profile
+    total_inputs = sum(inputs)
+    work.charge(
+        base
+        + width
+        * (total_inputs + outputs + origins + 2 * transfers + reductions)
+        + reduction_sources * (width + total_inputs)
+    )
 
 
 def replay_plan(
@@ -101,7 +112,13 @@ def replay_plan(
     ranks = plan.topology.ranks
     try:
         work.charge(ranks)
-        counts = tuple(plan.request.input_count(ranks, rank) for rank in range(ranks))
+        cached_slots = plan._input_slots
+        if cached_slots is None:
+            counts = tuple(
+                plan.request.input_count(ranks, rank) for rank in range(ranks)
+            )
+        else:
+            counts = tuple(map(len, cached_slots))
         _charge_plan(plan, counts, width, work)
     except _WorkLimit as error:
         raise ValueError("reference replay exceeds its work budget") from error

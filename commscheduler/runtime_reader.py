@@ -759,7 +759,7 @@ def _input_rows(inputs, expected):
     for rank, (row, count) in enumerate(zip(inputs, expected, strict=True)):
         if not isinstance(row, (list, tuple)) or len(row) != count:
             raise ValueError(f"rank {rank} requires {count} runtime input values")
-        if any(not _finite_number(value) for value in row):
+        if not all(map(_finite_number, row)):
             raise ValueError(
                 f"rank {rank} runtime inputs must contain only finite numbers"
             )
