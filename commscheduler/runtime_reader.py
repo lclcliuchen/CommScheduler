@@ -36,6 +36,7 @@ _MAX_CHANNELS = 32
 _MAX_PEERS = 31
 _MAX_ALGORITHM_ATTRIBUTE_BYTES = 255
 _BUILTINS = {"allreduce", "allgather", "alltoall", "reduce_scatter"}
+_ADDRESS_BUFFER_CODES = {"i": 0, "o": 1, "s": 2, "alias": 3}
 _READ = {"s", "cpy", "re", "rrc", "rrs", "rrcs"}
 _WRITE = {"r", "cpy", "re", "rcs", "rrc", "rrcs"}
 _SEND = {"s", "rcs", "rrs", "rrcs"}
@@ -111,10 +112,18 @@ class _Address:
     buffer: str
     offset: int
     _hash: int = field(init=False, repr=False, compare=False)
+    _key: int = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         object.__setattr__(
             self, "_hash", hash((self.rank, self.buffer, self.offset))
+        )
+        object.__setattr__(
+            self,
+            "_key",
+            (self.rank << 34)
+            | (_ADDRESS_BUFFER_CODES[self.buffer] << 32)
+            | self.offset,
         )
 
     def __hash__(self):
@@ -953,7 +962,7 @@ def _execute_chunks(program, rows, request, combine):
     starts = tuple(accumulate(stats.input_chunks, initial=0))
     input_addresses, output_addresses = _layout_addresses(program)
     memory = {
-        address: (value, 1 << (starts[rank] + offset))
+        address._key: (value, 1 << (starts[rank] + offset))
         for rank, (addresses, row) in enumerate(
             zip(input_addresses, rows, strict=True)
         )
@@ -992,7 +1001,8 @@ def _execute_chunks(program, rows, request, combine):
         result = payloads.pop(action.sender) if action.sender is not None else None
         if action.source is not None:
             address = action.source
-            if address not in memory:
+            address_key = address._key
+            if address_key not in memory:
                 location = action.location
                 raise ValueError(
                     f"rank {location[0]} block {location[1]} step {location[2]} reads an uninitialized buffer chunk"
@@ -1004,16 +1014,17 @@ def _execute_chunks(program, rows, request, combine):
                 or (mutates_inputs and address.buffer == "i")
                 else after
             )
-            if writers.get(address, 0) & ~preceding:
+            if writers.get(address_key, 0) & ~preceding:
                 location = action.location
                 raise ValueError(
                     f"rank {location[0]} block {location[1]} step {location[2]} reads a buffer chunk without ordering its writer"
                 )
-            readers[address] |= here
-            source = memory[address]
+            readers[address_key] |= here
+            source = memory[address_key]
             if action.kind == "re":
                 address = action.target
-                if address not in memory:
+                address_key = address._key
+                if address_key not in memory:
                     location = action.location
                     raise ValueError(
                         f"rank {location[0]} block {location[1]} step {location[2]} reads an uninitialized buffer chunk"
@@ -1025,13 +1036,13 @@ def _execute_chunks(program, rows, request, combine):
                     or (mutates_inputs and address.buffer == "i")
                     else after
                 )
-                if writers.get(address, 0) & ~preceding:
+                if writers.get(address_key, 0) & ~preceding:
                     location = action.location
                     raise ValueError(
                         f"rank {location[0]} block {location[1]} step {location[2]} reads a buffer chunk without ordering its writer"
                     )
-                readers[address] |= here
-                result = memory[address]
+                readers[address_key] |= here
+                result = memory[address_key]
             if result is None:
                 result = source
             else:
@@ -1046,6 +1057,7 @@ def _execute_chunks(program, rows, request, combine):
             payloads[index] = result
         if action.target is not None:
             target = action.target
+            target_key = target._key
             preceding = (
                 after_alias
                 if batch_profiles
@@ -1053,13 +1065,15 @@ def _execute_chunks(program, rows, request, combine):
                 or (mutates_inputs and target.buffer == "i")
                 else after
             )
-            if (writers.get(target, 0) | readers[target]) & ~(preceding | here):
+            if (writers.get(target_key, 0) | readers[target_key]) & ~(
+                preceding | here
+            ):
                 location = action.location
                 raise ValueError(
                     f"rank {location[0]} block {location[1]} step {location[2]} writes a buffer chunk without ordering its prior accesses"
                 )
             if mutates_inputs and target.buffer == "i":
-                previous = memory[target][1]
+                previous = memory[target_key][1]
                 origins = result[1]
                 if custom_accumulators is not None:
                     permitted = custom_accumulators[Slot(target.rank, target.offset)]
@@ -1077,9 +1091,9 @@ def _execute_chunks(program, rows, request, combine):
                     raise ValueError(
                         f"rank {location[0]} block {location[1]} step {location[2]} must preserve the original input column of the updated ReduceScatter slot"
                     )
-            memory[target] = result
-            writers[target] = here
-            readers[target] = 0
+            memory[target_key] = result
+            writers[target_key] = here
+            readers[target_key] = 0
 
     expected_origins, expected_bits = _expected_output_layout(
         program, request, starts
@@ -1090,12 +1104,12 @@ def _execute_chunks(program, rows, request, combine):
         addresses = output_addresses[rank]
         bits_row = expected_bits[rank]
         for offset in range(count):
-            address = addresses[offset]
-            if address not in memory:
+            address_key = addresses[offset]._key
+            if address_key not in memory:
                 raise ValueError(
                     f"rank {rank} runtime output {offset} is uninitialized"
                 )
-            value, origins = memory[address]
+            value, origins = memory[address_key]
             if origins != bits_row[offset]:
                 raise ValueError(
                     f"rank {rank} runtime output {offset} has incorrect collective provenance"
