@@ -172,6 +172,15 @@ def _execution_layout(plan):
             outputs.append(ids[0])
         else:
             outputs.append(itemgetter(*ids))
+    flat_transfers = (
+        tuple(
+            pair
+            for transfers, _ in fast_rounds
+            for pair in transfers
+        )
+        if not any(reductions for _, reductions in fast_rounds)
+        else None
+    )
     cached = (
         tuple(rounds),
         tuple(group.name for group in plan.topology.capacity_groups),
@@ -179,6 +188,7 @@ def _execution_layout(plan):
         tuple(outputs),
         input_ids,
         next_id,
+        flat_transfers,
     )
     object.__setattr__(plan, "_execution_layout", cached)
     return cached
@@ -186,7 +196,7 @@ def _execution_layout(plan):
 
 def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
-    rounds, group_names, _, _, _, _ = _execution_layout(plan)
+    rounds, group_names, _, _, _, _, _ = _execution_layout(plan)
     group_peaks = dict.fromkeys(group_names, 0)
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
@@ -308,14 +318,18 @@ def _execute(plan, state, combine, *, record_round=None):
 
 
 def _execute_validated(plan, states, combine, width):
-    _, _, rounds, outputs, _, _ = _execution_layout(plan)
+    _, _, rounds, outputs, _, _, flat_transfers = _execution_layout(plan)
     # Validation rejects overwrites and ensures every source exists before its
     # round, so validated plans can write directly without a pending snapshot.
-    for transfers, reductions in rounds:
-        for source_id, target_id in transfers:
+    if flat_transfers is not None:
+        for source_id, target_id in flat_transfers:
             states[target_id] = states[source_id]
-        for source_ids, target_id in reductions:
-            states[target_id] = combine([states[key] for key in source_ids])
+    else:
+        for transfers, reductions in rounds:
+            for source_id, target_id in transfers:
+                states[target_id] = states[source_id]
+            for source_ids, target_id in reductions:
+                states[target_id] = combine([states[key] for key in source_ids])
     if width == 1:
         first = itemgetter(0)
         result = []
@@ -341,12 +355,16 @@ def _execute_validated(plan, states, combine, width):
 
 
 def _execute_validated_scalars(plan, states, combine):
-    _, _, rounds, outputs, _, _ = _execution_layout(plan)
-    for transfers, reductions in rounds:
-        for source_id, target_id in transfers:
+    _, _, rounds, outputs, _, _, flat_transfers = _execution_layout(plan)
+    if flat_transfers is not None:
+        for source_id, target_id in flat_transfers:
             states[target_id] = states[source_id]
-        for source_ids, target_id in reductions:
-            states[target_id] = combine([states[key] for key in source_ids])
+    else:
+        for transfers, reductions in rounds:
+            for source_id, target_id in transfers:
+                states[target_id] = states[source_id]
+            for source_ids, target_id in reductions:
+                states[target_id] = combine([states[key] for key in source_ids])
     result = []
     append = result.append
     for getter in outputs:
