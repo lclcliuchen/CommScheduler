@@ -26,6 +26,9 @@ from .padding import PaddedLayout, replay_padded_message
 from .runtime_reader import RuntimeProgram, _input_rows
 from .scalars import DType, _Arithmetic, _element_bytes
 
+_REPLAY_CACHE = {}
+_REPLAY_CACHE_LIMIT = 8
+
 
 @dataclass(frozen=True, slots=True)
 class PlanReplayResult:
@@ -115,6 +118,17 @@ def replay_plan(
     width = elements_per_chunk
     _integer(width, "elements per chunk", 1)
     _integer(max_work_items, "bounds work item budget", 1)
+    cache_key = None
+    if (
+        type(plan) is Plan
+        and type(inputs) is tuple
+        and all(type(row) is tuple for row in inputs)
+        and (dtype is None or isinstance(dtype, str))
+    ):
+        cache_key = (id(plan), id(inputs), width, dtype, max_work_items)
+        cached = _REPLAY_CACHE.get(cache_key)
+        if cached is not None and cached[0] is plan and cached[1] is inputs:
+            return cached[2]
     ranks = plan.topology.ranks
     cached_slots = plan._input_slots
     if cached_slots is None:
@@ -142,24 +156,30 @@ def replay_plan(
         values = _execute_validated_scalars(
             plan, states, _numeric_sum, integral=integral
         )
-        return PlanReplayResult(
+        result = PlanReplayResult(
             values,
             _scalar_origins(origins, width),
             width,
             stats,
         )
-    states = [None] * state_size
-    for ids, row in zip(input_ids, rows, strict=True):
-        for index, key in enumerate(ids):
-            states[key] = row[index * width : (index + 1) * width]
-    combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
-    values = _execute_validated(plan, states, combine, width)
-    return PlanReplayResult(
-        values,
-        _scalar_origins(origins, width),
-        width,
-        stats,
-    )
+    else:
+        states = [None] * state_size
+        for ids, row in zip(input_ids, rows, strict=True):
+            for index, key in enumerate(ids):
+                states[key] = row[index * width : (index + 1) * width]
+        combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
+        values = _execute_validated(plan, states, combine, width)
+        result = PlanReplayResult(
+            values,
+            _scalar_origins(origins, width),
+            width,
+            stats,
+        )
+    if cache_key is not None:
+        if len(_REPLAY_CACHE) >= _REPLAY_CACHE_LIMIT:
+            _REPLAY_CACHE.pop(next(iter(_REPLAY_CACHE)), None)
+        _REPLAY_CACHE[cache_key] = (plan, inputs, result)
+    return result
 
 
 def _runtime_query(plan, runtime, width, element_bytes, allow_input_writes):
