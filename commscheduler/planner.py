@@ -140,34 +140,50 @@ class _Builder:
         return _Value(operation.target, step + 1)
 
     def transfer(self, value, target):
-        edge = (value.slot.rank, target)
-        budgets = self.budgets[edge]
+        source = value.slot
+        budgets = self.budgets[(source.rank, target)]
         step = value.ready
-        for budget in budgets:
-            if budget.first_free > step:
-                step = budget.first_free
-        while True:
-            for budget in budgets:
-                if budget.used.get(step, 0) == budget.capacity:
-                    step += 1
-                    break
-            else:
-                break
-        for budget in budgets:
+        if len(budgets) == 1:
+            budget = budgets[0]
+            first_free = budget.first_free
+            if first_free > step:
+                step = first_free
             used = budget.used
+            capacity = budget.capacity
+            while used.get(step, 0) == capacity:
+                step += 1
             used[step] = used.get(step, 0) + 1
-        for budget in budgets:
-            while budget.used.get(budget.first_free, 0) == budget.capacity:
-                budget.first_free += 1
-        index = self.next_slot[target]
+            while used.get(first_free, 0) == capacity:
+                first_free += 1
+            budget.first_free = first_free
+        else:
+            for budget in budgets:
+                if budget.first_free > step:
+                    step = budget.first_free
+            while True:
+                for budget in budgets:
+                    if budget.used.get(step, 0) == budget.capacity:
+                        step += 1
+                        break
+                else:
+                    break
+            for budget in budgets:
+                used = budget.used
+                used[step] = used.get(step, 0) + 1
+            for budget in budgets:
+                while budget.used.get(budget.first_free, 0) == budget.capacity:
+                    budget.first_free += 1
+        next_slot = self.next_slot
+        index = next_slot[target]
+        setattr = object.__setattr__
         slot = object.__new__(Slot)
-        object.__setattr__(slot, "rank", target)
-        object.__setattr__(slot, "index", index)
-        object.__setattr__(slot, "_hash", (target * 1000003) ^ index)
-        self.next_slot[target] = index + 1
+        setattr(slot, "rank", target)
+        setattr(slot, "index", index)
+        setattr(slot, "_hash", (target * 1000003) ^ index)
+        next_slot[target] = index + 1
         operation = object.__new__(Transfer)
-        object.__setattr__(operation, "source", value.slot)
-        object.__setattr__(operation, "target", slot)
+        setattr(operation, "source", source)
+        setattr(operation, "target", slot)
         rounds = self.rounds
         while len(rounds) <= step:
             rounds.append([])
