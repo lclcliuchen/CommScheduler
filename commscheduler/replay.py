@@ -10,6 +10,7 @@ from .check import (
     PlanStats,
     _execute_validated,
     _execute_validated_scalars,
+    _execution_layout,
     _numeric_sum,
     _origin_layout,
 )
@@ -132,12 +133,14 @@ def replay_plan(
     arithmetic = _Arithmetic(dtype) if dtype is not None else None
     if arithmetic is not None:
         rows = arithmetic.prepare(rows)
+    origins, stats = _origin_layout(plan)
+    layout = _execution_layout(plan)
+    input_ids, state_size = layout[4], layout[5]
     if width == 1 and arithmetic is None:
-        states = [
-            {index: row[index] for index in range(count)}
-            for row, count in zip(rows, counts, strict=True)
-        ]
-        origins, stats = _origin_layout(plan)
+        states = [None] * state_size
+        for ids, row in zip(input_ids, rows, strict=True):
+            for key, value in zip(ids, row):
+                states[key] = value
         values = _execute_validated_scalars(plan, states, _numeric_sum)
         return PlanReplayResult(
             values,
@@ -145,14 +148,10 @@ def replay_plan(
             width,
             stats,
         )
-    states = [
-        {
-            index: row[index * width : (index + 1) * width]
-            for index in range(count)
-        }
-        for row, count in zip(rows, counts, strict=True)
-    ]
-    origins, stats = _origin_layout(plan)
+    states = [None] * state_size
+    for ids, row in zip(input_ids, rows, strict=True):
+        for index, key in enumerate(ids):
+            states[key] = row[index * width : (index + 1) * width]
     combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
     values = _execute_validated(plan, states, combine, width)
     return PlanReplayResult(

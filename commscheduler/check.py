@@ -86,6 +86,25 @@ def _execution_layout(plan):
     if cached is not None:
         return cached
     ranks = plan.topology.ranks
+    counts = tuple(
+        plan.request.input_count(ranks, rank) for rank in range(ranks)
+    )
+    slot_ids = {}
+    next_id = 0
+
+    def identify(rank, index):
+        nonlocal next_id
+        key = (rank, index)
+        value = slot_ids.get(key)
+        if value is None:
+            value = slot_ids[key] = next_id
+            next_id += 1
+        return value
+
+    input_ids = tuple(
+        tuple(identify(rank, index) for index in range(count))
+        for rank, count in enumerate(counts)
+    )
     capacity = {
         link.source * ranks + link.target: link.capacity
         for link in plan.topology.links
@@ -110,8 +129,10 @@ def _execution_layout(plan):
         reductions = []
         for operation in operations:
             target = operation.target
+            target_id = identify(target.rank, target.index)
             if isinstance(operation, Transfer):
                 source = operation.source
+                source_id = identify(source.rank, source.index)
                 edge = source.rank * ranks + target.rank
                 compiled.append(
                     (
@@ -125,30 +146,39 @@ def _execution_layout(plan):
                         groups_by_link.get(edge, ()),
                     )
                 )
-                transfers.append(
-                    (source.rank, source.index, target.rank, target.index)
-                )
+                transfers.append((source_id, target_id))
             else:
                 sources = tuple(
                     (source.rank, source.index) for source in operation.sources
                 )
                 compiled.append((1, target.rank, target.index, sources))
-                reductions.append((sources, target.rank, target.index))
+                reductions.append(
+                    (
+                        tuple(
+                            identify(source.rank, source.index)
+                            for source in operation.sources
+                        ),
+                        target_id,
+                    )
+                )
         rounds.append(tuple(compiled))
         fast_rounds.append((tuple(transfers), tuple(reductions)))
     outputs = []
-    for row in plan.outputs:
-        if not row:
+    for rank, row in enumerate(plan.outputs):
+        ids = tuple(identify(rank, index) for index in row)
+        if not ids:
             outputs.append(None)
-        elif len(row) == 1:
-            outputs.append(row[0])
+        elif len(ids) == 1:
+            outputs.append(ids[0])
         else:
-            outputs.append(itemgetter(*row))
+            outputs.append(itemgetter(*ids))
     cached = (
         tuple(rounds),
         tuple(group.name for group in plan.topology.capacity_groups),
         tuple(fast_rounds),
         tuple(outputs),
+        input_ids,
+        next_id,
     )
     object.__setattr__(plan, "_execution_layout", cached)
     return cached
@@ -156,7 +186,7 @@ def _execution_layout(plan):
 
 def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
-    rounds, group_names, _, _ = _execution_layout(plan)
+    rounds, group_names, _, _, _, _ = _execution_layout(plan)
     group_peaks = dict.fromkeys(group_names, 0)
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
@@ -278,58 +308,54 @@ def _execute(plan, state, combine, *, record_round=None):
 
 
 def _execute_validated(plan, states, combine, width):
-    _, _, rounds, outputs = _execution_layout(plan)
+    _, _, rounds, outputs, _, _ = _execution_layout(plan)
     # Validation rejects overwrites and ensures every source exists before its
     # round, so validated plans can write directly without a pending snapshot.
     for transfers, reductions in rounds:
-        for source_rank, source_index, target_rank, target_index in transfers:
-            states[target_rank][target_index] = states[source_rank][source_index]
-        for sources, target_rank, target_index in reductions:
-            states[target_rank][target_index] = combine(
-                [states[rank][index] for rank, index in sources]
-            )
+        for source_id, target_id in transfers:
+            states[target_id] = states[source_id]
+        for source_ids, target_id in reductions:
+            states[target_id] = combine([states[key] for key in source_ids])
     if width == 1:
         first = itemgetter(0)
         result = []
         append = result.append
-        for rank, getter in enumerate(outputs):
+        for getter in outputs:
             if getter is None:
                 append(())
             elif type(getter) is int:
-                append(states[rank][getter])
+                append(states[getter])
             else:
-                append(tuple(map(first, getter(states[rank]))))
+                append(tuple(map(first, getter(states))))
         return tuple(result)
     result = []
     append = result.append
-    for rank, getter in enumerate(outputs):
+    for getter in outputs:
         if getter is None:
             append(())
         elif type(getter) is int:
-            append(states[rank][getter])
+            append(states[getter])
         else:
-            append(tuple(chain.from_iterable(getter(states[rank]))))
+            append(tuple(chain.from_iterable(getter(states))))
     return tuple(result)
 
 
 def _execute_validated_scalars(plan, states, combine):
-    _, _, rounds, outputs = _execution_layout(plan)
+    _, _, rounds, outputs, _, _ = _execution_layout(plan)
     for transfers, reductions in rounds:
-        for source_rank, source_index, target_rank, target_index in transfers:
-            states[target_rank][target_index] = states[source_rank][source_index]
-        for sources, target_rank, target_index in reductions:
-            states[target_rank][target_index] = combine(
-                [states[rank][index] for rank, index in sources]
-            )
+        for source_id, target_id in transfers:
+            states[target_id] = states[source_id]
+        for source_ids, target_id in reductions:
+            states[target_id] = combine([states[key] for key in source_ids])
     result = []
     append = result.append
-    for rank, getter in enumerate(outputs):
+    for getter in outputs:
         if getter is None:
             append(())
         elif type(getter) is int:
-            append((states[rank][getter],))
+            append((states[getter],))
         else:
-            append(getter(states[rank]))
+            append(getter(states))
     return tuple(result)
 
 
