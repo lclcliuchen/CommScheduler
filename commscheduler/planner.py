@@ -118,11 +118,19 @@ class _Builder:
         self.rounds = []
 
     def input(self, rank, index):
-        return _Value(Slot(rank, index))
+        slot = object.__new__(Slot)
+        object.__setattr__(slot, "rank", rank)
+        object.__setattr__(slot, "index", index)
+        object.__setattr__(slot, "_hash", (rank * 1000003) ^ index)
+        return _Value(slot)
 
     def _reserve(self, rank):
-        slot = Slot(rank, self.next_slot[rank])
-        self.next_slot[rank] += 1
+        index = self.next_slot[rank]
+        slot = object.__new__(Slot)
+        object.__setattr__(slot, "rank", rank)
+        object.__setattr__(slot, "index", index)
+        object.__setattr__(slot, "_hash", (rank * 1000003) ^ index)
+        self.next_slot[rank] = index + 1
         return slot
 
     def _append(self, step, operation):
@@ -151,9 +159,15 @@ class _Builder:
         for budget in budgets:
             while budget.used.get(budget.first_free, 0) == budget.capacity:
                 budget.first_free += 1
-        slot = Slot(target, self.next_slot[target])
-        self.next_slot[target] += 1
-        operation = Transfer(value.slot, slot)
+        index = self.next_slot[target]
+        slot = object.__new__(Slot)
+        object.__setattr__(slot, "rank", target)
+        object.__setattr__(slot, "index", index)
+        object.__setattr__(slot, "_hash", (target * 1000003) ^ index)
+        self.next_slot[target] = index + 1
+        operation = object.__new__(Transfer)
+        object.__setattr__(operation, "source", value.slot)
+        object.__setattr__(operation, "target", slot)
         rounds = self.rounds
         while len(rounds) <= step:
             rounds.append([])
