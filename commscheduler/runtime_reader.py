@@ -37,6 +37,7 @@ _MAX_PEERS = 31
 _MAX_ALGORITHM_ATTRIBUTE_BYTES = 255
 _BUILTINS = {"allreduce", "allgather", "alltoall", "reduce_scatter"}
 _ADDRESS_BUFFER_CODES = {"i": 0, "o": 1, "s": 2, "alias": 3}
+_UNVALIDATED = object()
 _READ = {"s", "cpy", "re", "rrc", "rrs", "rrcs"}
 _WRITE = {"r", "cpy", "re", "rcs", "rrc", "rrcs"}
 _SEND = {"s", "rcs", "rrs", "rrcs"}
@@ -204,6 +205,9 @@ class RuntimeProgram:
     )
     _address_cache: tuple | None = field(
         init=False, default=None, repr=False, compare=False
+    )
+    _validated_request: object = field(
+        init=False, default=_UNVALIDATED, repr=False, compare=False
     )
 
 
@@ -961,6 +965,48 @@ def _execute_chunks(program, rows, request, combine):
     stats = program.stats
     starts = tuple(accumulate(stats.input_chunks, initial=0))
     input_addresses, output_addresses = _layout_addresses(program)
+    if program._validated_request is request:
+        memory = {
+            address._key: value
+            for addresses, row in zip(input_addresses, rows, strict=True)
+            for address, value in zip(addresses, row, strict=True)
+        }
+        payloads = {}
+        actions = program._actions
+        for index in program._order:
+            action = actions[index]
+            if action.kind == "nop":
+                continue
+            result = (
+                payloads.pop(action.sender)
+                if action.sender is not None
+                else None
+            )
+            if action.source is not None:
+                source = memory[action.source._key]
+                if action.kind == "re":
+                    result = memory[action.target._key]
+                if result is None:
+                    result = source
+                else:
+                    result = combine((result, source))
+            if action.kind in _SEND:
+                payloads[index] = result
+            if action.target is not None:
+                memory[action.target._key] = result
+        expected_origins = _expected_output_layout(
+            program, request, starts
+        )[0]
+        values = []
+        for rank, count in enumerate(stats.output_chunks):
+            addresses = output_addresses[rank]
+            values.append(
+                tuple(
+                    memory[addresses[offset]._key]
+                    for offset in range(count)
+                )
+            )
+        return tuple(values), expected_origins
     memory = {
         address._key: (value, 1 << (starts[rank] + offset))
         for rank, (addresses, row) in enumerate(
@@ -1116,6 +1162,7 @@ def _execute_chunks(program, rows, request, combine):
                 )
             row.append(value)
         values.append(tuple(row))
+    object.__setattr__(program, "_validated_request", request)
     return tuple(values), expected_origins
 
 
