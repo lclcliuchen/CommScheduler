@@ -93,8 +93,9 @@ class _Budget:
         return self.used.get(step, 0) == self.capacity
 
     def reserve(self, step):
-        self.used[step] = self.used.get(step, 0) + 1
-        while self.full(self.first_free):
+        used = self.used
+        used[step] = used.get(step, 0) + 1
+        while used.get(self.first_free, 0) == self.capacity:
             self.first_free += 1
 
 
@@ -133,12 +134,31 @@ class _Builder:
     def transfer(self, value, target):
         edge = (value.slot.rank, target)
         budgets = self.budgets[edge]
-        step = max(value.ready, *(budget.first_free for budget in budgets))
-        while any(budget.full(step) for budget in budgets):
-            step += 1
+        step = value.ready
         for budget in budgets:
-            budget.reserve(step)
-        return self._append(step, Transfer(value.slot, self._reserve(target)))
+            if budget.first_free > step:
+                step = budget.first_free
+        while True:
+            for budget in budgets:
+                if budget.used.get(step, 0) == budget.capacity:
+                    step += 1
+                    break
+            else:
+                break
+        for budget in budgets:
+            used = budget.used
+            used[step] = used.get(step, 0) + 1
+        for budget in budgets:
+            while budget.used.get(budget.first_free, 0) == budget.capacity:
+                budget.first_free += 1
+        slot = Slot(target, self.next_slot[target])
+        self.next_slot[target] += 1
+        operation = Transfer(value.slot, slot)
+        rounds = self.rounds
+        while len(rounds) <= step:
+            rounds.append([])
+        rounds[step].append(operation)
+        return _Value(slot, step + 1)
 
     def reduce(self, values):
         if len(values) == 1:
