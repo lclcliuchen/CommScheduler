@@ -129,7 +129,9 @@ def replay_plan(
         _charge_plan(plan, counts, width, work)
     except _WorkLimit as error:
         raise ValueError("reference replay exceeds its work budget") from error
-    rows = _input_rows(inputs, tuple(count * width for count in counts))
+    rows, integral = _input_rows(
+        inputs, tuple(count * width for count in counts), return_integral=True
+    )
     arithmetic = _Arithmetic(dtype) if dtype is not None else None
     if arithmetic is not None:
         rows = arithmetic.prepare(rows)
@@ -140,7 +142,9 @@ def replay_plan(
         states = [None] * state_size
         for (start, stop), row in zip(input_spans, rows, strict=True):
             states[start:stop] = row
-        values = _execute_validated_scalars(plan, states, _numeric_sum)
+        values = _execute_validated_scalars(
+            plan, states, _numeric_sum, integral=integral
+        )
         return PlanReplayResult(
             values,
             _scalar_origins(origins, width),

@@ -753,24 +753,29 @@ def _check_contract(stats, request):
         raise ValueError("custom request does not match the runtime XML buffer layout")
 
 
-def _input_rows(inputs, expected):
+def _input_rows(inputs, expected, *, return_integral=False):
     if not isinstance(inputs, (list, tuple)) or len(inputs) != len(expected):
         raise ValueError("runtime replay requires one numeric input array per rank")
     result = []
     append = result.append
+    integral = True
     for rank, (row, count) in enumerate(zip(inputs, expected, strict=True)):
         if not isinstance(row, (list, tuple)) or len(row) != count:
             raise ValueError(f"rank {rank} requires {count} runtime input values")
-        for value in row:
-            kind = type(value)
-            if kind is not int and (
-                kind is not float or not isfinite(value)
-            ):
+        kinds = set(map(type, row))
+        if not kinds <= {int, float}:
+            raise ValueError(
+                f"rank {rank} runtime inputs must contain only finite numbers"
+            )
+        if float in kinds:
+            if not all(isfinite(value) for value in row):
                 raise ValueError(
                     f"rank {rank} runtime inputs must contain only finite numbers"
                 )
+            integral = False
         append(tuple(row))
-    return tuple(result)
+    rows = tuple(result)
+    return (rows, integral) if return_integral else rows
 
 
 def _expected_origins(stats, rank, offset, request):

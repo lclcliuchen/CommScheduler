@@ -395,7 +395,7 @@ def _execute_validated(plan, states, combine, width):
     return tuple(result)
 
 
-def _execute_validated_scalars(plan, states, combine):
+def _execute_validated_scalars(plan, states, combine, *, integral=False):
     _, _, rounds, outputs, _, _, _, all_binary, flat_outputs = (
         _execution_layout(plan)
     )
@@ -411,29 +411,38 @@ def _execute_validated_scalars(plan, states, combine):
                 append(getter(states))
         return tuple(result)
     if combine is _numeric_sum and all_binary:
-        for transfers, reductions in rounds:
-            for source_id, target_id in transfers:
-                states[target_id] = states[source_id]
-            for source_ids, target_id in reductions:
-                left = states[source_ids[0]]
-                right = states[source_ids[1]]
-                if left or right:
-                    value = left + right
-                else:
-                    try:
-                        value = sum((left, right))
-                    except OverflowError as error:
-                        raise ValueError(
-                            "numeric reduction overflowed; symbolic validation "
-                            "remains available"
-                        ) from error
-                if type(value) is not int and (
-                    type(value) is not float or not isfinite(value)
-                ):
-                    raise ValueError(
-                        "numeric reduction produced a non-finite value"
+        if integral:
+            for transfers, reductions in rounds:
+                for source_id, target_id in transfers:
+                    states[target_id] = states[source_id]
+                for source_ids, target_id in reductions:
+                    states[target_id] = (
+                        states[source_ids[0]] + states[source_ids[1]]
                     )
-                states[target_id] = value
+        else:
+            for transfers, reductions in rounds:
+                for source_id, target_id in transfers:
+                    states[target_id] = states[source_id]
+                for source_ids, target_id in reductions:
+                    left = states[source_ids[0]]
+                    right = states[source_ids[1]]
+                    if left or right:
+                        value = left + right
+                    else:
+                        try:
+                            value = sum((left, right))
+                        except OverflowError as error:
+                            raise ValueError(
+                                "numeric reduction overflowed; symbolic validation "
+                                "remains available"
+                            ) from error
+                    if type(value) is not int and (
+                        type(value) is not float or not isfinite(value)
+                    ):
+                        raise ValueError(
+                            "numeric reduction produced a non-finite value"
+                        )
+                    states[target_id] = value
     elif combine is _numeric_sum:
         for transfers, reductions in rounds:
             for source_id, target_id in transfers:
