@@ -5,6 +5,7 @@
 from collections import Counter
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+from itertools import chain
 from math import isfinite
 
 from .model import Collective, CustomRequest, Plan, Slot, Transfer
@@ -101,8 +102,11 @@ def _execution_layout(plan):
             edge: tuple(groups) for edge, groups in groups_by_link.items()
         }
     rounds = []
+    fast_rounds = []
     for operations in plan.rounds:
         compiled = []
+        transfers = []
+        reductions = []
         for operation in operations:
             target = operation.target
             if isinstance(operation, Transfer):
@@ -120,22 +124,21 @@ def _execution_layout(plan):
                         groups_by_link.get(edge, ()),
                     )
                 )
-            else:
-                compiled.append(
-                    (
-                        1,
-                        target.rank,
-                        target.index,
-                        tuple(
-                            (source.rank, source.index)
-                            for source in operation.sources
-                        ),
-                    )
+                transfers.append(
+                    (source.rank, source.index, target.rank, target.index)
                 )
+            else:
+                sources = tuple(
+                    (source.rank, source.index) for source in operation.sources
+                )
+                compiled.append((1, target.rank, target.index, sources))
+                reductions.append((sources, target.rank, target.index))
         rounds.append(tuple(compiled))
+        fast_rounds.append((tuple(transfers), tuple(reductions)))
     cached = (
         tuple(rounds),
         tuple(group.name for group in plan.topology.capacity_groups),
+        tuple(fast_rounds),
     )
     object.__setattr__(plan, "_execution_layout", cached)
     return cached
@@ -143,7 +146,7 @@ def _execution_layout(plan):
 
 def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
-    rounds, group_names = _execution_layout(plan)
+    rounds, group_names, _ = _execution_layout(plan)
     group_peaks = dict.fromkeys(group_names, 0)
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
@@ -265,24 +268,36 @@ def _execute(plan, state, combine, *, record_round=None):
 
 
 def _execute_validated(plan, states, combine):
-    rounds, _ = _execution_layout(plan)
-    for operations in rounds:
+    _, _, rounds = _execution_layout(plan)
+    for transfers, reductions in rounds:
         pending = []
         append = pending.append
-        for operation in operations:
-            target_rank = operation[1]
-            target_index = operation[2]
-            if operation[0] == 0:
-                value = states[operation[3]][operation[4]]
-            else:
-                value = combine(
-                    [states[rank][index] for rank, index in operation[3]]
+        for source_rank, source_index, target_rank, target_index in transfers:
+            append(
+                (
+                    target_rank,
+                    target_index,
+                    states[source_rank][source_index],
                 )
-            append((target_rank, target_index, value))
+            )
+        for sources, target_rank, target_index in reductions:
+            append(
+                (
+                    target_rank,
+                    target_index,
+                    combine(
+                        [states[rank][index] for rank, index in sources]
+                    ),
+                )
+            )
         for rank, index, value in pending:
             states[rank][index] = value
     return tuple(
-        tuple(map(states[rank].__getitem__, row))
+        tuple(
+            chain.from_iterable(
+                map(states[rank].__getitem__, row)
+            )
+        )
         for rank, row in enumerate(plan.outputs)
     )
 

@@ -3,7 +3,6 @@
 """Replay a verified collective and compare it with CPU runtime execution."""
 
 from dataclasses import dataclass
-from itertools import chain
 
 from .bounds import _Work, _WorkLimit
 from .catalog import CatalogQuery
@@ -121,7 +120,7 @@ def replay_plan(
     combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
     values = _execute_validated(plan, states, combine)
     return PlanReplayResult(
-        tuple(tuple(chain.from_iterable(row)) for row in values),
+        values,
         _scalar_origins(origins, width),
         width,
         stats,
