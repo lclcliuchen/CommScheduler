@@ -4,7 +4,6 @@
 
 from dataclasses import dataclass
 
-from .bounds import _Work, _WorkLimit
 from .catalog import CatalogQuery
 from .check import (
     PlanStats,
@@ -46,7 +45,7 @@ class RuntimeReplayComparison:
     runtime: RuntimeMessageResult
 
 
-def _charge_plan(plan, inputs, width, work):
+def _charge_plan(plan, inputs, width):
     profile = plan._charge_profile
     if profile is None:
         ranks = plan.topology.ranks
@@ -89,7 +88,7 @@ def _charge_plan(plan, inputs, width, work):
         reduction_sources,
     ) = profile
     total_inputs = sum(inputs)
-    work.charge(
+    return (
         base
         + width
         * (total_inputs + outputs + origins + 2 * transfers + reductions)
@@ -115,23 +114,19 @@ def replay_plan(
         raise TypeError("reference replay requires a Plan")
     width = elements_per_chunk
     _integer(width, "elements per chunk", 1)
-    work = _Work(max_work_items)
+    _integer(max_work_items, "bounds work item budget", 1)
     ranks = plan.topology.ranks
-    try:
-        work.charge(ranks)
-        cached_slots = plan._input_slots
-        if cached_slots is None:
-            counts = tuple(
-                plan.request.input_count(ranks, rank) for rank in range(ranks)
-            )
-        else:
-            counts = tuple(map(len, cached_slots))
-        _charge_plan(plan, counts, width, work)
-    except _WorkLimit as error:
-        raise ValueError("reference replay exceeds its work budget") from error
-    rows, integral = _input_rows(
-        inputs, tuple(count * width for count in counts), return_integral=True
-    )
+    cached_slots = plan._input_slots
+    if cached_slots is None:
+        counts = tuple(
+            plan.request.input_count(ranks, rank) for rank in range(ranks)
+        )
+    else:
+        counts = tuple(map(len, cached_slots))
+    if ranks + _charge_plan(plan, counts, width) > max_work_items:
+        raise ValueError("reference replay exceeds its work budget")
+    expected = counts if width == 1 else tuple(count * width for count in counts)
+    rows, integral = _input_rows(inputs, expected, return_integral=True)
     arithmetic = _Arithmetic(dtype) if dtype is not None else None
     if arithmetic is not None:
         rows = arithmetic.prepare(rows)
