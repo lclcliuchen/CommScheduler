@@ -5,6 +5,7 @@
 from dataclasses import dataclass, field
 from fractions import Fraction
 from heapq import heappop, heappush
+from typing import NamedTuple
 
 from .check import validate
 from .exact import DEFAULT_EXACT_TIMEOUT_MS, _compile_exact_plan
@@ -77,8 +78,7 @@ class _Routes:
         return _Tree(parent, tuple(order))
 
 
-@dataclass(frozen=True, slots=True)
-class _Value:
+class _Value(NamedTuple):
     slot: Slot
     ready: int = 0
 

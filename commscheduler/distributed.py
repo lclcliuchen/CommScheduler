@@ -3,7 +3,7 @@
 """Stitch local AllToAll schedules across directed host fabrics."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import islice, pairwise
 
 from .check import validate
@@ -292,7 +292,7 @@ def _place(builder, delivery, start, end, earliest, work):
         step = _available_round(
             builder, (delivery.value.slot.rank, peer), available, work
         )
-        delivery.value = builder.transfer(replace(delivery.value, ready=step), peer)
+        delivery.value = builder.transfer(delivery.value._replace(ready=step), peer)
         delivery.rounds.append(step)
 
 
@@ -388,7 +388,7 @@ def _place_exact(topology, request, local, pairs, maximum, deadline, work):
         for peer, step in zip(job.route.peers[1:], placements, strict=True):
             work.use(1)
             job.value = builder.transfer(
-                replace(job.value, ready=max(job.value.ready, step)), peer
+                job.value._replace(ready=max(job.value.ready, step)), peer
             )
             if job.value.ready != step + 1:
                 raise RuntimeError(
