@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from itertools import chain
 from math import isfinite
+from operator import itemgetter
 
 from .model import Collective, CustomRequest, Plan, Slot, Transfer
 
@@ -135,10 +136,19 @@ def _execution_layout(plan):
                 reductions.append((sources, target.rank, target.index))
         rounds.append(tuple(compiled))
         fast_rounds.append((tuple(transfers), tuple(reductions)))
+    outputs = []
+    for row in plan.outputs:
+        if not row:
+            outputs.append(None)
+        elif len(row) == 1:
+            outputs.append(row[0])
+        else:
+            outputs.append(itemgetter(*row))
     cached = (
         tuple(rounds),
         tuple(group.name for group in plan.topology.capacity_groups),
         tuple(fast_rounds),
+        tuple(outputs),
     )
     object.__setattr__(plan, "_execution_layout", cached)
     return cached
@@ -146,7 +156,7 @@ def _execution_layout(plan):
 
 def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
-    rounds, group_names, _ = _execution_layout(plan)
+    rounds, group_names, _, _ = _execution_layout(plan)
     group_peaks = dict.fromkeys(group_names, 0)
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
@@ -267,8 +277,8 @@ def _execute(plan, state, combine, *, record_round=None):
     )
 
 
-def _execute_validated(plan, states, combine):
-    _, _, rounds = _execution_layout(plan)
+def _execute_validated(plan, states, combine, width):
+    _, _, rounds, outputs = _execution_layout(plan)
     # Validation rejects overwrites and ensures every source exists before its
     # round, so validated plans can write directly without a pending snapshot.
     for transfers, reductions in rounds:
@@ -278,14 +288,28 @@ def _execute_validated(plan, states, combine):
             states[target_rank][target_index] = combine(
                 [states[rank][index] for rank, index in sources]
             )
-    return tuple(
-        tuple(
-            chain.from_iterable(
-                map(states[rank].__getitem__, row)
-            )
-        )
-        for rank, row in enumerate(plan.outputs)
-    )
+    if width == 1:
+        first = itemgetter(0)
+        result = []
+        append = result.append
+        for rank, getter in enumerate(outputs):
+            if getter is None:
+                append(())
+            elif type(getter) is int:
+                append(states[rank][getter])
+            else:
+                append(tuple(map(first, getter(states[rank]))))
+        return tuple(result)
+    result = []
+    append = result.append
+    for rank, getter in enumerate(outputs):
+        if getter is None:
+            append(())
+        elif type(getter) is int:
+            append(states[rank][getter])
+        else:
+            append(tuple(chain.from_iterable(getter(states[rank]))))
+    return tuple(result)
 
 
 def _expected(plan, rank, output, slots=None):

@@ -135,7 +135,7 @@ def replay_plan(
     ]
     origins, stats = _origin_layout(plan)
     combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
-    values = _execute_validated(plan, states, combine)
+    values = _execute_validated(plan, states, combine, width)
     return PlanReplayResult(
         values,
         _scalar_origins(origins, width),
