@@ -8,6 +8,7 @@ from math import isfinite
 from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from itertools import accumulate
+from operator import itemgetter
 from xml.etree import ElementTree as XML
 
 from .check import _finite_number, _numeric_sum
@@ -942,19 +943,32 @@ def _layout_addresses(program):
     if cached is not None:
         return cached
     stats = program.stats
+    input_addresses = tuple(
+        tuple(layout.address("i", offset) for offset in range(count))
+        for layout, count in zip(
+            program._layouts, stats.input_chunks, strict=True
+        )
+    )
+    output_addresses = tuple(
+        tuple(layout.address("o", offset) for offset in range(count))
+        for layout, count in zip(
+            program._layouts, stats.output_chunks, strict=True
+        )
+    )
+    output_getters = []
+    for row in output_addresses:
+        if not row:
+            output_getters.append(None)
+        elif len(row) == 1:
+            output_getters.append(row[0]._key)
+        else:
+            output_getters.append(
+                itemgetter(*(address._key for address in row))
+            )
     cached = (
-        tuple(
-            tuple(layout.address("i", offset) for offset in range(count))
-            for layout, count in zip(
-                program._layouts, stats.input_chunks, strict=True
-            )
-        ),
-        tuple(
-            tuple(layout.address("o", offset) for offset in range(count))
-            for layout, count in zip(
-                program._layouts, stats.output_chunks, strict=True
-            )
-        ),
+        input_addresses,
+        output_addresses,
+        tuple(output_getters),
     )
     object.__setattr__(program, "_address_cache", cached)
     return cached
@@ -964,7 +978,9 @@ def _execute_chunks(program, rows, request, combine):
     """Run the checked interpreter on prepared chunk values."""
     stats = program.stats
     starts = tuple(accumulate(stats.input_chunks, initial=0))
-    input_addresses, output_addresses = _layout_addresses(program)
+    input_addresses, output_addresses, output_getters = _layout_addresses(
+        program
+    )
     if program._validated_request is request:
         memory = {
             address._key: value
@@ -997,16 +1013,15 @@ def _execute_chunks(program, rows, request, combine):
         expected_origins = _expected_output_layout(
             program, request, starts
         )[0]
-        values = []
-        for rank, count in enumerate(stats.output_chunks):
-            addresses = output_addresses[rank]
-            values.append(
-                tuple(
-                    memory[addresses[offset]._key]
-                    for offset in range(count)
-                )
-            )
-        return tuple(values), expected_origins
+        values = tuple(
+            ()
+            if getter is None
+            else (memory[getter],)
+            if type(getter) is int
+            else getter(memory)
+            for getter in output_getters
+        )
+        return values, expected_origins
     memory = {
         address._key: (value, 1 << (starts[rank] + offset))
         for rank, (addresses, row) in enumerate(
