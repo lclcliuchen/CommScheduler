@@ -269,29 +269,15 @@ def _execute(plan, state, combine, *, record_round=None):
 
 def _execute_validated(plan, states, combine):
     _, _, rounds = _execution_layout(plan)
+    # Validation rejects overwrites and ensures every source exists before its
+    # round, so validated plans can write directly without a pending snapshot.
     for transfers, reductions in rounds:
-        pending = []
-        append = pending.append
         for source_rank, source_index, target_rank, target_index in transfers:
-            append(
-                (
-                    target_rank,
-                    target_index,
-                    states[source_rank][source_index],
-                )
-            )
+            states[target_rank][target_index] = states[source_rank][source_index]
         for sources, target_rank, target_index in reductions:
-            append(
-                (
-                    target_rank,
-                    target_index,
-                    combine(
-                        [states[rank][index] for rank, index in sources]
-                    ),
-                )
+            states[target_rank][target_index] = combine(
+                [states[rank][index] for rank, index in sources]
             )
-        for rank, index, value in pending:
-            states[rank][index] = value
     return tuple(
         tuple(
             chain.from_iterable(
