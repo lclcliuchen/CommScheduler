@@ -333,11 +333,15 @@ class Plan:
             raise ValueError("plan output slots do not match the collective shape")
         for row in outputs:
             for slot in row:
-                _integer(slot, "output slot", 0)
+                if type(slot) is not int or slot < 0:
+                    raise ValueError(
+                        "output slot must be an integer greater than or equal to 0"
+                    )
         for operations in rounds:
-            if any(not isinstance(op, (Transfer, Reduce)) for op in operations):
-                raise ValueError(
-                    "plan rounds must contain Transfer or Reduce operations"
-                )
+            for operation in operations:
+                if not isinstance(operation, (Transfer, Reduce)):
+                    raise ValueError(
+                        "plan rounds must contain Transfer or Reduce operations"
+                    )
         object.__setattr__(self, "rounds", rounds)
         object.__setattr__(self, "outputs", outputs)
