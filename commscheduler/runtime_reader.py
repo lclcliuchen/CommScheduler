@@ -4,6 +4,7 @@
 
 import re
 from collections import Counter, defaultdict, deque
+from math import isfinite
 from dataclasses import dataclass, replace
 from graphlib import CycleError, TopologicalSorter
 from itertools import accumulate
@@ -756,14 +757,18 @@ def _input_rows(inputs, expected):
     if not isinstance(inputs, (list, tuple)) or len(inputs) != len(expected):
         raise ValueError("runtime replay requires one numeric input array per rank")
     result = []
+    append = result.append
     for rank, (row, count) in enumerate(zip(inputs, expected, strict=True)):
         if not isinstance(row, (list, tuple)) or len(row) != count:
             raise ValueError(f"rank {rank} requires {count} runtime input values")
-        if not all(map(_finite_number, row)):
-            raise ValueError(
-                f"rank {rank} runtime inputs must contain only finite numbers"
-            )
-        result.append(tuple(row))
+        for value in row:
+            if type(value) is not int and (
+                type(value) is not float or not isfinite(value)
+            ):
+                raise ValueError(
+                    f"rank {rank} runtime inputs must contain only finite numbers"
+                )
+        append(tuple(row))
     return tuple(result)
 
 
