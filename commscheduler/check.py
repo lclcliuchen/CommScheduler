@@ -366,6 +366,32 @@ def _execute_validated_scalars(plan, states, combine):
     if flat_transfers is not None:
         for source_id, target_id in flat_transfers:
             states[target_id] = states[source_id]
+    elif combine is _numeric_sum:
+        for transfers, reductions in rounds:
+            for source_id, target_id in transfers:
+                states[target_id] = states[source_id]
+            for source_ids, target_id in reductions:
+                if len(source_ids) == 2:
+                    values = (
+                        states[source_ids[0]],
+                        states[source_ids[1]],
+                    )
+                else:
+                    values = [states[key] for key in source_ids]
+                try:
+                    value = sum(values)
+                except OverflowError as error:
+                    raise ValueError(
+                        "numeric reduction overflowed; symbolic validation "
+                        "remains available"
+                    ) from error
+                if type(value) is not int and (
+                    type(value) is not float or not isfinite(value)
+                ):
+                    raise ValueError(
+                        "numeric reduction produced a non-finite value"
+                    )
+                states[target_id] = value
     else:
         for transfers, reductions in rounds:
             for source_id, target_id in transfers:
