@@ -283,6 +283,18 @@ class Reduce:
         target = self.target
         if not isinstance(target, Slot):
             raise ValueError("reduction operands must be Slot records")
+        if len(sources) == 2:
+            first, second = sources
+            if not isinstance(first, Slot) or not isinstance(second, Slot):
+                raise ValueError("reduction operands must be Slot records")
+            if first == second:
+                raise ValueError(
+                    "reductions require at least two distinct source slots"
+                )
+            if first.rank != target.rank or second.rank != target.rank:
+                raise ValueError("reductions are local to one rank")
+            object.__setattr__(self, "sources", sources)
+            return
         for source in sources:
             if not isinstance(source, Slot):
                 raise ValueError("reduction operands must be Slot records")
