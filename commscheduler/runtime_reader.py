@@ -762,8 +762,9 @@ def _input_rows(inputs, expected):
         if not isinstance(row, (list, tuple)) or len(row) != count:
             raise ValueError(f"rank {rank} requires {count} runtime input values")
         for value in row:
-            if type(value) is not int and (
-                type(value) is not float or not isfinite(value)
+            kind = type(value)
+            if kind is not int and (
+                kind is not float or not isfinite(value)
             ):
                 raise ValueError(
                     f"rank {rank} runtime inputs must contain only finite numbers"
