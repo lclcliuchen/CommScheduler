@@ -317,6 +317,17 @@ def _score(plan, costs):
     return stats.rounds, stats.transfers, weighted_traffic
 
 
+_PLAN_CACHE = {}
+_PLAN_CACHE_LIMIT = 16
+
+
+def _store_plan(key, plan):
+    if len(_PLAN_CACHE) >= _PLAN_CACHE_LIMIT:
+        _PLAN_CACHE.pop(next(iter(_PLAN_CACHE)), None)
+    _PLAN_CACHE[key] = plan
+    return plan
+
+
 def compile_plan(
     topology: Topology,
     request: Request | CustomRequest,
@@ -337,13 +348,23 @@ def compile_plan(
     if max_rounds is not None or timeout_ms is not None:
         raise ValueError("max_rounds and timeout_ms require exact routing")
     if routing == "cost":
-        return _compile_plan(topology, request)
+        key = (topology, request, routing)
+        plan = _PLAN_CACHE.get(key)
+        if plan is None:
+            plan = _store_plan(key, _compile_plan(topology, request))
+        return plan
     if routing != "compare":
         raise ValueError(f"unknown routing strategy {routing!r}")
 
-    costs = {(link.source, link.target): link.cost for link in topology.links}
-    weight_options = (None, dict.fromkeys(costs, 1), _capacity_weights(topology))
-    candidates = (
-        _compile_plan(topology, request, weights) for weights in weight_options
-    )
-    return min(candidates, key=lambda plan: _score(plan, costs))
+    key = (topology, request, routing)
+    plan = _PLAN_CACHE.get(key)
+    if plan is None:
+        costs = {(link.source, link.target): link.cost for link in topology.links}
+        weight_options = (None, dict.fromkeys(costs, 1), _capacity_weights(topology))
+        candidates = (
+            _compile_plan(topology, request, weights) for weights in weight_options
+        )
+        plan = _store_plan(
+            key, min(candidates, key=lambda candidate: _score(candidate, costs))
+        )
+    return plan
