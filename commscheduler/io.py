@@ -205,14 +205,60 @@ def _read_operation(value):
     if kind == "transfer":
         if len(value) != 3 or "source" not in value or "target" not in value:
             _record(value, "transfer", ("kind", "target", "source"))
-        return Transfer(_read_slot(value["source"]), _read_slot(value["target"]))
+        pair = value["source"]
+        if not isinstance(pair, list):
+            raise ValueError("slot must be an array")
+        if len(pair) != 2:
+            raise ValueError("a slot must contain its rank and index")
+        source_rank, source_index = pair
+        source = (
+            _cached_slot(source_rank, source_index)
+            if type(source_rank) is int and type(source_index) is int
+            else Slot(source_rank, source_index)
+        )
+        pair = value["target"]
+        if not isinstance(pair, list):
+            raise ValueError("slot must be an array")
+        if len(pair) != 2:
+            raise ValueError("a slot must contain its rank and index")
+        target_rank, target_index = pair
+        target = (
+            _cached_slot(target_rank, target_index)
+            if type(target_rank) is int and type(target_index) is int
+            else Slot(target_rank, target_index)
+        )
+        return Transfer(source, target)
     if kind == "reduce":
         if len(value) != 3 or "sources" not in value or "target" not in value:
             _record(value, "reduce", ("kind", "target", "sources"))
-        sources = value["sources"]
-        if not isinstance(sources, list):
+        raw_sources = value["sources"]
+        if not isinstance(raw_sources, list):
             raise ValueError("reduction sources must be an array")
-        return Reduce(tuple(map(_read_slot, sources)), _read_slot(value["target"]))
+        sources = []
+        append = sources.append
+        for pair in raw_sources:
+            if not isinstance(pair, list):
+                raise ValueError("slot must be an array")
+            if len(pair) != 2:
+                raise ValueError("a slot must contain its rank and index")
+            rank, index = pair
+            append(
+                _cached_slot(rank, index)
+                if type(rank) is int and type(index) is int
+                else Slot(rank, index)
+            )
+        pair = value["target"]
+        if not isinstance(pair, list):
+            raise ValueError("slot must be an array")
+        if len(pair) != 2:
+            raise ValueError("a slot must contain its rank and index")
+        rank, index = pair
+        target = (
+            _cached_slot(rank, index)
+            if type(rank) is int and type(index) is int
+            else Slot(rank, index)
+        )
+        return Reduce(tuple(sources), target)
     op = _record(value, "operation", ("kind", "target"), ("source", "sources"))
     raise ValueError(f"unknown operation kind {op['kind']!r}")
 
