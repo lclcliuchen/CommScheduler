@@ -975,8 +975,13 @@ def _execute_chunks(program, rows, request, combine):
     writers, readers = {}, defaultdict(int)
     payloads = {}
     action_bits, ancestors, alias_ancestors = _execution_schedule(program)
+    actions = program._actions
+    batch_profiles = program._batch_profiles
+    mutates_inputs = stats.mutates_inputs
     for index in program._order:
-        action = program._actions[index]
+        action = actions[index]
+        if action.kind == "nop":
+            continue
         after = ancestors[index]
         after_alias = after
         if alias_ancestors is not None:
@@ -984,52 +989,76 @@ def _execute_chunks(program, rows, request, combine):
             # block or dependency flag, independent of remote FIFO progress.
             after_alias = alias_ancestors[index]
         here = action_bits[index]
-        location = f"rank {action.location[0]} block {action.location[1]} step {action.location[2]}"
-
-        def preceding(address):
-            if (
-                program._batch_profiles
-                or address.buffer == "alias"
-                or (stats.mutates_inputs and address.buffer == "i")
-            ):
-                return after_alias
-            return after
-
-        def read(address):
-            if address not in memory:
-                raise ValueError(f"{location} reads an uninitialized buffer chunk")
-            if writers.get(address, 0) & ~preceding(address):
-                raise ValueError(
-                    f"{location} reads a buffer chunk without ordering its writer"
-                )
-            readers[address] |= here
-            return memory[address]
-
-        if action.kind == "nop":
-            continue
         result = payloads.pop(action.sender) if action.sender is not None else None
         if action.source is not None:
-            source = read(action.source)
+            address = action.source
+            if address not in memory:
+                location = action.location
+                raise ValueError(
+                    f"rank {location[0]} block {location[1]} step {location[2]} reads an uninitialized buffer chunk"
+                )
+            preceding = (
+                after_alias
+                if batch_profiles
+                or address.buffer == "alias"
+                or (mutates_inputs and address.buffer == "i")
+                else after
+            )
+            if writers.get(address, 0) & ~preceding:
+                location = action.location
+                raise ValueError(
+                    f"rank {location[0]} block {location[1]} step {location[2]} reads a buffer chunk without ordering its writer"
+                )
+            readers[address] |= here
+            source = memory[address]
             if action.kind == "re":
-                result = read(action.target)
+                address = action.target
+                if address not in memory:
+                    location = action.location
+                    raise ValueError(
+                        f"rank {location[0]} block {location[1]} step {location[2]} reads an uninitialized buffer chunk"
+                    )
+                preceding = (
+                    after_alias
+                    if batch_profiles
+                    or address.buffer == "alias"
+                    or (mutates_inputs and address.buffer == "i")
+                    else after
+                )
+                if writers.get(address, 0) & ~preceding:
+                    location = action.location
+                    raise ValueError(
+                        f"rank {location[0]} block {location[1]} step {location[2]} reads a buffer chunk without ordering its writer"
+                    )
+                readers[address] |= here
+                result = memory[address]
             if result is None:
                 result = source
             else:
                 value, origins = result
                 if origins & source[1]:
+                    location = action.location
                     raise ValueError(
-                        f"{location} reduces an original input more than once"
+                        f"rank {location[0]} block {location[1]} step {location[2]} reduces an original input more than once"
                     )
                 result = combine((value, source[0])), origins | source[1]
         if action.kind in _SEND:
             payloads[index] = result
         if action.target is not None:
             target = action.target
-            if (writers.get(target, 0) | readers[target]) & ~(preceding(target) | here):
+            preceding = (
+                after_alias
+                if batch_profiles
+                or target.buffer == "alias"
+                or (mutates_inputs and target.buffer == "i")
+                else after
+            )
+            if (writers.get(target, 0) | readers[target]) & ~(preceding | here):
+                location = action.location
                 raise ValueError(
-                    f"{location} writes a buffer chunk without ordering its prior accesses"
+                    f"rank {location[0]} block {location[1]} step {location[2]} writes a buffer chunk without ordering its prior accesses"
                 )
-            if stats.mutates_inputs and target.buffer == "i":
+            if mutates_inputs and target.buffer == "i":
                 previous = memory[target][1]
                 origins = result[1]
                 if custom_accumulators is not None:
@@ -1037,14 +1066,16 @@ def _execute_chunks(program, rows, request, combine):
                     if previous & ~origins or not any(
                         origins & ~mask == 0 for mask in permitted
                     ):
+                        location = action.location
                         raise ValueError(
-                            f"{location} custom input accumulation must fit one declared output's contributors"
+                            f"rank {location[0]} block {location[1]} step {location[2]} custom input accumulation must fit one declared output's contributors"
                         )
                 elif previous & ~origins or origins & ~(
                     mutable_columns << target.offset
                 ):
+                    location = action.location
                     raise ValueError(
-                        f"{location} must preserve the original input column of the updated ReduceScatter slot"
+                        f"rank {location[0]} block {location[1]} step {location[2]} must preserve the original input column of the updated ReduceScatter slot"
                     )
             memory[target] = result
             writers[target] = here
