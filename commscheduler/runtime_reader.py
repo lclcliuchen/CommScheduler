@@ -785,27 +785,31 @@ def _check_contract(stats, request):
         raise ValueError("custom request does not match the runtime XML buffer layout")
 
 
+_NUMBER_TYPES = {int, float}
+
+
 def _input_rows(inputs, expected, *, return_integral=False):
     if not isinstance(inputs, (list, tuple)) or len(inputs) != len(expected):
         raise ValueError("runtime replay requires one numeric input array per rank")
     result = []
     append = result.append
     integral = True
-    for rank, (row, count) in enumerate(zip(inputs, expected, strict=True)):
+    for rank, row in enumerate(inputs):
+        count = expected[rank]
         if not isinstance(row, (list, tuple)) or len(row) != count:
             raise ValueError(f"rank {rank} requires {count} runtime input values")
         kinds = set(map(type, row))
-        if not kinds <= {int, float}:
+        if not kinds <= _NUMBER_TYPES:
             raise ValueError(
                 f"rank {rank} runtime inputs must contain only finite numbers"
             )
         if float in kinds:
-            if not all(isfinite(value) for value in row):
+            if not all(map(isfinite, row)):
                 raise ValueError(
                     f"rank {rank} runtime inputs must contain only finite numbers"
                 )
             integral = False
-        append(tuple(row))
+        append(row if type(row) is tuple else tuple(row))
     rows = tuple(result)
     return (rows, integral) if return_integral else rows
 
