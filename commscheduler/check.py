@@ -267,7 +267,8 @@ def _execute(plan, state, combine, *, record_round=None):
 def _execute_validated(plan, states, combine):
     rounds, _ = _execution_layout(plan)
     for operations in rounds:
-        pending = {}
+        pending = []
+        append = pending.append
         for operation in operations:
             target_rank = operation[1]
             target_index = operation[2]
@@ -277,17 +278,13 @@ def _execute_validated(plan, states, combine):
                 value = combine(
                     [states[rank][index] for rank, index in operation[3]]
                 )
-            target_pending = pending.get(target_rank)
-            if target_pending is None:
-                target_pending = pending[target_rank] = {}
-            target_pending[target_index] = value
-        for rank, changes in pending.items():
-            states[rank].update(changes)
-    outputs = []
-    for rank, row in enumerate(plan.outputs):
-        rank_state = states[rank]
-        outputs.append(tuple(rank_state[index] for index in row))
-    return tuple(outputs)
+            append((target_rank, target_index, value))
+        for rank, index, value in pending:
+            states[rank][index] = value
+    return tuple(
+        tuple(map(states[rank].__getitem__, row))
+        for rank, row in enumerate(plan.outputs)
+    )
 
 
 def _expected(plan, rank, output, slots=None):
