@@ -5,7 +5,7 @@
 import re
 from collections import Counter, defaultdict, deque
 from math import isfinite
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from itertools import accumulate
 from xml.etree import ElementTree as XML
@@ -110,6 +110,15 @@ class _Address:
     rank: int
     buffer: str
     offset: int
+    _hash: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        object.__setattr__(
+            self, "_hash", hash((self.rank, self.buffer, self.offset))
+        )
+
+    def __hash__(self):
+        return self._hash
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +187,9 @@ class RuntimeProgram:
     _batch_blocks: tuple[_Block, ...] = ()
     _batch_profiles: tuple[int, ...] = ()
     _peer_instructions: tuple[_PeerInstructions, ...] = ()
+    _origin_cache: tuple | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
 
 
 class _BoundedTree(XML.TreeBuilder):
@@ -849,6 +861,32 @@ def _custom_input_accumulators(program, request, starts):
     return permitted
 
 
+def _expected_output_layout(program, request, starts):
+    cached = program._origin_cache
+    if cached is not None and cached[0] is request:
+        return cached[1], cached[2]
+    stats = program.stats
+    origins_rows = []
+    bits_rows = []
+    for rank, count in enumerate(stats.output_chunks):
+        origins_row = []
+        bits_row = []
+        for offset in range(count):
+            expected = _expected_origins(stats, rank, offset, request)
+            origins_row.append(expected)
+            bits_row.append(
+                sum(1 << (starts[slot.rank] + slot.index) for slot in expected)
+            )
+        origins_rows.append(tuple(origins_row))
+        bits_rows.append(tuple(bits_row))
+    origins_rows = tuple(origins_rows)
+    bits_rows = tuple(bits_rows)
+    object.__setattr__(
+        program, "_origin_cache", (request, origins_rows, bits_rows)
+    )
+    return origins_rows, bits_rows
+
+
 def _execute_chunks(program, rows, request, combine):
     """Run the checked interpreter on prepared chunk values."""
     stats = program.stats
@@ -957,27 +995,28 @@ def _execute_chunks(program, rows, request, combine):
             writers[target] = here
             readers[target] = 0
 
-    values, provenance = [], []
+    expected_origins, expected_bits = _expected_output_layout(
+        program, request, starts
+    )
+    values = []
     for rank, count in enumerate(stats.output_chunks):
-        row, origins_row = [], []
+        row = []
+        layout = program._layouts[rank]
+        bits_row = expected_bits[rank]
         for offset in range(count):
-            address = program._layouts[rank].address("o", offset)
+            address = layout.address("o", offset)
             if address not in memory:
                 raise ValueError(
                     f"rank {rank} runtime output {offset} is uninitialized"
                 )
             value, origins = memory[address]
-            expected = _expected_origins(stats, rank, offset, request)
-            bits = sum(1 << (starts[slot.rank] + slot.index) for slot in expected)
-            if origins != bits:
+            if origins != bits_row[offset]:
                 raise ValueError(
                     f"rank {rank} runtime output {offset} has incorrect collective provenance"
                 )
             row.append(value)
-            origins_row.append(expected)
         values.append(tuple(row))
-        provenance.append(tuple(origins_row))
-    return tuple(values), tuple(provenance)
+    return tuple(values), expected_origins
 
 
 def validate_runtime_program(
