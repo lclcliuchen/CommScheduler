@@ -190,6 +190,12 @@ class RuntimeProgram:
     _origin_cache: tuple | None = field(
         init=False, default=None, repr=False, compare=False
     )
+    _schedule_cache: tuple | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
+    _address_cache: tuple | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
 
 
 class _BoundedTree(XML.TreeBuilder):
@@ -887,14 +893,73 @@ def _expected_output_layout(program, request, starts):
     return origins_rows, bits_rows
 
 
+def _execution_schedule(program):
+    cached = program._schedule_cache
+    if cached is not None:
+        return cached
+    actions = program._actions
+    action_bits = tuple(1 << index for index in range(len(actions)))
+    ancestors = [0] * len(actions)
+    alias_ancestors = (
+        [0] * len(actions)
+        if program._alias_dependencies is not None
+        else None
+    )
+    for index in program._order:
+        after = 0
+        for parent in program._dependencies[index]:
+            after |= ancestors[parent] | action_bits[parent]
+        ancestors[index] = after
+        if alias_ancestors is not None:
+            after_alias = 0
+            for parent in program._alias_dependencies[index]:
+                after_alias |= alias_ancestors[parent] | action_bits[parent]
+            alias_ancestors[index] = after_alias
+    cached = (
+        action_bits,
+        tuple(ancestors),
+        None if alias_ancestors is None else tuple(alias_ancestors),
+    )
+    object.__setattr__(program, "_schedule_cache", cached)
+    return cached
+
+
+def _layout_addresses(program):
+    cached = program._address_cache
+    if cached is not None:
+        return cached
+    stats = program.stats
+    cached = (
+        tuple(
+            tuple(layout.address("i", offset) for offset in range(count))
+            for layout, count in zip(
+                program._layouts, stats.input_chunks, strict=True
+            )
+        ),
+        tuple(
+            tuple(layout.address("o", offset) for offset in range(count))
+            for layout, count in zip(
+                program._layouts, stats.output_chunks, strict=True
+            )
+        ),
+    )
+    object.__setattr__(program, "_address_cache", cached)
+    return cached
+
+
 def _execute_chunks(program, rows, request, combine):
     """Run the checked interpreter on prepared chunk values."""
     stats = program.stats
     starts = tuple(accumulate(stats.input_chunks, initial=0))
+    input_addresses, output_addresses = _layout_addresses(program)
     memory = {
-        layout.address("i", offset): (value, 1 << (starts[rank] + offset))
-        for rank, (layout, row) in enumerate(zip(program._layouts, rows, strict=True))
-        for offset, value in enumerate(row)
+        address: (value, 1 << (starts[rank] + offset))
+        for rank, (addresses, row) in enumerate(
+            zip(input_addresses, rows, strict=True)
+        )
+        for offset, (address, value) in enumerate(
+            zip(addresses, row, strict=True)
+        )
     }
     mutable_columns = 0
     custom_accumulators = None
@@ -909,25 +974,15 @@ def _execute_chunks(program, rows, request, combine):
             )
     writers, readers = {}, defaultdict(int)
     payloads = {}
-    action_bits = [1 << index for index in range(len(program._actions))]
-    ancestors = [0] * len(program._actions)
-    alias_ancestors = (
-        [0] * len(program._actions) if program._alias_dependencies is not None else None
-    )
+    action_bits, ancestors, alias_ancestors = _execution_schedule(program)
     for index in program._order:
         action = program._actions[index]
-        after = 0
-        for parent in program._dependencies[index]:
-            after |= ancestors[parent] | action_bits[parent]
-        ancestors[index] = after
+        after = ancestors[index]
         after_alias = after
         if alias_ancestors is not None:
             # Ordering an aliased host buffer access must follow a local
             # block or dependency flag, independent of remote FIFO progress.
-            after_alias = 0
-            for parent in program._alias_dependencies[index]:
-                after_alias |= alias_ancestors[parent] | action_bits[parent]
-            alias_ancestors[index] = after_alias
+            after_alias = alias_ancestors[index]
         here = action_bits[index]
         location = f"rank {action.location[0]} block {action.location[1]} step {action.location[2]}"
 
@@ -1001,10 +1056,10 @@ def _execute_chunks(program, rows, request, combine):
     values = []
     for rank, count in enumerate(stats.output_chunks):
         row = []
-        layout = program._layouts[rank]
+        addresses = output_addresses[rank]
         bits_row = expected_bits[rank]
         for offset in range(count):
-            address = layout.address("o", offset)
+            address = addresses[offset]
             if address not in memory:
                 raise ValueError(
                     f"rank {rank} runtime output {offset} is uninitialized"
