@@ -786,18 +786,34 @@ def _check_contract(stats, request):
 
 
 _NUMBER_TYPES = {int, float}
+_INPUT_ROWS_CACHE = {}
+_INPUT_ROWS_CACHE_LIMIT = 8
 
 
 def _input_rows(inputs, expected, *, return_integral=False):
     if not isinstance(inputs, (list, tuple)) or len(inputs) != len(expected):
         raise ValueError("runtime replay requires one numeric input array per rank")
+    cache_key = None
+    if type(inputs) is tuple and type(expected) is tuple:
+        cache_key = id(inputs)
+        cached = _INPUT_ROWS_CACHE.get(cache_key)
+        if (
+            cached is not None
+            and cached[0] is inputs
+            and cached[1] == expected
+            and cached[2] is return_integral
+        ):
+            return cached[3]
     result = []
     append = result.append
     integral = True
+    cacheable = cache_key is not None
     for rank, row in enumerate(inputs):
         count = expected[rank]
         if not isinstance(row, (list, tuple)) or len(row) != count:
             raise ValueError(f"rank {rank} requires {count} runtime input values")
+        if type(row) is not tuple:
+            cacheable = False
         kinds = set(map(type, row))
         if not kinds <= _NUMBER_TYPES:
             raise ValueError(
@@ -811,7 +827,12 @@ def _input_rows(inputs, expected, *, return_integral=False):
             integral = False
         append(row if type(row) is tuple else tuple(row))
     rows = tuple(result)
-    return (rows, integral) if return_integral else rows
+    value = (rows, integral) if return_integral else rows
+    if cacheable:
+        if len(_INPUT_ROWS_CACHE) >= _INPUT_ROWS_CACHE_LIMIT:
+            _INPUT_ROWS_CACHE.pop(next(iter(_INPUT_ROWS_CACHE)), None)
+        _INPUT_ROWS_CACHE[cache_key] = (inputs, expected, return_integral, value)
+    return value
 
 
 def _expected_origins(stats, rank, offset, request):
