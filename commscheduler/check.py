@@ -170,6 +170,7 @@ def _execution_layout(plan):
         fast_rounds.append((tuple(transfers), tuple(reductions)))
     outputs = []
     output_rows = []
+    getters = {}
     for rank, row in enumerate(plan.outputs):
         ids = tuple(identify(rank, index) for index in row)
         output_rows.append(ids)
@@ -178,7 +179,10 @@ def _execution_layout(plan):
         elif len(ids) == 1:
             outputs.append(ids[0])
         else:
-            outputs.append(itemgetter(*ids))
+            getter = getters.get(ids)
+            if getter is None:
+                getter = getters[ids] = itemgetter(*ids)
+            outputs.append(getter)
     flat_transfers = (
         tuple(
             pair
@@ -201,7 +205,10 @@ def _execution_layout(plan):
             elif len(row) == 1:
                 flat_view.append(row[0])
             else:
-                flat_view.append(itemgetter(*row))
+                getter = getters.get(row)
+                if getter is None:
+                    getter = getters[row] = itemgetter(*row)
+                flat_view.append(getter)
         flat_outputs = tuple(flat_view)
     cached = (
         tuple(rounds),
@@ -350,21 +357,31 @@ def _execute_validated(plan, states, combine, width):
         append = result.append
         if width == 1:
             first = itemgetter(0)
+            previous_getter = previous_value = None
             for getter in flat_outputs:
                 if getter is None:
                     append(())
                 elif type(getter) is int:
                     append(states[getter])
+                elif getter is previous_getter:
+                    append(previous_value)
                 else:
-                    append(tuple(map(first, getter(states))))
+                    previous_getter = getter
+                    previous_value = tuple(map(first, getter(states)))
+                    append(previous_value)
             return tuple(result)
+        previous_getter = previous_value = None
         for getter in flat_outputs:
             if getter is None:
                 append(())
             elif type(getter) is int:
                 append(states[getter])
+            elif getter is previous_getter:
+                append(previous_value)
             else:
-                append(tuple(chain.from_iterable(getter(states))))
+                previous_getter = getter
+                previous_value = tuple(chain.from_iterable(getter(states)))
+                append(previous_value)
         return tuple(result)
     for transfers, reductions in rounds:
         for source_id, target_id in transfers:
@@ -402,13 +419,18 @@ def _execute_validated_scalars(plan, states, combine, *, integral=False):
     if flat_outputs is not None:
         result = []
         append = result.append
+        previous_getter = previous_value = None
         for getter in flat_outputs:
             if getter is None:
                 append(())
             elif type(getter) is int:
                 append((states[getter],))
+            elif getter is previous_getter:
+                append(previous_value)
             else:
-                append(getter(states))
+                previous_getter = getter
+                previous_value = getter(states)
+                append(previous_value)
         return tuple(result)
     if combine is _numeric_sum and all_binary:
         if integral:
