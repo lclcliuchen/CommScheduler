@@ -312,6 +312,27 @@ def _execute_validated(plan, states, combine, width):
     return tuple(result)
 
 
+def _execute_validated_scalars(plan, states, combine):
+    _, _, rounds, outputs = _execution_layout(plan)
+    for transfers, reductions in rounds:
+        for source_rank, source_index, target_rank, target_index in transfers:
+            states[target_rank][target_index] = states[source_rank][source_index]
+        for sources, target_rank, target_index in reductions:
+            states[target_rank][target_index] = combine(
+                [states[rank][index] for rank, index in sources]
+            )
+    result = []
+    append = result.append
+    for rank, getter in enumerate(outputs):
+        if getter is None:
+            append(())
+        elif type(getter) is int:
+            append((states[rank][getter],))
+        else:
+            append(getter(states[rank]))
+    return tuple(result)
+
+
 def _expected(plan, rank, output, slots=None):
     request = plan.request
     if isinstance(request, CustomRequest):
