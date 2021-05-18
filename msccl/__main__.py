@@ -1,0 +1,126 @@
+# Licensed under the MIT License.
+
+"""Command-line interface for topology, validation, simulation, and export."""
+
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+
+from . import Collective, Request, Topology, compile_plan, simulate, validate
+from .io import export_csv, export_dot, plan_document, read_plan, read_topology, topology_document
+
+
+def _read(filename):
+    if filename == "-":
+        return json.load(sys.stdin)
+    with Path(filename).open(encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def _write(filename, content):
+    if filename == "-":
+        sys.stdout.write(content)
+        return
+    output = Path(filename)
+    staged = None
+    try:
+        with NamedTemporaryFile("w", dir=output.parent, encoding="utf-8", newline="", delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write(content)
+        staged.replace(output)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
+def _write_json(filename, data):
+    _write(filename, json.dumps(data, indent=2, allow_nan=False) + "\n")
+
+
+def _topology(args):
+    topology = Topology.preset(args.shape, args.ranks, args.capacity)
+    _write_json(args.output, topology_document(topology))
+
+
+def _plan(args):
+    topology = read_topology(_read(args.topology))
+    plan = compile_plan(topology, Request(args.collective, args.chunks, args.root))
+    validate(plan)
+    _write_json(args.output, plan_document(plan))
+
+
+def _check(args):
+    plan = read_plan(_read(args.schedule))
+    _write_json(args.output, asdict(validate(plan)))
+
+
+def _simulate(args):
+    if args.schedule == args.inputs == "-":
+        raise ValueError("only one input document can come from standard input")
+    plan = read_plan(_read(args.schedule))
+    _write_json(args.output, simulate(plan, _read(args.inputs)))
+
+
+def _export(args):
+    plan = read_plan(_read(args.schedule))
+    validate(plan)
+    render = export_csv if args.format == "csv" else export_dot
+    _write(args.output, render(plan))
+
+
+def _output_argument(parser):
+    parser.add_argument("-o", "--output", default="-", help="output path (default: stdout)")
+
+
+def _parser():
+    parser = argparse.ArgumentParser(prog="msccl", description="Compile and verify collective schedules offline")
+    subcommands = parser.add_subparsers(required=True)
+
+    topology = subcommands.add_parser("topology", help="write a topology preset")
+    topology.add_argument("shape", choices=("ring", "line", "complete"))
+    topology.add_argument("--ranks", type=int, required=True)
+    topology.add_argument("--capacity", type=int, default=1, help="chunks allowed per link per round")
+    topology.set_defaults(handler=_topology)
+    _output_argument(topology)
+
+    plan = subcommands.add_parser("plan", help="compile a collective against a topology")
+    plan.add_argument("collective", choices=tuple(kind.value for kind in Collective))
+    plan.add_argument("--topology", required=True, help="path to a v2 topology JSON document")
+    plan.add_argument("--chunks", type=int, default=1)
+    plan.add_argument("--root", type=int, help="source rank for broadcast")
+    plan.set_defaults(handler=_plan)
+    _output_argument(plan)
+
+    check = subcommands.add_parser("check", help="validate a schedule and report its resource usage")
+    check.add_argument("schedule")
+    check.set_defaults(handler=_check)
+    _output_argument(check)
+
+    simulation = subcommands.add_parser("simulate", help="execute a schedule with per-rank numeric inputs")
+    simulation.add_argument("schedule")
+    simulation.add_argument("--inputs", required=True, help="path to a JSON array of per-rank input arrays")
+    simulation.set_defaults(handler=_simulate)
+    _output_argument(simulation)
+
+    export = subcommands.add_parser("export", help="render a verified schedule as CSV or DOT")
+    export.add_argument("schedule")
+    export.add_argument("--format", required=True, choices=("csv", "dot"))
+    export.set_defaults(handler=_export)
+    _output_argument(export)
+    return parser
+
+
+def main(argv=None):
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        args.handler(args)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

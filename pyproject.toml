@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "msccl-planner"
+version = "2.0.0"
+description = "Topology-aware offline collective schedule compiler and verifier"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.scripts]
+msccl = "msccl.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["msccl", "msccl.*"]
