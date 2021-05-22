@@ -17,17 +17,21 @@ class PlanStats:
     reductions: int
     peak_link_load: int
     slots_per_rank: tuple[int, ...]
+    capacity_group_peaks: tuple[tuple[str, int], ...] = ()
 
 
 def _execute(plan, state, combine):
     ranks = plan.topology.ranks
     capacity = {(link.source, link.target): link.capacity for link in plan.topology.links}
+    groups_by_link = plan.topology.groups_by_link()
+    group_peaks = dict.fromkeys((group.name for group in plan.topology.capacity_groups), 0)
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
 
     for index, operations in enumerate(plan.rounds):
         pending = {}
         usage = Counter()
+        group_usage = Counter()
         for op in operations:
             target = op.target
             if target.rank >= ranks:
@@ -43,6 +47,10 @@ def _execute(plan, state, combine):
                 usage[edge] += 1
                 if usage[edge] > capacity[edge]:
                     raise ValueError(f"round {index} exceeds capacity of link {edge[0]}->{edge[1]}")
+                for group in groups_by_link[edge]:
+                    group_usage[group.name] += 1
+                    if group_usage[group.name] > group.capacity:
+                        raise ValueError(f"round {index} exceeds shared capacity of group {group.name!r}")
                 transfers += 1
             else:
                 sources = op.sources
@@ -59,13 +67,18 @@ def _execute(plan, state, combine):
             slots[target.rank] += 1
         state.update(pending)
         peak_link_load = max(peak_link_load, max(usage.values(), default=0))
+        for name, load in group_usage.items():
+            group_peaks[name] = max(group_peaks[name], load)
 
     try:
         outputs = tuple(tuple(state[Slot(rank, index)] for index in row) for rank, row in enumerate(plan.outputs))
     except KeyError as error:
         missing = error.args[0]
         raise ValueError(f"rank {missing.rank} output refers to unavailable slot {missing.index}") from None
-    return outputs, PlanStats(ranks, len(plan.rounds), transfers, reductions, peak_link_load, tuple(slots))
+    return outputs, PlanStats(
+        ranks, len(plan.rounds), transfers, reductions, peak_link_load,
+        tuple(slots), tuple(group_peaks.items()),
+    )
 
 
 def _expected(plan, rank, output):

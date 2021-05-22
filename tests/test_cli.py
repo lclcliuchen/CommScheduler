@@ -1,9 +1,9 @@
 import json
-from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def command(*args, stdin=None):
@@ -48,6 +48,36 @@ class CLITests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("invalid topology fields", result.stderr)
             self.assertEqual(schedule.read_text(), "earlier output")
+
+    def test_shared_capacity_is_carried_into_the_schedule_and_report(self):
+        topology = {
+            "format": "msccl.topology/v2",
+            "ranks": 2,
+            "links": [{"source": 0, "target": 1}, {"source": 1, "target": 0}],
+            "capacity_groups": [{"name": "half-duplex", "capacity": 1, "links": [[0, 1], [1, 0]]}],
+        }
+        schedule = self.assert_success(command("plan", "allgather", "--topology", "-", stdin=json.dumps(topology)))
+        report = json.loads(self.assert_success(command("check", "-", stdin=schedule)))
+        self.assertEqual(report["rounds"], 2)
+        self.assertEqual(report["capacity_group_peaks"], {"half-duplex": 1})
+
+    def test_route_comparison_flag_selects_a_faster_verified_plan(self):
+        topology = {
+            "format": "msccl.topology/v2",
+            "ranks": 3,
+            "links": [
+                {"source": 0, "target": 1, "capacity": 4, "cost": 2},
+                {"source": 1, "target": 2, "capacity": 4, "cost": 2},
+                {"source": 0, "target": 2},
+            ],
+        }
+        schedule = self.assert_success(command(
+            "plan", "broadcast", "--root", 0, "--chunks", 4, "--routing", "compare",
+            "--topology", "-", stdin=json.dumps(topology),
+        ))
+        report = json.loads(self.assert_success(command("check", "-", stdin=schedule)))
+        self.assertEqual(report["rounds"], 2)
+        self.assertEqual(report["transfers"], 8)
 
     def test_only_one_input_may_use_standard_input(self):
         result = command("simulate", "-", "--inputs", "-", stdin="[]")

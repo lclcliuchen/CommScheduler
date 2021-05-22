@@ -2,13 +2,12 @@
 
 """Versioned JSON documents and human-readable schedule projections."""
 
-from collections import Counter
 import csv
+from collections import Counter
 from dataclasses import asdict
 from io import StringIO
 
-from .model import Link, Plan, Reduce, Request, Slot, Topology, Transfer
-
+from .model import CapacityGroup, Link, Plan, Reduce, Request, Slot, Topology, Transfer
 
 TOPOLOGY_FORMAT = "msccl.topology/v2"
 PLAN_FORMAT = "msccl.schedule/v2"
@@ -31,17 +30,30 @@ def _array(value, name):
 
 
 def topology_document(topology):
-    return {"format": TOPOLOGY_FORMAT, "ranks": topology.ranks, "links": [asdict(link) for link in topology.links]}
+    document = {"format": TOPOLOGY_FORMAT, "ranks": topology.ranks, "links": [asdict(link) for link in topology.links]}
+    if topology.capacity_groups:
+        document["capacity_groups"] = [
+            {"name": group.name, "capacity": group.capacity, "links": [list(edge) for edge in group.links]}
+            for group in topology.capacity_groups
+        ]
+    return document
 
 
 def read_topology(value):
-    obj = _record(value, "topology", ("format", "ranks", "links"))
+    obj = _record(value, "topology", ("format", "ranks", "links"), ("capacity_groups",))
     if obj["format"] != TOPOLOGY_FORMAT:
         raise ValueError(f"expected topology format {TOPOLOGY_FORMAT}")
     links = _array(obj["links"], "topology links")
-    return Topology(obj["ranks"], tuple(
-        Link(**_record(link, "link", ("source", "target"), ("capacity", "cost"))) for link in links
-    ))
+    groups = []
+    for entry in _array(obj.get("capacity_groups", []), "topology capacity groups"):
+        group = _record(entry, "capacity group", ("name", "capacity", "links"))
+        edges = tuple(_array(link, "capacity group link") for link in _array(group["links"], "capacity group links"))
+        groups.append(CapacityGroup(group["name"], group["capacity"], edges))
+    return Topology(
+        obj["ranks"],
+        tuple(Link(**_record(link, "link", ("source", "target"), ("capacity", "cost"))) for link in links),
+        tuple(groups),
+    )
 
 
 def _slot_document(slot):

@@ -2,9 +2,11 @@
 
 """Route symbolic values and assign their operations to capacity-limited rounds."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from fractions import Fraction
 from heapq import heappop, heappush
 
+from .check import validate
 from .model import Collective, Plan, Reduce, Request, Slot, Topology, Transfer
 
 
@@ -22,13 +24,14 @@ class _Tree:
 
 
 class _Routes:
-    def __init__(self, topology):
+    def __init__(self, topology, weights=None):
         self.ranks = topology.ranks
         self.outgoing = [[] for _ in range(self.ranks)]
         self.incoming = [[] for _ in range(self.ranks)]
         for link in topology.links:
-            self.outgoing[link.source].append((link.target, link.cost))
-            self.incoming[link.target].append((link.source, link.cost))
+            weight = link.cost if weights is None else weights[link.source, link.target]
+            self.outgoing[link.source].append((link.target, weight))
+            self.incoming[link.target].append((link.source, weight))
         self.cache = {}
 
     def tree(self, root, reverse=False):
@@ -66,11 +69,32 @@ class _Value:
     ready: int = 0
 
 
+@dataclass(slots=True)
+class _Budget:
+    capacity: int
+    first_free: int = 0
+    used: dict[int, int] = field(default_factory=dict)
+
+    def full(self, step):
+        return self.used.get(step, 0) == self.capacity
+
+    def reserve(self, step):
+        self.used[step] = self.used.get(step, 0) + 1
+        while self.full(self.first_free):
+            self.first_free += 1
+
+
 class _Builder:
     def __init__(self, topology, request):
-        self.capacity = {(link.source, link.target): link.capacity for link in topology.links}
-        self.first_free = dict.fromkeys(self.capacity, 0)
-        self.link_use = {edge: {} for edge in self.capacity}
+        groups_by_link = topology.groups_by_link()
+        shared = {group.name: _Budget(group.capacity) for group in topology.capacity_groups}
+        self.budgets = {}
+        for link in topology.links:
+            edge = (link.source, link.target)
+            self.budgets[edge] = (
+                _Budget(link.capacity),
+                *(shared[group.name] for group in groups_by_link[edge]),
+            )
         self.next_slot = [request.input_count(topology.ranks, rank) for rank in range(topology.ranks)]
         self.rounds = []
 
@@ -90,15 +114,12 @@ class _Builder:
 
     def transfer(self, value, target):
         edge = (value.slot.rank, target)
-        usage = self.link_use[edge]
-        capacity = self.capacity[edge]
-        step = max(value.ready, self.first_free[edge])
-        while usage.get(step, 0) == capacity:
+        budgets = self.budgets[edge]
+        step = max(value.ready, *(budget.first_free for budget in budgets))
+        while any(budget.full(step) for budget in budgets):
             step += 1
-        usage[step] = usage.get(step, 0) + 1
-        if step == self.first_free[edge]:
-            while usage.get(self.first_free[edge], 0) == capacity:
-                self.first_free[edge] += 1
+        for budget in budgets:
+            budget.reserve(step)
         return self._append(step, Transfer(value.slot, self._reserve(target)))
 
     def reduce(self, values):
@@ -162,10 +183,8 @@ def _plan_reduction(builder, routes, request, outputs):
                 outputs[rank].append(delivered.slot.index)
 
 
-def compile_plan(topology: Topology, request: Request) -> Plan:
-    """Build a deterministic, topology-constrained plan for the requested collective."""
-    request.check_ranks(topology.ranks)
-    routes = _Routes(topology)
+def _compile_plan(topology, request, weights=None):
+    routes = _Routes(topology, weights)
     builder = _Builder(topology, request)
     outputs = [[] for _ in range(topology.ranks)]
     if request.collective in (Collective.ALLGATHER, Collective.BROADCAST):
@@ -175,3 +194,38 @@ def compile_plan(topology: Topology, request: Request) -> Plan:
     else:
         _plan_reduction(builder, routes, request, outputs)
     return Plan(topology, request, builder.rounds, outputs)
+
+
+def _capacity_weights(topology):
+    groups_by_link = topology.groups_by_link()
+    weights = {}
+    for link in topology.links:
+        edge = (link.source, link.target)
+        effective_capacity = min((link.capacity, *(group.capacity for group in groups_by_link[edge])))
+        weights[edge] = Fraction(1, effective_capacity)
+    return weights
+
+
+def _score(plan, costs):
+    stats = validate(plan)
+    weighted_traffic = sum(
+        costs[operation.source.rank, operation.target.rank]
+        for operations in plan.rounds
+        for operation in operations
+        if isinstance(operation, Transfer)
+    )
+    return stats.rounds, stats.transfers, weighted_traffic
+
+
+def compile_plan(topology: Topology, request: Request, *, routing: str = "cost") -> Plan:
+    """Use minimum-cost routes, or compare verified cost, hop and capacity routes."""
+    request.check_ranks(topology.ranks)
+    if routing == "cost":
+        return _compile_plan(topology, request)
+    if routing != "compare":
+        raise ValueError(f"unknown routing strategy {routing!r}")
+
+    costs = {(link.source, link.target): link.cost for link in topology.links}
+    weight_options = (None, dict.fromkeys(costs, 1), _capacity_weights(topology))
+    candidates = (_compile_plan(topology, request, weights) for weights in weight_options)
+    return min(candidates, key=lambda plan: _score(plan, costs))

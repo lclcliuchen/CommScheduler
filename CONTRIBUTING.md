@@ -1,14 +1,19 @@
 # Contributing
 
-This project welcomes contributions and suggestions. Most contributions require you to
-agree to a Contributor License Agreement (CLA) declaring that you have the right to,
-and actually do, grant us the rights to use your contribution. For details, visit
-https://cla.microsoft.com.
+Use Python 3.11 or later and run the CPU test suite from the checkout.
 
-When you submit a pull request, a CLA-bot will automatically determine whether you need
-to provide a CLA and decorate the PR appropriately (e.g., label, comment). Simply follow the
-instructions provided by the bot. You will only need to do this once across all repositories using our CLA.
+```sh
+python -m unittest discover -s tests -v
+```
 
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
-For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/)
-or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
+For a planner change, include a compact topology and collective fixture that
+exercises the behavior through planning and verification. Check the resulting
+data placement in the simulator. Use deterministic inputs so the same fixture
+can run in CI without GPU hardware.
+
+For a CLI or format change, update the command example or format description
+in the [README](README.md). Discuss changes to the topology or schedule schema
+alongside the behavior of existing files.
+
+The original MSCCL Tools project and its contribution process are maintained
+by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools).

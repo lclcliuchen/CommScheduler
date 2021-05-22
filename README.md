@@ -21,9 +21,32 @@ The simulation returns `[[6, 60], [6, 60], [6, 60]]`. The check reports round co
 
 Topology documents declare `msccl.topology/v2`. Each directed link has a positive `capacity` in chunks per round and a positive `cost` for route selection. The directed ring, bidirectional line, and complete graph are built in. [Weighted topology example](examples/weighted-topology.json)
 
+To model links that share a switch, NIC, or half-duplex connection, add an optional `capacity_groups` array to the topology document. Each entry has a unique `name`, a positive integer `capacity` in chunks per round, and a list of existing directed `links` as `[source, target]` pairs. For example, this group limits the aggregate traffic in both directions between ranks 0 and 1 to one chunk per round.
+
+```json
+{
+  "capacity_groups": [
+    {"name": "half-duplex", "capacity": 1, "links": [[0, 1], [1, 0]]}
+  ]
+}
+```
+
+A transfer uses one unit of capacity on its link and one unit in every group that contains that link. The compiler schedules transfers against all applicable limits while retaining minimum-cost routes. The verifier checks each limit independently, and `msccl check` reports a `capacity_group_peaks` object with the highest observed load for every configured group.
+
 Plans use `msccl.schedule/v2`. A plan embeds its topology and collective request, lists the operations in each round, and lists result slots by rank. Operations read values available at the start of a round and publish new slots at the end. The compiler uses minimum-cost paths for exchanges and directed distribution and reduction trees for the other collectives. Edge capacity constrains scheduling directly. Reported rounds describe this abstract execution model.
 
 The verifier independently propagates the identity and multiplicity of each input chunk through the schedule. Every output must have exactly the collective's expected provenance. It checks missing links, link capacity, reads before writes, and attempts to overwrite slots before exposing results.
+
+## Compare routing strategies
+
+```sh
+msccl plan allreduce --topology topology.json --chunks 8 --routing compare -o schedule.json
+msccl check schedule.json
+```
+
+The default `cost` routing uses the sum of link costs. Request `--routing compare` in the CLI or `routing="compare"` in `compile_plan` to build three fixed candidates. Their routes minimize link cost, hop count, or the sum of inverse link capacity. The capacity weight of a link uses the smallest limit of its own capacity and the capacities of its groups.
+
+The planner independently verifies all three schedules, then selects the one with the fewest rounds, followed by the fewest transfers and the lowest total link cost across those transfers. A complete tie keeps the earliest candidate in the above order. The comparison models round counts and resource use on the given topology. Candidate search is limited to the three routing policies. For reductions, the selected routes can also change the order of floating-point additions.
 
 ## Collectives and chunk order
 

@@ -1,9 +1,28 @@
-from dataclasses import replace
 import json
 import unittest
+from dataclasses import replace
 
-from msccl import Link, Plan, Reduce, Request, Slot, Topology, Transfer, compile_plan, simulate, validate
-from msccl.io import export_csv, export_dot, plan_document, read_plan, read_topology, topology_document
+from msccl import (
+    CapacityGroup,
+    Link,
+    Plan,
+    Reduce,
+    Request,
+    Slot,
+    Topology,
+    Transfer,
+    compile_plan,
+    simulate,
+    validate,
+)
+from msccl.io import (
+    export_csv,
+    export_dot,
+    plan_document,
+    read_plan,
+    read_topology,
+    topology_document,
+)
 
 
 class PlannerTests(unittest.TestCase):
@@ -44,12 +63,89 @@ class PlannerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot receive contributions"):
             compile_plan(topology, Request("allreduce", 1))
 
+    def test_route_comparison_uses_shorter_hop_route_when_it_finishes_earlier(self):
+        topology = Topology(3, (
+            Link(0, 1),
+            Link(1, 2),
+            Link(0, 2, capacity=4, cost=9),
+        ))
+        request = Request("broadcast", 4, 0)
+        direct = compile_plan(topology, request, routing="compare")
+        baseline = compile_plan(topology, request)
+
+        self.assertEqual((validate(baseline).rounds, validate(direct).rounds), (5, 4))
+        self.assertEqual(simulate(direct, [[1, 2, 3, 4], [], []]), ((1, 2, 3, 4),) * 3)
+        self.assertEqual({op.source.rank for row in direct.rounds for op in row}, {0})
+
+    def test_capacity_routes_win_when_low_cost_and_shortest_hop_link_is_narrow(self):
+        topology = Topology(3, (
+            Link(0, 1, capacity=4, cost=2),
+            Link(1, 2, capacity=4, cost=2),
+            Link(0, 2, capacity=1),
+        ))
+        request = Request("broadcast", 4, 0)
+        compared = compile_plan(topology, request, routing="compare")
+        self.assertEqual((validate(compile_plan(topology, request)).rounds, validate(compared).rounds), (4, 2))
+        self.assertEqual({(op.source.rank, op.target.rank) for op in compared.rounds[1]}, {(1, 2)})
+
+        limited = replace(topology, capacity_groups=(CapacityGroup("egress", 1, ((0, 1), (0, 2))),))
+        limited_comparison = compile_plan(limited, request, routing="compare")
+        self.assertEqual(limited_comparison, compile_plan(limited, request))
+        self.assertEqual(validate(limited_comparison).capacity_group_peaks, (("egress", 1),))
+
+    def test_tied_route_comparison_preserves_the_cost_plan(self):
+        topology = Topology.preset("line", 3)
+        request = Request("allreduce", 5)
+        self.assertEqual(compile_plan(topology, request, routing="compare"), compile_plan(topology, request))
+        with self.assertRaisesRegex(ValueError, "unknown routing strategy"):
+            compile_plan(topology, request, routing="unknown")
+
     def test_capacity_reduces_rounds_on_an_independent_link(self):
         request = Request("broadcast", 7, 0)
         small = validate(compile_plan(Topology(2, (Link(0, 1),)), request))
         wide = validate(compile_plan(Topology(2, (Link(0, 1, capacity=3),)), request))
         self.assertEqual((small.rounds, wide.rounds), (7, 3))
         self.assertEqual((small.peak_link_load, wide.peak_link_load), (1, 3))
+
+    def test_shared_capacity_delays_otherwise_parallel_transfers(self):
+        topology = Topology(3, (Link(0, 1, capacity=2), Link(0, 2, capacity=2)))
+        request = Request("broadcast", 3, 0)
+        direct = compile_plan(topology, request)
+        limited = replace(topology, capacity_groups=(CapacityGroup("nic", 2, ((0, 1), (0, 2))),))
+        scheduled = compile_plan(limited, request)
+
+        self.assertEqual((validate(direct).rounds, validate(scheduled).rounds), (2, 3))
+        self.assertEqual(validate(scheduled).capacity_group_peaks, (("nic", 2),))
+        self.assertEqual(simulate(scheduled, [[5, 7, 9], [], []]), ((5, 7, 9),) * 3)
+        with self.assertRaisesRegex(ValueError, "round 0 exceeds shared capacity of group 'nic'"):
+            validate(replace(direct, topology=limited))
+
+    def test_shared_capacity_with_overlapping_group_memberships(self):
+        topology = Topology(
+            4,
+            tuple(Link(0, rank, capacity=2) for rank in range(1, 4)),
+            (CapacityGroup("egress", 2, ((0, 1), (0, 2), (0, 3))),
+             CapacityGroup("bridge", 1, ((0, 2), (0, 3)))),
+        )
+        plan = compile_plan(topology, Request("broadcast", 1, 0))
+        self.assertEqual([[op.target.rank for op in row] for row in plan.rounds], [[1, 2], [3]])
+        self.assertEqual(validate(plan).capacity_group_peaks, (("bridge", 1), ("egress", 2)))
+        self.assertEqual(plan, read_plan(json.loads(json.dumps(plan_document(plan)))))
+        reversed_groups = tuple(
+            replace(group, links=tuple(reversed(group.links))) for group in reversed(topology.capacity_groups)
+        )
+        reordered = replace(topology, links=tuple(reversed(topology.links)), capacity_groups=reversed_groups)
+        self.assertEqual(plan, compile_plan(reordered, plan.request))
+
+    def test_shared_capacity_across_different_sources_and_unused_group(self):
+        topology = Topology(
+            3, (Link(0, 1), Link(1, 2), Link(2, 1)),
+            (CapacityGroup("fabric", 1, ((0, 1), (1, 2))), CapacityGroup("return", 1, ((2, 1),))),
+        )
+        plan = compile_plan(topology, Request("broadcast", 2, 0))
+        self.assertEqual(validate(plan).rounds, 4)
+        self.assertEqual(validate(plan).capacity_group_peaks, (("fabric", 1), ("return", 0)))
+        self.assertEqual(simulate(plan, [[1, 2], [], []]), ((1, 2),) * 3)
 
     def test_json_roundtrip_is_independent_of_link_input_order(self):
         topology = Topology.preset("complete", 4, capacity=2)
@@ -136,3 +232,23 @@ class VerifierTests(unittest.TestCase):
             Topology(2, (Link(0, 2),))
         with self.assertRaisesRegex(ValueError, "positive|at least|greater than"):
             Request("allgather", True)
+
+    def test_capacity_group_rejects_invalid_resources(self):
+        topology = Topology.preset("line", 2)
+        group = CapacityGroup("pipe", 1, ((0, 1),))
+        with self.assertRaisesRegex(ValueError, "duplicate capacity group"):
+            replace(topology, capacity_groups=(group, group))
+        with self.assertRaisesRegex(ValueError, "references missing link 1->2"):
+            replace(topology, capacity_groups=(CapacityGroup("pipe", 1, ((1, 2),)),))
+        with self.assertRaisesRegex(ValueError, "duplicate link"):
+            replace(group, links=((0, 1), (0, 1)))
+        with self.assertRaisesRegex(ValueError, "include at least one link"):
+            replace(group, links=())
+        with self.assertRaisesRegex(ValueError, "capacity group limit"):
+            replace(group, capacity=True)
+        with self.assertRaisesRegex(ValueError, "name must be nonempty"):
+            replace(group, name=" ")
+        document = topology_document(topology)
+        self.assertNotIn("capacity_groups", document)
+        with self.assertRaisesRegex(ValueError, "must be an array"):
+            read_topology({**document, "capacity_groups": {}})

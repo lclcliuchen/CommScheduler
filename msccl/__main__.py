@@ -3,14 +3,21 @@
 """Command-line interface for topology, validation, simulation, and export."""
 
 import argparse
-from dataclasses import asdict
 import json
-from pathlib import Path
 import sys
+from dataclasses import asdict
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import Collective, Request, Topology, compile_plan, simulate, validate
-from .io import export_csv, export_dot, plan_document, read_plan, read_topology, topology_document
+from .io import (
+    export_csv,
+    export_dot,
+    plan_document,
+    read_plan,
+    read_topology,
+    topology_document,
+)
 
 
 def _read(filename):
@@ -47,14 +54,18 @@ def _topology(args):
 
 def _plan(args):
     topology = read_topology(_read(args.topology))
-    plan = compile_plan(topology, Request(args.collective, args.chunks, args.root))
+    plan = compile_plan(topology, Request(args.collective, args.chunks, args.root), routing=args.routing)
     validate(plan)
     _write_json(args.output, plan_document(plan))
 
 
 def _check(args):
     plan = read_plan(_read(args.schedule))
-    _write_json(args.output, asdict(validate(plan)))
+    report = asdict(validate(plan))
+    group_peaks = report.pop("capacity_group_peaks")
+    if group_peaks:
+        report["capacity_group_peaks"] = dict(group_peaks)
+    _write_json(args.output, report)
 
 
 def _simulate(args):
@@ -91,6 +102,8 @@ def _parser():
     plan.add_argument("--topology", required=True, help="path to a v2 topology JSON document")
     plan.add_argument("--chunks", type=int, default=1)
     plan.add_argument("--root", type=int, help="source rank for broadcast")
+    plan.add_argument("--routing", choices=("cost", "compare"), default="cost",
+                      help="use link costs or compare three verified routing candidates")
     plan.set_defaults(handler=_plan)
     _output_argument(plan)
 

@@ -27,10 +27,40 @@ class Link:
             raise ValueError("topology links must connect different ranks")
 
 
+@dataclass(frozen=True, order=True, slots=True)
+class CapacityGroup:
+    """Limit the combined transfers on a set of directed links per round."""
+
+    name: str
+    capacity: int
+    links: tuple[tuple[int, int], ...]
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name or self.name != self.name.strip():
+            raise ValueError("capacity group name must be nonempty with no surrounding whitespace")
+        _integer(self.capacity, "capacity group limit", 1)
+        edges = set()
+        for pair in self.links:
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("capacity group links must be [source, target] pairs")
+            source, target = pair
+            _integer(source, "capacity group link source", 0)
+            _integer(target, "capacity group link target", 0)
+            if source == target:
+                raise ValueError("capacity group links must connect different ranks")
+            if (source, target) in edges:
+                raise ValueError(f"duplicate link {source}->{target} in capacity group {self.name!r}")
+            edges.add((source, target))
+        if not edges:
+            raise ValueError("capacity group must include at least one link")
+        object.__setattr__(self, "links", tuple(sorted(edges)))
+
+
 @dataclass(frozen=True, slots=True)
 class Topology:
     ranks: int
     links: tuple[Link, ...]
+    capacity_groups: tuple[CapacityGroup, ...] = ()
 
     def __post_init__(self):
         _integer(self.ranks, "rank count", 1)
@@ -46,6 +76,26 @@ class Topology:
                 raise ValueError(f"duplicate link {link.source}->{link.target}")
             edges.add(edge)
         object.__setattr__(self, "links", tuple(sorted(links)))
+
+        groups = tuple(self.capacity_groups)
+        names = set()
+        for group in groups:
+            if not isinstance(group, CapacityGroup):
+                raise ValueError("topology capacity groups must be CapacityGroup records")
+            if group.name in names:
+                raise ValueError(f"duplicate capacity group {group.name!r}")
+            for source, target in group.links:
+                if (source, target) not in edges:
+                    raise ValueError(f"capacity group {group.name!r} references missing link {source}->{target}")
+            names.add(group.name)
+        object.__setattr__(self, "capacity_groups", tuple(sorted(groups)))
+
+    def groups_by_link(self) -> dict[tuple[int, int], list[CapacityGroup]]:
+        groups = {(link.source, link.target): [] for link in self.links}
+        for group in self.capacity_groups:
+            for edge in group.links:
+                groups[edge].append(group)
+        return groups
 
     @classmethod
     def preset(cls, name, ranks, capacity=1):
