@@ -84,6 +84,32 @@ class CLITests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("only one input document", result.stderr)
 
+    def test_plan_custom_and_simulate_asymmetric_outputs(self):
+        spec = {
+            "format": "msccl.collective/v2",
+            "input_counts": [1, 1, 0],
+            "output_sources": [[], [], [[[0, 0], [1, 0]], [[1, 0]]]],
+        }
+        with TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            topology = work / "topology.json"
+            self.assert_success(command("topology", "line", "--ranks", 3, "-o", topology))
+            schedule = work / "schedule.json"
+            self.assert_success(command(
+                "plan-custom", "-", "--topology", topology, "--routing", "compare",
+                "-o", schedule, stdin=json.dumps(spec),
+            ))
+            self.assertEqual(json.loads(schedule.read_text())["request"], {"collective": "custom", "spec": spec})
+            report = json.loads(self.assert_success(command("check", schedule)))
+            self.assertEqual((report["transfers"], report["reductions"]), (3, 1))
+            actual = self.assert_success(command("simulate", schedule, "--inputs", "-", stdin="[[4], [6], []]"))
+            self.assertEqual(json.loads(actual), [[], [], [10, 6]])
+
+    def test_plan_custom_rejects_two_inputs_on_standard_input(self):
+        result = command("plan-custom", "-", "--topology", "-", stdin="{}")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("only one input document", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

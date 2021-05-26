@@ -60,6 +60,28 @@ The planner independently verifies all three schedules, then selects the one wit
 
 N is the value of `--chunks`. The numerical simulator uses finite integer or floating-point values. The order of floating-point additions follows the generated reduction tree.
 
+## Define a custom collective
+
+When output shapes or ownership vary by rank, use a `msccl.collective/v2` document. Set `input_counts` to the number of initial slots at each rank. In `output_sources`, provide one row per rank and a list of input slots for every desired output. Each slot is a zero-based `[rank, index]` pair. An output copies one input or sums several distinct inputs. Individual ranks can have empty input or output rows.
+
+```sh
+cat > collective.json <<'JSON'
+{
+  "format": "msccl.collective/v2",
+  "input_counts": [1, 1, 0],
+  "output_sources": [[], [], [[[0, 0], [1, 0]], [[1, 0]]]]
+}
+JSON
+msccl topology line --ranks 3 -o topology.json
+msccl plan-custom collective.json --topology topology.json --routing compare -o schedule.json
+msccl check schedule.json
+printf '%s\n' '[[4], [6], []]' | msccl simulate schedule.json --inputs -
+```
+
+The result is `[[], [], [10, 6]]`. The planner reuses previously delivered inputs across outputs and performs sums at the destination. Only requested input-to-output paths need to be reachable. The schedule embeds the specification so the checker can verify output order and provenance separately from the numerical values. The specification describes copies and sums of original input slots, with no executable callbacks or runtime-specific launch instructions.
+
+In Python, pass a `CustomRequest(input_counts, output_sources)` and use `Slot(rank, index)` for each source. `compile_plan`, `validate`, and `simulate` use the same entry points as the built-in collectives.
+
 ## Python and verification
 
 ```python

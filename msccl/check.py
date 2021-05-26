@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from math import isfinite
 
-from .model import Collective, Plan, Slot, Transfer
+from .model import Collective, CustomRequest, Plan, Slot, Transfer
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +83,8 @@ def _execute(plan, state, combine):
 
 def _expected(plan, rank, output):
     request = plan.request
+    if isinstance(request, CustomRequest):
+        return Counter(request.output_sources[rank][output])
     ranks = plan.topology.ranks
     if request.collective is Collective.BROADCAST:
         return Counter((Slot(request.root, output),))

@@ -166,6 +166,48 @@ class Slot:
 
 
 @dataclass(frozen=True, slots=True)
+class CustomRequest:
+    """Specify each rank's initial slots and the input sources of each output."""
+
+    input_counts: tuple[int, ...]
+    output_sources: tuple[tuple[tuple[Slot, ...], ...], ...]
+
+    def __post_init__(self):
+        counts = tuple(self.input_counts)
+        rows = tuple(tuple(row) for row in self.output_sources)
+        if not counts or len(rows) != len(counts):
+            raise ValueError("custom collective needs an input count and an output row for each rank")
+        if not any(rows):
+            raise ValueError("custom collective requires at least one output")
+        for count in counts:
+            _integer(count, "custom collective input count", 0)
+        normalized = []
+        for rank, row in enumerate(rows):
+            outputs = []
+            for output, sources in enumerate(row):
+                sources = tuple(sources)
+                label = f"custom collective rank {rank} output {output}"
+                if not sources or any(not isinstance(source, Slot) for source in sources):
+                    raise ValueError(f"{label} requires one or more input slots")
+                if len(set(sources)) != len(sources):
+                    raise ValueError(f"{label} repeats an input slot")
+                for source in sources:
+                    if source.rank >= len(counts) or source.index >= counts[source.rank]:
+                        raise ValueError(f"{label} references nonexistent input {source.rank}:{source.index}")
+                outputs.append(tuple(sorted(sources)))
+            normalized.append(tuple(outputs))
+        object.__setattr__(self, "input_counts", counts)
+        object.__setattr__(self, "output_sources", tuple(normalized))
+
+    def check_ranks(self, ranks):
+        if len(self.input_counts) != ranks:
+            raise ValueError(f"custom collective rank count {len(self.input_counts)} does not match topology rank count {ranks}")
+
+    def input_count(self, ranks, rank):
+        return self.input_counts[rank]
+
+
+@dataclass(frozen=True, slots=True)
 class Transfer:
     source: Slot
     target: Slot
@@ -199,18 +241,22 @@ Operation = Transfer | Reduce
 @dataclass(frozen=True, slots=True)
 class Plan:
     topology: Topology
-    request: Request
+    request: Request | CustomRequest
     rounds: tuple[tuple[Operation, ...], ...]
     outputs: tuple[tuple[int, ...], ...]
 
     def __post_init__(self):
-        if not isinstance(self.topology, Topology) or not isinstance(self.request, Request):
-            raise ValueError("plan requires a Topology and a Request")
+        if not isinstance(self.topology, Topology) or not isinstance(self.request, (Request, CustomRequest)):
+            raise ValueError("plan requires a Topology and a collective request")
         ranks = self.topology.ranks
         self.request.check_ranks(ranks)
         rounds = tuple(tuple(operations) for operations in self.rounds)
         outputs = tuple(tuple(slots) for slots in self.outputs)
-        if len(outputs) != ranks or any(len(row) != self.request.output_count(ranks) for row in outputs):
+        if isinstance(self.request, CustomRequest):
+            output_counts = tuple(map(len, self.request.output_sources))
+        else:
+            output_counts = (self.request.output_count(ranks),) * ranks
+        if tuple(map(len, outputs)) != output_counts:
             raise ValueError("plan output slots do not match the collective shape")
         for row in outputs:
             for slot in row:

@@ -14,6 +14,7 @@ from .io import (
     export_csv,
     export_dot,
     plan_document,
+    read_custom_collective,
     read_plan,
     read_topology,
     topology_document,
@@ -53,8 +54,14 @@ def _topology(args):
 
 
 def _plan(args):
+    if args.spec is None:
+        request = Request(args.collective, args.chunks, args.root)
+    else:
+        if args.topology == args.spec == "-":
+            raise ValueError("only one input document can come from standard input")
+        request = read_custom_collective(_read(args.spec))
     topology = read_topology(_read(args.topology))
-    plan = compile_plan(topology, Request(args.collective, args.chunks, args.root), routing=args.routing)
+    plan = compile_plan(topology, request, routing=args.routing)
     validate(plan)
     _write_json(args.output, plan_document(plan))
 
@@ -86,6 +93,14 @@ def _output_argument(parser):
     parser.add_argument("-o", "--output", default="-", help="output path (default: stdout)")
 
 
+def _plan_arguments(parser):
+    parser.add_argument("--topology", required=True, help="path to a v2 topology JSON document")
+    parser.add_argument("--routing", choices=("cost", "compare"), default="cost",
+                        help="use link costs or compare three verified routing candidates")
+    parser.set_defaults(handler=_plan)
+    _output_argument(parser)
+
+
 def _parser():
     parser = argparse.ArgumentParser(prog="msccl", description="Compile and verify collective schedules offline")
     subcommands = parser.add_subparsers(required=True)
@@ -99,13 +114,14 @@ def _parser():
 
     plan = subcommands.add_parser("plan", help="compile a collective against a topology")
     plan.add_argument("collective", choices=tuple(kind.value for kind in Collective))
-    plan.add_argument("--topology", required=True, help="path to a v2 topology JSON document")
     plan.add_argument("--chunks", type=int, default=1)
     plan.add_argument("--root", type=int, help="source rank for broadcast")
-    plan.add_argument("--routing", choices=("cost", "compare"), default="cost",
-                      help="use link costs or compare three verified routing candidates")
-    plan.set_defaults(handler=_plan)
-    _output_argument(plan)
+    plan.set_defaults(spec=None)
+    _plan_arguments(plan)
+
+    custom = subcommands.add_parser("plan-custom", help="compile outputs defined by an input provenance specification")
+    custom.add_argument("spec", help="path to a v2 custom collective JSON document")
+    _plan_arguments(custom)
 
     check = subcommands.add_parser("check", help="validate a schedule and report its resource usage")
     check.add_argument("schedule")

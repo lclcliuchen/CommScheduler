@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from msccl import (
     CapacityGroup,
+    CustomRequest,
     Link,
     Plan,
     Reduce,
@@ -16,9 +17,11 @@ from msccl import (
     validate,
 )
 from msccl.io import (
+    custom_collective_document,
     export_csv,
     export_dot,
     plan_document,
+    read_custom_collective,
     read_plan,
     read_topology,
     topology_document,
@@ -166,6 +169,62 @@ class PlannerTests(unittest.TestCase):
             "0,transfer,0:0,1,0", "1,transfer,1:0,2,0",
         ])
         self.assertIn('r0 -> r2 [label="0 transfers / capacity 1"];', export_dot(plan))
+
+
+class CustomCollectiveTests(unittest.TestCase):
+    def test_partial_topology_supports_fanout_sum_and_local_output(self):
+        topology = Topology(5, (Link(0, 1), Link(1, 2), Link(1, 3)))
+        spec = CustomRequest(
+            (2, 1, 0, 0, 1),
+            ((), (), ((Slot(1, 0), Slot(0, 0)), (Slot(0, 1),)), ((Slot(0, 0),),), ((Slot(4, 0),),)),
+        )
+        plan = compile_plan(topology, spec, routing="compare")
+        self.assertEqual(simulate(plan, [[4, 8], [6], [], [], [3]]), ((), (), (10, 8), (4,), (3,)))
+        # The first input reaches rank 1 once, even though two destinations use it.
+        stats = validate(plan)
+        self.assertEqual((stats.transfers, stats.reductions), (6, 1))
+        self.assertEqual(plan, read_plan(json.loads(json.dumps(plan_document(plan)))))
+        self.assertEqual(spec, read_custom_collective(custom_collective_document(spec)))
+        self.assertEqual(spec.output_sources[2][0], (Slot(0, 0), Slot(1, 0)))
+
+    def test_reports_unreachable_requested_output(self):
+        topology = Topology(3, (Link(0, 1),))
+        spec = CustomRequest((1, 0, 0), ((), (), ((Slot(0, 0),),)))
+        with self.assertRaisesRegex(ValueError, "rank 0 cannot reach rank 2"):
+            compile_plan(topology, spec)
+
+    def test_spec_rejects_invalid_counts_sources_and_topology_mismatch(self):
+        with self.assertRaisesRegex(ValueError, "one or more input slots"):
+            CustomRequest((1,), (((),),))
+        with self.assertRaisesRegex(ValueError, "at least one output"):
+            CustomRequest((1,), ((),))
+        with self.assertRaisesRegex(ValueError, "input count and an output row"):
+            CustomRequest((2,), ((), ()))
+        with self.assertRaisesRegex(ValueError, "input count must be an integer"):
+            CustomRequest((True,), (((Slot(0, 0),),),))
+        with self.assertRaisesRegex(ValueError, "nonexistent input 1:0"):
+            CustomRequest((1,), (((Slot(1, 0),),),))
+        with self.assertRaisesRegex(ValueError, "nonexistent input 0:1"):
+            CustomRequest((1,), (((Slot(0, 1),),),))
+        with self.assertRaisesRegex(ValueError, "repeats an input slot"):
+            CustomRequest((1,), (((Slot(0, 0), Slot(0, 0)),),))
+        with self.assertRaisesRegex(ValueError, "must be an array"):
+            read_custom_collective({
+                "format": "msccl.collective/v2", "input_counts": [1], "output_sources": [{}],
+            })
+
+        spec = CustomRequest((1,), (((Slot(0, 0),),),))
+        with self.assertRaisesRegex(ValueError, "rank count 1 does not match topology rank count 2"):
+            compile_plan(Topology.preset("line", 2), spec)
+
+    def test_verifier_rejects_same_numeric_output_with_wrong_origin(self):
+        topology = Topology(2, (Link(0, 1),))
+        spec = CustomRequest((2, 0), ((), ((Slot(0, 0),), (Slot(0, 1),))))
+        plan = compile_plan(topology, spec)
+        with self.assertRaisesRegex(ValueError, "rank 1 output 0 has incorrect collective provenance"):
+            simulate(replace(plan, outputs=((), tuple(reversed(plan.outputs[1])))), [[5, 5], []])
+        with self.assertRaisesRegex(ValueError, "output slots do not match"):
+            replace(plan, outputs=((), ()))
 
 
 class VerifierTests(unittest.TestCase):

@@ -7,7 +7,16 @@ from fractions import Fraction
 from heapq import heappop, heappush
 
 from .check import validate
-from .model import Collective, Plan, Reduce, Request, Slot, Topology, Transfer
+from .model import (
+    Collective,
+    CustomRequest,
+    Plan,
+    Reduce,
+    Request,
+    Slot,
+    Topology,
+    Transfer,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +25,8 @@ class _Tree:
     order: tuple[int, ...]
 
     def path_to(self, target):
+        if target != self.order[0] and target not in self.parent:
+            raise ValueError(f"rank {self.order[0]} cannot reach rank {target}")
         path = []
         while target in self.parent:
             path.append(target)
@@ -34,10 +45,18 @@ class _Routes:
             self.incoming[link.target].append((link.source, weight))
         self.cache = {}
 
-    def tree(self, root, reverse=False):
+    def tree(self, root, reverse=False, *, require_all=True):
         key = (root, reverse)
-        if key in self.cache:
-            return self.cache[key]
+        if key not in self.cache:
+            self.cache[key] = self._shortest_paths(root, reverse)
+        tree = self.cache[key]
+        if require_all and len(tree.order) != self.ranks:
+            missing = sorted(set(range(self.ranks)) - tree.parent.keys() - {root})
+            action = "cannot receive contributions from" if reverse else "cannot reach"
+            raise ValueError(f"rank {root} {action} ranks {missing}")
+        return tree
+
+    def _shortest_paths(self, root, reverse):
         edges = self.incoming if reverse else self.outgoing
         distances = {root: 0}
         parent = {}
@@ -54,13 +73,7 @@ class _Routes:
                     distances[peer] = candidate
                     parent[peer] = rank
                     heappush(queue, (candidate, peer))
-        if len(order) != self.ranks:
-            missing = sorted(set(range(self.ranks)) - distances.keys())
-            action = "cannot receive contributions from" if reverse else "cannot reach"
-            raise ValueError(f"rank {root} {action} ranks {missing}")
-        result = _Tree(parent, tuple(order))
-        self.cache[key] = result
-        return result
+        return _Tree(parent, tuple(order))
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,11 +196,31 @@ def _plan_reduction(builder, routes, request, outputs):
                 outputs[rank].append(delivered.slot.index)
 
 
+def _plan_custom(builder, routes, request, outputs):
+    deliveries = {}
+    for rank, row in enumerate(request.output_sources):
+        for sources in row:
+            available = []
+            for origin in sources:
+                if origin not in deliveries:
+                    deliveries[origin] = {origin.rank: builder.input(origin.rank, origin.index)}
+                copies = deliveries[origin]
+                if rank not in copies:
+                    tree = routes.tree(origin.rank, require_all=False)
+                    for peer in tree.path_to(rank):
+                        if peer not in copies:
+                            copies[peer] = builder.transfer(copies[tree.parent[peer]], peer)
+                available.append(copies[rank])
+            outputs[rank].append(builder.reduce(available).slot.index)
+
+
 def _compile_plan(topology, request, weights=None):
     routes = _Routes(topology, weights)
     builder = _Builder(topology, request)
     outputs = [[] for _ in range(topology.ranks)]
-    if request.collective in (Collective.ALLGATHER, Collective.BROADCAST):
+    if isinstance(request, CustomRequest):
+        _plan_custom(builder, routes, request, outputs)
+    elif request.collective in (Collective.ALLGATHER, Collective.BROADCAST):
         _plan_gather(builder, routes, request, outputs)
     elif request.collective is Collective.ALLTOALL:
         _plan_exchange(builder, routes, request, outputs)
@@ -217,7 +250,7 @@ def _score(plan, costs):
     return stats.rounds, stats.transfers, weighted_traffic
 
 
-def compile_plan(topology: Topology, request: Request, *, routing: str = "cost") -> Plan:
+def compile_plan(topology: Topology, request: Request | CustomRequest, *, routing: str = "cost") -> Plan:
     """Use minimum-cost routes, or compare verified cost, hop and capacity routes."""
     request.check_ranks(topology.ranks)
     if routing == "cost":

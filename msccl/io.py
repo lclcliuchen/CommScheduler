@@ -7,10 +7,21 @@ from collections import Counter
 from dataclasses import asdict
 from io import StringIO
 
-from .model import CapacityGroup, Link, Plan, Reduce, Request, Slot, Topology, Transfer
+from .model import (
+    CapacityGroup,
+    CustomRequest,
+    Link,
+    Plan,
+    Reduce,
+    Request,
+    Slot,
+    Topology,
+    Transfer,
+)
 
 TOPOLOGY_FORMAT = "msccl.topology/v2"
 PLAN_FORMAT = "msccl.schedule/v2"
+COLLECTIVE_FORMAT = "msccl.collective/v2"
 
 
 def _record(value, name, required, optional=()):
@@ -67,6 +78,32 @@ def _read_slot(value):
     return Slot(*pair)
 
 
+def custom_collective_document(request):
+    return {
+        "format": COLLECTIVE_FORMAT,
+        "input_counts": list(request.input_counts),
+        "output_sources": [
+            [[_slot_document(origin) for origin in output] for output in row]
+            for row in request.output_sources
+        ],
+    }
+
+
+def read_custom_collective(value):
+    obj = _record(value, "custom collective", ("format", "input_counts", "output_sources"))
+    if obj["format"] != COLLECTIVE_FORMAT:
+        raise ValueError(f"expected custom collective format {COLLECTIVE_FORMAT}")
+    counts = _array(obj["input_counts"], "custom collective input counts")
+    outputs = tuple(
+        tuple(
+            tuple(_read_slot(origin) for origin in _array(output, "custom collective output sources"))
+            for output in _array(row, "custom collective rank output row")
+        )
+        for row in _array(obj["output_sources"], "custom collective rank outputs")
+    )
+    return CustomRequest(tuple(counts), outputs)
+
+
 def _operation_document(op):
     target = _slot_document(op.target)
     if isinstance(op, Transfer):
@@ -86,14 +123,27 @@ def _read_operation(value):
     raise ValueError(f"unknown operation kind {op['kind']!r}")
 
 
+def _request_document(request):
+    if isinstance(request, CustomRequest):
+        return {"collective": "custom", "spec": custom_collective_document(request)}
+    result = {"collective": request.collective.value, "chunks": request.chunks}
+    if request.root is not None:
+        result["root"] = request.root
+    return result
+
+
+def _read_request(value):
+    if isinstance(value, dict) and value.get("collective") == "custom":
+        record = _record(value, "custom schedule request", ("collective", "spec"))
+        return read_custom_collective(record["spec"])
+    return Request(**_record(value, "request", ("collective", "chunks"), ("root",)))
+
+
 def plan_document(plan):
-    request = {"collective": plan.request.collective.value, "chunks": plan.request.chunks}
-    if plan.request.root is not None:
-        request["root"] = plan.request.root
     return {
         "format": PLAN_FORMAT,
         "topology": topology_document(plan.topology),
-        "request": request,
+        "request": _request_document(plan.request),
         "rounds": [[_operation_document(op) for op in operations] for operations in plan.rounds],
         "outputs": [list(row) for row in plan.outputs],
     }
@@ -104,7 +154,7 @@ def read_plan(value):
     if obj["format"] != PLAN_FORMAT:
         raise ValueError(f"expected schedule format {PLAN_FORMAT}")
     topology = read_topology(obj["topology"])
-    request = Request(**_record(obj["request"], "request", ("collective", "chunks"), ("root",)))
+    request = _read_request(obj["request"])
     rounds = tuple(tuple(_read_operation(op) for op in _array(row, "round")) for row in _array(obj["rounds"], "rounds"))
     outputs = tuple(tuple(_array(row, "rank outputs")) for row in _array(obj["outputs"], "outputs"))
     return Plan(topology, request, rounds, outputs)
