@@ -7,6 +7,7 @@ from fractions import Fraction
 from heapq import heappop, heappush
 
 from .check import validate
+from .exact import DEFAULT_EXACT_TIMEOUT_MS, _compile_exact_plan
 from .model import (
     Collective,
     CustomRequest,
@@ -250,9 +251,23 @@ def _score(plan, costs):
     return stats.rounds, stats.transfers, weighted_traffic
 
 
-def compile_plan(topology: Topology, request: Request | CustomRequest, *, routing: str = "cost") -> Plan:
-    """Use minimum-cost routes, or compare verified cost, hop and capacity routes."""
+def compile_plan(
+    topology: Topology,
+    request: Request | CustomRequest,
+    *,
+    routing: str = "cost",
+    max_rounds: int | None = None,
+    timeout_ms: int | None = None,
+) -> Plan:
+    """Compile a heuristic schedule or prove the minimum round count for copies."""
     request.check_ranks(topology.ranks)
+    if routing == "exact":
+        return _compile_exact_plan(
+            topology, request, max_rounds=max_rounds,
+            timeout_ms=DEFAULT_EXACT_TIMEOUT_MS if timeout_ms is None else timeout_ms,
+        )
+    if max_rounds is not None or timeout_ms is not None:
+        raise ValueError("max_rounds and timeout_ms require exact routing")
     if routing == "cost":
         return _compile_plan(topology, request)
     if routing != "compare":

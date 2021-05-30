@@ -48,6 +48,24 @@ The default `cost` routing uses the sum of link costs. Request `--routing compar
 
 The planner independently verifies all three schedules, then selects the one with the fewest rounds, followed by the fewest transfers and the lowest total link cost across those transfers. A complete tie keeps the earliest candidate in the above order. The comparison models round counts and resource use on the given topology. Candidate search is limited to the three routing policies. For reductions, the selected routes can also change the order of floating-point additions.
 
+## Prove the minimum round count for copies
+
+Install the optional Z3 backend and select exact routing for a small collective.
+
+```sh
+python -m pip install '.[exact]'
+msccl plan broadcast --topology examples/diamond-topology.json --root 0 --chunks 2 \
+  --routing exact --max-rounds 2 -o schedule.json
+msccl check schedule.json
+printf '%s\n' '[[3, 7], [], [], []]' | msccl simulate schedule.json --inputs -
+```
+
+The four ranks each receive `[3, 7]`. The two chunks take different routes to the final rank and arrive in two rounds. The three heuristic routing policies take three rounds on this topology. One round is impossible because the final rank is two links from the root.
+
+`--routing exact` and `compile_plan(..., routing="exact")` support `broadcast`, `allgather`, `alltoall`, and `plan-custom` requests where each output copies one input. Use heuristic routing for sums and reduction collectives. The solver models when a rank first receives a chunk, which links carry each copy, and how many transfers use each link and shared capacity group in a round. Ranks can retain every chunk they receive. It searches monotonically across round counts and returns a verified schedule only when smaller counts have been ruled out by directed distances or an unsatisfiable solver result. The objective is total rounds in the abstract execution model. Link costs break ties in heuristic routing, and different Z3 versions may choose different minimum-round schedules.
+
+`--max-rounds` (Python `max_rounds`) bounds the requested round count. The default search uses the number of transfers in feasible serialized delivery as an upper bound. `--timeout-ms` (Python `timeout_ms`) gives the search a default budget of 10,000 milliseconds. The exact planner limits the input layout to 100,000 rank and slot entries and bounds its model to 100,000 estimated terms. If a resource limit or incomplete solver result prevents a proof, planning fails with a diagnostic and the previous output file remains intact.
+
 ## Collectives and chunk order
 
 | Collective | Inputs per rank | Outputs per rank |
@@ -96,6 +114,6 @@ Run `python -m unittest discover -s tests -v` for the offline suite.
 
 ## Migration
 
-The pre-v2 Git archive preserves the MSCCLang DSL, Z3 solver commands, legacy JSON/XML formats, registered machine plans, and NCCL launcher. The v2 command produces portable schedules for planning, inspection, and CPU simulation. CSV and DOT are inspection exports. Hardware launch and runtime XML remain v1 workflows.
+The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, legacy JSON/XML formats, registered machine plans, and NCCL launcher. The v2 command produces portable schedules for planning, inspection, and CPU simulation. CSV and DOT are inspection exports. Hardware launch and runtime XML remain v1 workflows.
 
 The original MSCCL Tools project was created by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools). This repository remains distributed under the [MIT license](LICENSE).

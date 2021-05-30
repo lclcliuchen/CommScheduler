@@ -12,6 +12,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = []
 
+[project.optional-dependencies]
+exact = ["z3-solver>=4.13"]
+
 [project.scripts]
 msccl = "msccl.__main__:main"
 

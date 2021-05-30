@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -109,6 +110,22 @@ class CLITests(unittest.TestCase):
         result = command("plan-custom", "-", "--topology", "-", stdin="{}")
         self.assertEqual(result.returncode, 2)
         self.assertIn("only one input document", result.stderr)
+
+    @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
+    def test_exact_cli_verifies_plan_and_preserves_output_on_infeasible_bound(self):
+        topology = self.assert_success(command("topology", "line", "--ranks", 3))
+        with TemporaryDirectory() as temporary:
+            schedule = Path(temporary) / "schedule.json"
+            arguments = ("plan", "broadcast", "--root", 0, "--routing", "exact", "--topology", "-", "-o", schedule)
+            self.assert_success(command(*arguments, "--max-rounds", 2, stdin=topology))
+            saved = schedule.read_bytes()
+            check = json.loads(self.assert_success(command("check", schedule)))
+            self.assertEqual(check["rounds"], 2)
+
+            rejected = command(*arguments, "--max-rounds", 1, stdin=topology)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn("directed paths require at least 2", rejected.stderr)
+            self.assertEqual(schedule.read_bytes(), saved)
 
 
 if __name__ == "__main__":
