@@ -98,7 +98,7 @@ def _output_argument(parser):
 def _plan_arguments(parser):
     parser.add_argument("--topology", required=True, help="path to a v2 topology JSON document")
     parser.add_argument("--routing", choices=("cost", "compare", "exact"), default="cost",
-                        help="use link costs, compare heuristic routes, or prove a minimum for copy collectives")
+                        help="use link costs, compare heuristic routes, or prove a minimum round count")
     parser.add_argument("--max-rounds", type=int, help="limit the exact search to this round count")
     parser.add_argument("--timeout-ms", type=int, help="exact search time budget (default: 10000 ms)")
     parser.set_defaults(handler=_plan)

@@ -259,7 +259,7 @@ def compile_plan(
     max_rounds: int | None = None,
     timeout_ms: int | None = None,
 ) -> Plan:
-    """Compile a heuristic schedule or prove the minimum round count for copies."""
+    """Compile a heuristic schedule or prove the minimum round count."""
     request.check_ranks(topology.ranks)
     if routing == "exact":
         return _compile_exact_plan(

@@ -127,6 +127,22 @@ class CLITests(unittest.TestCase):
             self.assertIn("directed paths require at least 2", rejected.stderr)
             self.assertEqual(schedule.read_bytes(), saved)
 
+    @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
+    def test_exact_cli_plans_reduce_scatter_and_checks_its_sums(self):
+        topology = self.assert_success(command("topology", "line", "--ranks", 3))
+        with TemporaryDirectory() as temporary:
+            schedule = Path(temporary) / "schedule.json"
+            self.assert_success(command(
+                "plan", "reduce-scatter", "--routing", "exact", "--max-rounds", 3,
+                "--topology", "-", "-o", schedule, stdin=topology,
+            ))
+            stats = json.loads(self.assert_success(command("check", schedule)))
+            result = self.assert_success(command(
+                "simulate", schedule, "--inputs", "-", stdin="[[2, 13, 41], [3, 17, 43], [5, 19, 47]]",
+            ))
+            self.assertEqual(stats["rounds"], 3)
+            self.assertEqual(json.loads(result), [[10], [49], [131]])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,22 +23,24 @@ BROADCAST = Request("broadcast", 2, 0)
 class ExactRoutingValidationTests(unittest.TestCase):
     def test_local_outputs_need_no_solver_or_rounds(self):
         with patch.dict("sys.modules", {"z3": None}):
-            plan = compile_plan(Topology(1, ()), Request("allgather", 2), routing="exact", max_rounds=0)
-        self.assertEqual(plan.rounds, ())
-        self.assertEqual(simulate(plan, [[8, 3]]), ((8, 3),))
+            for name in ("allgather", "allreduce", "reduce-scatter"):
+                with self.subTest(collective=name):
+                    plan = compile_plan(Topology(1, ()), Request(name, 2), routing="exact", max_rounds=0)
+                    self.assertEqual(plan.rounds, ())
+                    self.assertEqual(simulate(plan, [[8, 3]]), ((8, 3),))
 
-    def test_options_and_unsupported_reductions_report_specific_errors(self):
+    def test_invalid_options_report_specific_errors(self):
         with self.assertRaisesRegex(ValueError, "require exact routing"):
             compile_plan(DIAMOND, BROADCAST, max_rounds=2)
         with self.assertRaisesRegex(ValueError, "max_rounds must be a nonnegative integer"):
             compile_plan(DIAMOND, BROADCAST, routing="exact", max_rounds=True)
         with self.assertRaisesRegex(ValueError, "timeout_ms must be an integer"):
             compile_plan(DIAMOND, BROADCAST, routing="exact", timeout_ms=0)
-        with self.assertRaisesRegex(ValueError, "reduction collective 'allreduce'"):
-            compile_plan(DIAMOND, Request("allreduce", 1), routing="exact")
-        spec = CustomRequest((1, 1), ((), ((Slot(0, 0), Slot(1, 0)),)))
-        with self.assertRaisesRegex(ValueError, "copy-only custom collectives"):
-            compile_plan(Topology(2, (Link(0, 1),)), spec, routing="exact")
+
+    def test_large_contribution_spaces_are_rejected_before_solving(self):
+        topology = Topology.preset("complete", 20)
+        with self.assertRaisesRegex(ValueError, "model exceeds its size limit for one round"):
+            compile_plan(topology, Request("allreduce", 1), routing="exact")
 
     def test_reachability_and_horizon_lower_bound_before_solver(self):
         with self.assertRaisesRegex(ValueError, r"rank 0 cannot reach requested output ranks \[2, 3\]"):

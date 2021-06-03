@@ -48,7 +48,7 @@ The default `cost` routing uses the sum of link costs. Request `--routing compar
 
 The planner independently verifies all three schedules, then selects the one with the fewest rounds, followed by the fewest transfers and the lowest total link cost across those transfers. A complete tie keeps the earliest candidate in the above order. The comparison models round counts and resource use on the given topology. Candidate search is limited to the three routing policies. For reductions, the selected routes can also change the order of floating-point additions.
 
-## Prove the minimum round count for copies
+## Prove the minimum round count
 
 Install the optional Z3 backend and select exact routing for a small collective.
 
@@ -62,9 +62,13 @@ printf '%s\n' '[[3, 7], [], [], []]' | msccl simulate schedule.json --inputs -
 
 The four ranks each receive `[3, 7]`. The two chunks take different routes to the final rank and arrive in two rounds. The three heuristic routing policies take three rounds on this topology. One round is impossible because the final rank is two links from the root.
 
-`--routing exact` and `compile_plan(..., routing="exact")` support `broadcast`, `allgather`, `alltoall`, and `plan-custom` requests where each output copies one input. Use heuristic routing for sums and reduction collectives. The solver models when a rank first receives a chunk, which links carry each copy, and how many transfers use each link and shared capacity group in a round. Ranks can retain every chunk they receive. It searches monotonically across round counts and returns a verified schedule only when smaller counts have been ruled out by directed distances or an unsatisfiable solver result. The objective is total rounds in the abstract execution model. Link costs break ties in heuristic routing, and different Z3 versions may choose different minimum-round schedules.
+Use `--routing exact` or `compile_plan(..., routing="exact")` for the built-in collectives and custom copies or sums. The solver records each value by the input slots contributing to it. A reduction reads disjoint partials already available on one rank, includes each requested contribution exactly once, and publishes one new value. The solver counts both transfers and local reductions according to `msccl.schedule/v2`. Every operation reads from the start of its round and publishes at the end. Parallel local reductions can share inputs, and ranks can retain every value. Directed link and shared capacity limits apply to the transfers in each round.
 
-`--max-rounds` (Python `max_rounds`) bounds the requested round count. The default search uses the number of transfers in feasible serialized delivery as an upper bound. `--timeout-ms` (Python `timeout_ms`) gives the search a default budget of 10,000 milliseconds. The exact planner limits the input layout to 100,000 rank and slot entries and bounds its model to 100,000 estimated terms. If a resource limit or incomplete solver result prevents a proof, planning fails with a diagnostic and the previous output file remains intact.
+The solver rules out smaller horizons using directed paths, the required local reduction, or an unsatisfiable model. It checks the resulting schedule with the independent verifier. The objective is the number of abstract rounds. Different Z3 versions may choose different routes or reduction trees with the same minimum round count. Arithmetic order follows the selected reduction tree, so floating-point sums may differ from the heuristic schedule.
+
+For a two-rank `allreduce` with one chunk per rank, both ranks can exchange their inputs in the first round and reduce locally in the second. The pinned upstream solver expresses combination implicitly at the receiving address and reports one network step for this example. Both schedules produce the same sums. [Upstream path encoding](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/path_encoding.py)
+
+`--max-rounds` (Python `max_rounds`) bounds the requested round count. The default upper bound is serialized delivery of the inputs followed by reductions at the destinations. `--timeout-ms` (Python `timeout_ms`) gives the search a default budget of 10,000 milliseconds. The exact planner limits the input layout to 100,000 rank and slot entries and bounds its model to 100,000 estimated terms. The reduction search includes every useful subset of contributors within that budget, so model size grows with contributor count. If a resource limit or incomplete solver result prevents a proof, planning fails with a diagnostic and the previous output file remains intact.
 
 ## Collectives and chunk order
 
