@@ -5,6 +5,7 @@ import unittest
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as XML
 
 
 def command(*args, stdin=None):
@@ -142,6 +143,28 @@ class CLITests(unittest.TestCase):
             ))
             self.assertEqual(stats["rounds"], 3)
             self.assertEqual(json.loads(result), [[10], [49], [131]])
+
+    def test_msccl_xml_cli_exports_and_preserves_previous_file_on_rejection(self):
+        topology = self.assert_success(command("topology", "line", "--ranks", 2))
+        schedule = self.assert_success(command("plan", "allgather", "--topology", "-", stdin=topology))
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary) / "allgather.xml"
+            self.assert_success(command("export", "-", "--format", "msccl-xml", "--channels", 2,
+                                        "--max-bytes", 8192, "-o", output, stdin=schedule))
+            saved = output.read_text()
+            header = XML.fromstring(saved)
+            self.assertEqual((header.attrib["coll"], header.attrib["maxBytes"]), ("allgather", "8192"))
+
+            broadcast = self.assert_success(command("plan", "broadcast", "--root", 0,
+                                                    "--topology", "-", stdin=topology))
+            rejected = command("export", "-", "--format", "msccl-xml", "-o", output, stdin=broadcast)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn("fixed root", rejected.stderr)
+            self.assertEqual(output.read_text(), saved)
+
+            invalid_option = command("export", "-", "--format", "csv", "--channels", 2, stdin=schedule)
+            self.assertEqual(invalid_option.returncode, 2)
+            self.assertIn("require msccl-xml format", invalid_option.stderr)
 
 
 if __name__ == "__main__":

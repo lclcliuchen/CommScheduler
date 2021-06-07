@@ -20,3 +20,12 @@ msccl = "msccl.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["msccl", "msccl.*"]
+
+[tool.coverage.run]
+source = ["msccl"]
+patch = ["subprocess"]
+parallel = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true

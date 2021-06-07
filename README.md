@@ -116,8 +116,24 @@ assert simulate(plan, [[1], [2], [3]]) == ((1, 2, 3),) * 3
 
 Run `python -m unittest discover -s tests -v` for the offline suite.
 
+To reproduce the CI coverage gate, install `coverage==7.18.0` and run `python -m coverage run -m unittest discover -s tests`, `python -m coverage combine`, and `python -m coverage report`. The gate requires 90% Python line coverage and includes subprocesses launched by CLI tests.
+
+## Export an MSCCL runtime program
+
+```sh
+msccl topology line --ranks 3 -o topology.json
+msccl plan allreduce --topology topology.json --chunks 2 -o schedule.json
+msccl export schedule.json --format msccl-xml --channels 2 --max-bytes 16777216 -o schedule.xml
+```
+
+The XML exporter targets the legacy MSCCL/NCCL `Simple` protocol with separate input and output buffers. It supports `allgather`, `alltoall`, `allreduce`, and `reduce-scatter`. Custom programs can use the legacy custom-collective entry point when every nonempty input and output buffer uses the same chunk count. Use a matching communicator and `ncclSum` for plans with sum reductions. The exporter rejects broadcast plans because broadcast requires root-aware runtime registration. [Pinned runtime selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc)
+
+The exporter verifies the plan before assigning input, output, and scratch offsets. It pairs each transfer on a directed peer channel, combines contiguous transfers into bounded runs, and emits waits for values published by other threadblocks. Sender and receiver steps use the same chunk count. Local sums accumulate with copy and reduction steps. Copies initialize any outputs that use local input slots or repeat a logical result. The Python entry point is `export_msccl_xml(plan, channels=1, max_bytes=134217728)`.
+
+The caller's message must divide evenly into the declared loop chunks. The exclusive `--max-bytes` limit defaults to 128 MiB and determines how much scratch the legacy runtime reserves. The exporter checks the pinned runtime's offset, peer, threadblock, and step limits. CPU replay verifies FIFO pairing, cross-block dependencies, and buffer results. The XML retains data dependencies and per-peer order. Device execution can overlap independent ranks, so physical timing and hardware bandwidth require a GPU run. [Pinned runtime XML parser](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc)
+
 ## Migration
 
-The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, legacy JSON/XML formats, registered machine plans, and NCCL launcher. The v2 command produces portable schedules for planning, inspection, and CPU simulation. CSV and DOT are inspection exports. Hardware launch and runtime XML remain v1 workflows.
+The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command produces portable schedules for planning, inspection, and CPU simulation. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration remain separate from the exporter.
 
 The original MSCCL Tools project was created by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools). This repository remains distributed under the [MIT license](LICENSE).

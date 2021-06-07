@@ -16,8 +16,9 @@ from .model import (
     Transfer,
 )
 from .planner import compile_plan
+from .runtime_xml import export_msccl_xml
 
 __all__ = (
     "CapacityGroup", "Collective", "CustomRequest", "Link", "Plan", "PlanStats", "Reduce", "Request", "Slot", "Topology",
-    "Transfer", "compile_plan", "simulate", "validate",
+    "Transfer", "compile_plan", "export_msccl_xml", "simulate", "validate",
 )

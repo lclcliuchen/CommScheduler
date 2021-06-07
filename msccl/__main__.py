@@ -9,7 +9,15 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import Collective, Request, Topology, compile_plan, simulate, validate
+from . import (
+    Collective,
+    Request,
+    Topology,
+    compile_plan,
+    export_msccl_xml,
+    simulate,
+    validate,
+)
 from .io import (
     export_csv,
     export_dot,
@@ -86,9 +94,20 @@ def _simulate(args):
 
 def _export(args):
     plan = read_plan(_read(args.schedule))
-    validate(plan)
-    render = export_csv if args.format == "csv" else export_dot
-    _write(args.output, render(plan))
+    if args.format == "msccl-xml":
+        options = {}
+        if args.channels is not None:
+            options["channels"] = args.channels
+        if args.max_bytes is not None:
+            options["max_bytes"] = args.max_bytes
+        content = export_msccl_xml(plan, **options)
+    else:
+        if args.channels is not None or args.max_bytes is not None:
+            raise ValueError("--channels and --max-bytes require msccl-xml format")
+        validate(plan)
+        render = export_csv if args.format == "csv" else export_dot
+        content = render(plan)
+    _write(args.output, content)
 
 
 def _output_argument(parser):
@@ -138,9 +157,11 @@ def _parser():
     simulation.set_defaults(handler=_simulate)
     _output_argument(simulation)
 
-    export = subcommands.add_parser("export", help="render a verified schedule as CSV or DOT")
+    export = subcommands.add_parser("export", help="render a verified schedule as CSV, DOT, or MSCCL XML")
     export.add_argument("schedule")
-    export.add_argument("--format", required=True, choices=("csv", "dot"))
+    export.add_argument("--format", required=True, choices=("csv", "dot", "msccl-xml"))
+    export.add_argument("--channels", type=int, help="maximum MSCCL XML channels (default: 1)")
+    export.add_argument("--max-bytes", type=int, help="exclusive MSCCL XML message size limit (default: 128 MiB)")
     export.set_defaults(handler=_export)
     _output_argument(export)
     return parser
