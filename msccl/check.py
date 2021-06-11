@@ -22,9 +22,13 @@ class PlanStats:
 
 def _execute(plan, state, combine):
     ranks = plan.topology.ranks
-    capacity = {(link.source, link.target): link.capacity for link in plan.topology.links}
+    capacity = {
+        (link.source, link.target): link.capacity for link in plan.topology.links
+    }
     groups_by_link = plan.topology.groups_by_link()
-    group_peaks = dict.fromkeys((group.name for group in plan.topology.capacity_groups), 0)
+    group_peaks = dict.fromkeys(
+        (group.name for group in plan.topology.capacity_groups), 0
+    )
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
 
@@ -35,22 +39,32 @@ def _execute(plan, state, combine):
         for op in operations:
             target = op.target
             if target.rank >= ranks:
-                raise ValueError(f"round {index} targets rank {target.rank} outside the topology")
+                raise ValueError(
+                    f"round {index} targets rank {target.rank} outside the topology"
+                )
             if target in state or target in pending:
-                raise ValueError(f"round {index} overwrites rank {target.rank} slot {target.index}")
+                raise ValueError(
+                    f"round {index} overwrites rank {target.rank} slot {target.index}"
+                )
 
             if isinstance(op, Transfer):
                 sources = (op.source,)
                 edge = (op.source.rank, target.rank)
                 if edge not in capacity:
-                    raise ValueError(f"round {index} uses missing link {edge[0]}->{edge[1]}")
+                    raise ValueError(
+                        f"round {index} uses missing link {edge[0]}->{edge[1]}"
+                    )
                 usage[edge] += 1
                 if usage[edge] > capacity[edge]:
-                    raise ValueError(f"round {index} exceeds capacity of link {edge[0]}->{edge[1]}")
+                    raise ValueError(
+                        f"round {index} exceeds capacity of link {edge[0]}->{edge[1]}"
+                    )
                 for group in groups_by_link[edge]:
                     group_usage[group.name] += 1
                     if group_usage[group.name] > group.capacity:
-                        raise ValueError(f"round {index} exceeds shared capacity of group {group.name!r}")
+                        raise ValueError(
+                            f"round {index} exceeds shared capacity of group {group.name!r}"
+                        )
                 transfers += 1
             else:
                 sources = op.sources
@@ -71,13 +85,23 @@ def _execute(plan, state, combine):
             group_peaks[name] = max(group_peaks[name], load)
 
     try:
-        outputs = tuple(tuple(state[Slot(rank, index)] for index in row) for rank, row in enumerate(plan.outputs))
+        outputs = tuple(
+            tuple(state[Slot(rank, index)] for index in row)
+            for rank, row in enumerate(plan.outputs)
+        )
     except KeyError as error:
         missing = error.args[0]
-        raise ValueError(f"rank {missing.rank} output refers to unavailable slot {missing.index}") from None
+        raise ValueError(
+            f"rank {missing.rank} output refers to unavailable slot {missing.index}"
+        ) from None
     return outputs, PlanStats(
-        ranks, len(plan.rounds), transfers, reductions, peak_link_load,
-        tuple(slots), tuple(group_peaks.items()),
+        ranks,
+        len(plan.rounds),
+        transfers,
+        reductions,
+        peak_link_load,
+        tuple(slots),
+        tuple(group_peaks.items()),
     )
 
 
@@ -94,7 +118,11 @@ def _expected(plan, rank, output):
     if request.collective is Collective.ALLTOALL:
         source, index = divmod(output, request.chunks)
         return Counter((Slot(source, rank * request.chunks + index),))
-    index = rank * request.chunks + output if request.collective is Collective.REDUCE_SCATTER else output
+    index = (
+        rank * request.chunks + output
+        if request.collective is Collective.REDUCE_SCATTER
+        else output
+    )
     return Counter(Slot(source, index) for source in range(ranks))
 
 
@@ -116,7 +144,9 @@ def validate(plan: Plan) -> PlanStats:
     for rank, row in enumerate(outputs):
         for output, origins in enumerate(row):
             if origins != _expected(plan, rank, output):
-                raise ValueError(f"rank {rank} output {output} has incorrect collective provenance")
+                raise ValueError(
+                    f"rank {rank} output {output} has incorrect collective provenance"
+                )
     return stats
 
 
@@ -128,7 +158,9 @@ def _numeric_sum(values):
     try:
         result = sum(values)
     except OverflowError as error:
-        raise ValueError("numeric reduction overflowed; symbolic validation remains available") from error
+        raise ValueError(
+            "numeric reduction overflowed; symbolic validation remains available"
+        ) from error
     if not _finite_number(result):
         raise ValueError("numeric reduction produced a non-finite value")
     return result
@@ -138,7 +170,9 @@ def simulate(plan: Plan, inputs) -> tuple[tuple[int | float, ...], ...]:
     """Validate and execute the plan for small finite numeric inputs."""
     ranks = plan.topology.ranks
     if not isinstance(inputs, (list, tuple)) or len(inputs) != ranks:
-        raise ValueError(f"simulation requires one input list for each of the {ranks} ranks")
+        raise ValueError(
+            f"simulation requires one input list for each of the {ranks} ranks"
+        )
     initial = {}
     for rank, row in enumerate(inputs):
         count = plan.request.input_count(ranks, rank)

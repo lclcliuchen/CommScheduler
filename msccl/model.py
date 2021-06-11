@@ -8,7 +8,9 @@ from enum import StrEnum
 
 def _integer(value, name, minimum):
     if type(value) is not int or value < minimum:
-        raise ValueError(f"{name} must be an integer greater than or equal to {minimum}")
+        raise ValueError(
+            f"{name} must be an integer greater than or equal to {minimum}"
+        )
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -36,8 +38,14 @@ class CapacityGroup:
     links: tuple[tuple[int, int], ...]
 
     def __post_init__(self):
-        if not isinstance(self.name, str) or not self.name or self.name != self.name.strip():
-            raise ValueError("capacity group name must be nonempty with no surrounding whitespace")
+        if (
+            not isinstance(self.name, str)
+            or not self.name
+            or self.name != self.name.strip()
+        ):
+            raise ValueError(
+                "capacity group name must be nonempty with no surrounding whitespace"
+            )
         _integer(self.capacity, "capacity group limit", 1)
         edges = set()
         for pair in self.links:
@@ -49,7 +57,9 @@ class CapacityGroup:
             if source == target:
                 raise ValueError("capacity group links must connect different ranks")
             if (source, target) in edges:
-                raise ValueError(f"duplicate link {source}->{target} in capacity group {self.name!r}")
+                raise ValueError(
+                    f"duplicate link {source}->{target} in capacity group {self.name!r}"
+                )
             edges.add((source, target))
         if not edges:
             raise ValueError("capacity group must include at least one link")
@@ -71,7 +81,9 @@ class Topology:
         for link in links:
             edge = (link.source, link.target)
             if max(edge) >= self.ranks:
-                raise ValueError(f"link {link.source}->{link.target} is outside the topology")
+                raise ValueError(
+                    f"link {link.source}->{link.target} is outside the topology"
+                )
             if edge in edges:
                 raise ValueError(f"duplicate link {link.source}->{link.target}")
             edges.add(edge)
@@ -81,12 +93,16 @@ class Topology:
         names = set()
         for group in groups:
             if not isinstance(group, CapacityGroup):
-                raise ValueError("topology capacity groups must be CapacityGroup records")
+                raise ValueError(
+                    "topology capacity groups must be CapacityGroup records"
+                )
             if group.name in names:
                 raise ValueError(f"duplicate capacity group {group.name!r}")
             for source, target in group.links:
                 if (source, target) not in edges:
-                    raise ValueError(f"capacity group {group.name!r} references missing link {source}->{target}")
+                    raise ValueError(
+                        f"capacity group {group.name!r} references missing link {source}->{target}"
+                    )
             names.add(group.name)
         object.__setattr__(self, "capacity_groups", tuple(sorted(groups)))
 
@@ -102,14 +118,27 @@ class Topology:
         _integer(ranks, "rank count", 1)
         _integer(capacity, "link capacity", 1)
         if name == "complete":
-            edges = ((source, target) for source in range(ranks) for target in range(ranks) if source != target)
+            edges = (
+                (source, target)
+                for source in range(ranks)
+                for target in range(ranks)
+                if source != target
+            )
         elif name == "ring":
-            edges = ((source, (source + 1) % ranks) for source in range(ranks) if ranks > 1)
+            edges = (
+                (source, (source + 1) % ranks) for source in range(ranks) if ranks > 1
+            )
         elif name == "line":
-            edges = (edge for rank in range(ranks - 1) for edge in ((rank, rank + 1), (rank + 1, rank)))
+            edges = (
+                edge
+                for rank in range(ranks - 1)
+                for edge in ((rank, rank + 1), (rank + 1, rank))
+            )
         else:
             raise ValueError(f"unknown topology preset {name!r}")
-        return cls(ranks, tuple(Link(source, target, capacity) for source, target in edges))
+        return cls(
+            ranks, tuple(Link(source, target, capacity) for source, target in edges)
+        )
 
 
 class Collective(StrEnum):
@@ -176,7 +205,9 @@ class CustomRequest:
         counts = tuple(self.input_counts)
         rows = tuple(tuple(row) for row in self.output_sources)
         if not counts or len(rows) != len(counts):
-            raise ValueError("custom collective needs an input count and an output row for each rank")
+            raise ValueError(
+                "custom collective needs an input count and an output row for each rank"
+            )
         if not any(rows):
             raise ValueError("custom collective requires at least one output")
         for count in counts:
@@ -187,13 +218,20 @@ class CustomRequest:
             for output, sources in enumerate(row):
                 sources = tuple(sources)
                 label = f"custom collective rank {rank} output {output}"
-                if not sources or any(not isinstance(source, Slot) for source in sources):
+                if not sources or any(
+                    not isinstance(source, Slot) for source in sources
+                ):
                     raise ValueError(f"{label} requires one or more input slots")
                 if len(set(sources)) != len(sources):
                     raise ValueError(f"{label} repeats an input slot")
                 for source in sources:
-                    if source.rank >= len(counts) or source.index >= counts[source.rank]:
-                        raise ValueError(f"{label} references nonexistent input {source.rank}:{source.index}")
+                    if (
+                        source.rank >= len(counts)
+                        or source.index >= counts[source.rank]
+                    ):
+                        raise ValueError(
+                            f"{label} references nonexistent input {source.rank}:{source.index}"
+                        )
                 outputs.append(tuple(sorted(sources)))
             normalized.append(tuple(outputs))
         object.__setattr__(self, "input_counts", counts)
@@ -201,7 +239,9 @@ class CustomRequest:
 
     def check_ranks(self, ranks):
         if len(self.input_counts) != ranks:
-            raise ValueError(f"custom collective rank count {len(self.input_counts)} does not match topology rank count {ranks}")
+            raise ValueError(
+                f"custom collective rank count {len(self.input_counts)} does not match topology rank count {ranks}"
+            )
 
     def input_count(self, ranks, rank):
         return self.input_counts[rank]
@@ -226,7 +266,9 @@ class Reduce:
 
     def __post_init__(self):
         sources = tuple(self.sources)
-        if not isinstance(self.target, Slot) or any(not isinstance(src, Slot) for src in sources):
+        if not isinstance(self.target, Slot) or any(
+            not isinstance(src, Slot) for src in sources
+        ):
             raise ValueError("reduction operands must be Slot records")
         if len(sources) < 2 or len(set(sources)) != len(sources):
             raise ValueError("reductions require at least two distinct source slots")
@@ -246,7 +288,9 @@ class Plan:
     outputs: tuple[tuple[int, ...], ...]
 
     def __post_init__(self):
-        if not isinstance(self.topology, Topology) or not isinstance(self.request, (Request, CustomRequest)):
+        if not isinstance(self.topology, Topology) or not isinstance(
+            self.request, (Request, CustomRequest)
+        ):
             raise ValueError("plan requires a Topology and a collective request")
         ranks = self.topology.ranks
         self.request.check_ranks(ranks)
@@ -263,6 +307,8 @@ class Plan:
                 _integer(slot, "output slot", 0)
         for operations in rounds:
             if any(not isinstance(op, (Transfer, Reduce)) for op in operations):
-                raise ValueError("plan rounds must contain Transfer or Reduce operations")
+                raise ValueError(
+                    "plan rounds must contain Transfer or Reduce operations"
+                )
         object.__setattr__(self, "rounds", rounds)
         object.__setattr__(self, "outputs", outputs)

@@ -1,0 +1,41 @@
+{
+  "format": "msccl.program/v2",
+  "request": {"collective": "allreduce", "chunks": 3},
+  "tensors": [{"name": "gradient", "dtype": "float32", "shape": [12], "chunks": 3}],
+  "inputs": [
+    {"name": "a0", "rank": 0, "tensor": "gradient", "chunk": 0},
+    {"name": "a1", "rank": 0, "tensor": "gradient", "chunk": 1},
+    {"name": "a2", "rank": 0, "tensor": "gradient", "chunk": 2},
+    {"name": "b0", "rank": 1, "tensor": "gradient", "chunk": 0},
+    {"name": "b1", "rank": 1, "tensor": "gradient", "chunk": 1},
+    {"name": "b2", "rank": 1, "tensor": "gradient", "chunk": 2},
+    {"name": "c0", "rank": 2, "tensor": "gradient", "chunk": 0},
+    {"name": "c1", "rank": 2, "tensor": "gradient", "chunk": 1},
+    {"name": "c2", "rank": 2, "tensor": "gradient", "chunk": 2}
+  ],
+  "operations": [
+    {"kind": "send", "name": "c0_on_1", "source": "a0", "target": 1, "round": 0},
+    {"kind": "send", "name": "c1_on_2", "source": "b1", "target": 2, "round": 0},
+    {"kind": "send", "name": "c2_on_0", "source": "c2", "target": 0, "round": 0},
+    {"kind": "sum", "name": "c0_pair_1", "sources": ["c0_on_1", "b0"], "round": 1},
+    {"kind": "sum", "name": "c1_pair_2", "sources": ["c1_on_2", "c1"], "round": 1},
+    {"kind": "sum", "name": "c2_pair_0", "sources": ["c2_on_0", "a2"], "round": 1},
+    {"kind": "send", "name": "c0_pair_2", "source": "c0_pair_1", "target": 2, "round": 2},
+    {"kind": "send", "name": "c1_pair_0", "source": "c1_pair_2", "target": 0, "round": 2},
+    {"kind": "send", "name": "c2_pair_1", "source": "c2_pair_0", "target": 1, "round": 2},
+    {"kind": "sum", "name": "c0_total_2", "sources": ["c0_pair_2", "c0"], "round": 3},
+    {"kind": "sum", "name": "c1_total_0", "sources": ["c1_pair_0", "a1"], "round": 3},
+    {"kind": "sum", "name": "c2_total_1", "sources": ["c2_pair_1", "b2"], "round": 3},
+    {"kind": "send", "name": "c0_total_0", "source": "c0_total_2", "target": 0, "round": 4},
+    {"kind": "send", "name": "c1_total_1", "source": "c1_total_0", "target": 1, "round": 4},
+    {"kind": "send", "name": "c2_total_2", "source": "c2_total_1", "target": 2, "round": 4},
+    {"kind": "send", "name": "c0_total_1", "source": "c0_total_0", "target": 1, "round": 5},
+    {"kind": "send", "name": "c1_total_2", "source": "c1_total_1", "target": 2, "round": 5},
+    {"kind": "send", "name": "c2_total_0", "source": "c2_total_2", "target": 0, "round": 5}
+  ],
+  "outputs": [
+    ["c0_total_0", "c1_total_0", "c2_total_0"],
+    ["c0_total_1", "c1_total_1", "c2_total_1"],
+    ["c0_total_2", "c1_total_2", "c2_total_2"]
+  ]
+}

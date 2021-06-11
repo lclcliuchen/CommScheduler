@@ -37,6 +37,17 @@ Plans use `msccl.schedule/v2`. A plan embeds its topology and collective request
 
 The verifier independently propagates the identity and multiplicity of each input chunk through the schedule. Every output must have exactly the collective's expected provenance. It checks missing links, link capacity, reads before writes, and attempts to overwrite slots before exposing results.
 
+### Import an NVIDIA topology capture
+
+```sh
+nvidia-smi topo -m > gpu-topology.txt
+msccl import-topology gpu-topology.txt -o topology.json
+```
+
+The importer reads a saved capture or standard input with `msccl import-topology -`. Planner ranks follow the GPU column order, so a header starting with `GPU2 GPU0` assigns rank 0 to `GPU2` and rank 1 to `GPU0`. The Python function `parse_nvidia_smi_topology(text)` returns the graph and that mapping in `gpu_labels`. NIC and affinity fields are parsed for alignment.
+
+Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capacity 1, with costs 2 through 6 for `PIX`, `PXB`, `PHB`, `NODE`, and `SYS`, respectively. These model weights support offline planning. Configure shared capacity groups explicitly and use hardware measurements for bandwidth and peer-access evaluation. [NVIDIA topology command reference](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
+
 ## Compare routing strategies
 
 ```sh
@@ -104,6 +115,31 @@ The result is `[[], [], [10, 6]]`. The planner reuses previously delivered input
 
 In Python, pass a `CustomRequest(input_counts, output_sources)` and use `Slot(rank, index)` for each source. `compile_plan`, `validate`, and `simulate` use the same entry points as the built-in collectives.
 
+## Author a schedule
+
+Use an `msccl.program/v2` document when you want to choose the transfers and reduction tree. The [three-rank ring program](examples/ring-program.json) reduces three chunks in two hops each, then distributes the sums in two more hops. Its [directed topology](examples/ring-shared-topology.json) limits each link to one chunk and the shared fabric to two chunks per round.
+
+```sh
+msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json -o ring.json
+msccl check ring.json
+printf '%s\n' '[[2, 13, 41], [3, 17, 43], [5, 19, 47]]' | msccl simulate ring.json --inputs -
+msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json \
+  --format msccl-xml -o ring.xml
+```
+
+The plan has six rounds, twelve transfers, six local sums, and a shared fabric peak of two chunks per round. Every rank gets `[10, 49, 131]`. Each CPU input scalar represents one chunk.
+
+- `tensors` declare a name, a numeric `dtype`, a shape, and a partition into equal contiguous chunks. All input chunks in a program share a dtype and element count. The named declarations guide compilation. The runtime caller supplies the corresponding buffer layout and datatype.
+- `inputs` name initial values by rank, tensor, and zero-based chunk index. Their order at each rank is the input-slot order of the collective request.
+- A `send` reads a named value and produces a fresh name on the target rank across one directed link. A `sum` takes two or more names on one rank. All operands must refer to the same logical tensor chunk and contain disjoint original contributions.
+- `outputs` list the requested value names at each rank in collective output order. The standard plan verifier checks the result against the built-in request or embedded custom specification.
+
+Operations can reference values declared later. Operand reads imply a dependency, and `after` adds dependencies on other named operations. Each dependency crosses a round boundary. A zero-based `round` fixes an operation in place and reserves its link and shared capacity. The compiler places the remaining ready operations at the earliest permitted round, prioritizing tighter deadlines and using declaration order for ties. Specify rounds below 100,000. The placement algorithm is greedy. An automatic placement error can be resolved by providing explicit rounds for a feasible schedule.
+
+Rounds and `after` constraints shape the offline plan. XML lowering preserves data dependencies and ordered peer traffic. Cross-rank synchronization for custom barriers or control-only dependencies requires a runtime interface outside this exporter.
+
+The Python API provides `TensorSpec`, `InputValue`, `Send`, `Sum`, and `ScheduleProgram`. Use `read_program(document)` to read decoded JSON, `program_document(program)` to serialize it, and `compile_program(topology, program)` to obtain a checked `Plan`.
+
 ## Python and verification
 
 ```python
@@ -134,6 +170,6 @@ The caller's message must divide evenly into the declared loop chunks. The exclu
 
 ## Migration
 
-The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command produces portable schedules for planning, inspection, and CPU simulation. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration remain separate from the exporter.
+The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command accepts named dataflow programs and produces portable schedules for planning, inspection, and CPU simulation. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration remain separate from the exporter.
 
 The original MSCCL Tools project was created by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools). This repository remains distributed under the [MIT license](LICENSE).

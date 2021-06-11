@@ -59,16 +59,24 @@ def _collective_layout(plan):
     outputs = tuple(map(len, plan.outputs))
     chunks = max(*inputs, *outputs)
     if chunks > _MAX_BUFFER_CHUNKS:
-        raise ValueError(f"MSCCL XML buffer offsets support at most {_MAX_BUFFER_CHUNKS} chunks per buffer")
+        raise ValueError(
+            f"MSCCL XML buffer offsets support at most {_MAX_BUFFER_CHUNKS} chunks per buffer"
+        )
     if isinstance(request, CustomRequest):
         if ranks == 1:
-            raise ValueError("legacy MSCCL bypasses custom execution on single-rank communicators")
+            raise ValueError(
+                "legacy MSCCL bypasses custom execution on single-rank communicators"
+            )
         if any(count not in (0, chunks) for count in (*inputs, *outputs)):
-            raise ValueError("MSCCL XML custom collectives require a common chunk count across nonempty buffers")
+            raise ValueError(
+                "MSCCL XML custom collectives require a common chunk count across nonempty buffers"
+            )
         kind = "custom"
     else:
         if request.collective is Collective.BROADCAST:
-            raise ValueError("legacy MSCCL algorithm selection cannot match a broadcast plan's fixed root")
+            raise ValueError(
+                "legacy MSCCL algorithm selection cannot match a broadcast plan's fixed root"
+            )
         kind = request.collective.value.replace("-", "_")
     return kind, chunks, inputs, outputs
 
@@ -77,11 +85,24 @@ def _choose_channels(edges, channels):
     result = {}
     sends, receives, used = Counter(), Counter(), Counter()
     for source, target in sorted(edges):
-        choices = [channel for channel in range(channels) if sends[source, channel] < _PEERS_PER_DIRECTION
-                   and receives[target, channel] < _PEERS_PER_DIRECTION]
+        choices = [
+            channel
+            for channel in range(channels)
+            if sends[source, channel] < _PEERS_PER_DIRECTION
+            and receives[target, channel] < _PEERS_PER_DIRECTION
+        ]
         if not choices:
-            raise ValueError(f"MSCCL XML channel peer limit reached at link {source}->{target}")
-        channel = min(choices, key=lambda item: (sends[source, item] + receives[target, item], used[item], item))
+            raise ValueError(
+                f"MSCCL XML channel peer limit reached at link {source}->{target}"
+            )
+        channel = min(
+            choices,
+            key=lambda item: (
+                sends[source, item] + receives[target, item],
+                used[item],
+                item,
+            ),
+        )
         result[source, target] = channel
         sends[source, channel] += 1
         receives[target, channel] += 1
@@ -97,9 +118,11 @@ def _contiguous_batches(records):
             source, target, _ = record
             first_source, first_target, _ = batch[0]
             size = len(batch)
-            if (size == _MAX_TRANSFER_CHUNKS
+            if (
+                size == _MAX_TRANSFER_CHUNKS
                 or source != _Address(first_source.buffer, first_source.offset + size)
-                or target != _Address(first_target.buffer, first_target.offset + size)):
+                or target != _Address(first_target.buffer, first_target.offset + size)
+            ):
                 yield batch
                 batch = []
         batch.append(record)
@@ -114,8 +137,11 @@ class _Lowering:
         self.writers: dict[Slot, _Reference] = {}
         self.scratch = [0] * plan.topology.ranks
         self.spare = {}
-        self.addresses = {Slot(rank, offset): _Address("i", offset)
-                          for rank, count in enumerate(input_counts) for offset in range(count)}
+        self.addresses = {
+            Slot(rank, offset): _Address("i", offset)
+            for rank, count in enumerate(input_counts)
+            for offset in range(count)
+        }
 
         # A produced slot may live directly in its first output position.
         outputs = {}
@@ -126,7 +152,9 @@ class _Lowering:
         for round_ in plan.rounds:
             for operation in round_:
                 target = operation.target
-                self.addresses[target] = outputs[target] if target in outputs else self._scratch(target.rank)
+                self.addresses[target] = (
+                    outputs[target] if target in outputs else self._scratch(target.rank)
+                )
                 if isinstance(operation, Transfer):
                     edges.add((operation.source.rank, target.rank))
         self.channels = _choose_channels(edges, channels)
@@ -144,25 +172,45 @@ class _Lowering:
             producer = self.writers.get(slot)
             if producer is not None and producer.block != block:
                 # A wait for the latest step covers earlier writers in that block.
-                waits[producer.block] = max(producer, waits.get(producer.block, producer))
+                waits[producer.block] = max(
+                    producer, waits.get(producer.block, producer)
+                )
         dependencies = sorted(waits.values())
         if len(dependencies) > _MAX_STEP_DEPENDENCIES:
-            raise ValueError(f"rank {block.rank} exceeds the legacy MSCCL per-step dependency limit")
+            raise ValueError(
+                f"rank {block.rank} exceeds the legacy MSCCL per-step dependency limit"
+            )
         steps = self.blocks[block]
         for dependency in dependencies[:-1]:
             steps.append(_Step("nop", None, None, 0, dependency))
-        steps.append(_Step(kind, source, target, count, dependencies[-1] if dependencies else None))
+        steps.append(
+            _Step(
+                kind, source, target, count, dependencies[-1] if dependencies else None
+            )
+        )
         if len(steps) > _MAX_STEPS:
-            raise ValueError(f"rank {block.rank} exceeds {_MAX_STEPS} MSCCL XML steps in one threadblock")
+            raise ValueError(
+                f"rank {block.rank} exceeds {_MAX_STEPS} MSCCL XML steps in one threadblock"
+            )
         return _Reference(block, len(steps) - 1)
 
     def _send_batch(self, edge, batch):
         source, target = edge
         channel = self.channels[edge]
         first_source, first_target, _ = batch[0]
-        self._emit(_Block(source, channel, send=target), "s", source=first_source, count=len(batch),
-                   sources=(transfer.source for _, _, transfer in batch))
-        return self._emit(_Block(target, channel, recv=source), "r", target=first_target, count=len(batch))
+        self._emit(
+            _Block(source, channel, send=target),
+            "s",
+            source=first_source,
+            count=len(batch),
+            sources=(transfer.source for _, _, transfer in batch),
+        )
+        return self._emit(
+            _Block(target, channel, recv=source),
+            "r",
+            target=first_target,
+            count=len(batch),
+        )
 
     def _reduce(self, operation):
         rank = operation.target.rank
@@ -195,13 +243,17 @@ class _Lowering:
                     reductions.append(operation)
                 else:
                     source, target = operation.source, operation.target
-                    transfers[source.rank, target.rank].append((self.addresses[source], self.addresses[target], operation))
+                    transfers[source.rank, target.rank].append(
+                        (self.addresses[source], self.addresses[target], operation)
+                    )
 
             pending = {}
             for edge, records in sorted(transfers.items()):
                 for batch in _contiguous_batches(records):
                     writer = self._send_batch(edge, batch)
-                    pending.update((transfer.target, writer) for _, _, transfer in batch)
+                    pending.update(
+                        (transfer.target, writer) for _, _, transfer in batch
+                    )
             for operation in reductions:
                 pending[operation.target] = self._reduce(operation)
             self.writers.update(pending)
@@ -215,7 +267,14 @@ class _Lowering:
                     copies.append((source, target, slot))
             for batch in _contiguous_batches(copies):
                 source, target, _ = batch[0]
-                self._emit(_Block(rank), "cpy", source, target, count=len(batch), sources=(slot for _, _, slot in batch))
+                self._emit(
+                    _Block(rank),
+                    "cpy",
+                    source,
+                    target,
+                    count=len(batch),
+                    sources=(slot for _, _, slot in batch),
+                )
 
 
 def _render(lowered, kind, chunks, input_counts, output_counts, max_bytes):
@@ -223,54 +282,121 @@ def _render(lowered, kind, chunks, input_counts, output_counts, max_bytes):
     by_rank = defaultdict(list)
     for block in sorted(lowered.blocks):
         by_rank[block.rank].append(block)
-    referenced = {step.dependency for steps in lowered.blocks.values() for step in steps if step.dependency is not None}
+    referenced = {
+        step.dependency
+        for steps in lowered.blocks.values()
+        for step in steps
+        if step.dependency is not None
+    }
     nchannels = max((block.channel for block in lowered.blocks), default=0) + 1
-    root = XML.Element("algo", {
-        "name": f"{kind}-{ranks}r-{chunks}c", "proto": "Simple", "nchannels": str(nchannels),
-        "ngpus": str(ranks), "nchunksperloop": str(chunks), "coll": kind,
-        "inplace": "0", "outofplace": "1", "minBytes": "0", "maxBytes": str(max_bytes),
-    })
-    for rank, (inputs, outputs, scratch) in enumerate(zip(input_counts, output_counts, lowered.scratch, strict=True)):
+    root = XML.Element(
+        "algo",
+        {
+            "name": f"{kind}-{ranks}r-{chunks}c",
+            "proto": "Simple",
+            "nchannels": str(nchannels),
+            "ngpus": str(ranks),
+            "nchunksperloop": str(chunks),
+            "coll": kind,
+            "inplace": "0",
+            "outofplace": "1",
+            "minBytes": "0",
+            "maxBytes": str(max_bytes),
+        },
+    )
+    for rank, (inputs, outputs, scratch) in enumerate(
+        zip(input_counts, output_counts, lowered.scratch, strict=True)
+    ):
         if max_bytes * scratch >= 1 << 64:
-            raise ValueError(f"rank {rank} exceeds the MSCCL XML scratch byte address range")
+            raise ValueError(
+                f"rank {rank} exceeds the MSCCL XML scratch byte address range"
+            )
         blocks = by_rank[rank]
         if len(blocks) > _MAX_BLOCKS:
-            raise ValueError(f"rank {rank} exceeds the MSCCL XML threadblock dependency index limit")
-        if 1 + ranks + len(blocks) + sum(len(lowered.blocks[block]) for block in blocks) >= _MAX_XML_NODES:
-            raise ValueError(f"rank {rank} exceeds the legacy MSCCL XML parser node limit")
+            raise ValueError(
+                f"rank {rank} exceeds the MSCCL XML threadblock dependency index limit"
+            )
+        if (
+            1
+            + ranks
+            + len(blocks)
+            + sum(len(lowered.blocks[block]) for block in blocks)
+            >= _MAX_XML_NODES
+        ):
+            raise ValueError(
+                f"rank {rank} exceeds the legacy MSCCL XML parser node limit"
+            )
         ids = {block: index for index, block in enumerate(blocks)}
-        gpu = XML.SubElement(root, "gpu", {
-            "id": str(rank), "i_chunks": str(inputs), "o_chunks": str(outputs), "s_chunks": str(scratch),
-        })
+        gpu = XML.SubElement(
+            root,
+            "gpu",
+            {
+                "id": str(rank),
+                "i_chunks": str(inputs),
+                "o_chunks": str(outputs),
+                "s_chunks": str(scratch),
+            },
+        )
         for block in blocks:
-            tb = XML.SubElement(gpu, "tb", {
-                "id": str(ids[block]), "send": str(block.send), "recv": str(block.recv), "chan": str(block.channel),
-            })
+            tb = XML.SubElement(
+                gpu,
+                "tb",
+                {
+                    "id": str(ids[block]),
+                    "send": str(block.send),
+                    "recv": str(block.recv),
+                    "chan": str(block.channel),
+                },
+            )
             for index, step in enumerate(lowered.blocks[block]):
-                source, target = step.source or _Address("i", -1), step.target or _Address("o", -1)
+                source, target = (
+                    step.source or _Address("i", -1),
+                    step.target or _Address("o", -1),
+                )
                 dependency = step.dependency
-                XML.SubElement(tb, "step", {
-                    "s": str(index), "type": step.kind, "srcbuf": source.buffer, "srcoff": str(source.offset),
-                    "dstbuf": target.buffer, "dstoff": str(target.offset), "cnt": str(step.count),
-                    "depid": str(ids[dependency.block]) if dependency is not None else "-1",
-                    "deps": str(dependency.index) if dependency is not None else "-1",
-                    "hasdep": "1" if _Reference(block, index) in referenced else "0",
-                })
+                XML.SubElement(
+                    tb,
+                    "step",
+                    {
+                        "s": str(index),
+                        "type": step.kind,
+                        "srcbuf": source.buffer,
+                        "srcoff": str(source.offset),
+                        "dstbuf": target.buffer,
+                        "dstoff": str(target.offset),
+                        "cnt": str(step.count),
+                        "depid": str(ids[dependency.block])
+                        if dependency is not None
+                        else "-1",
+                        "deps": str(dependency.index)
+                        if dependency is not None
+                        else "-1",
+                        "hasdep": "1"
+                        if _Reference(block, index) in referenced
+                        else "0",
+                    },
+                )
     XML.indent(root, space="  ")
     return XML.tostring(root, encoding="unicode") + "\n"
 
 
-def export_msccl_xml(plan: Plan, *, channels: int = 1, max_bytes: int = DEFAULT_XML_MAX_BYTES) -> str:
+def export_msccl_xml(
+    plan: Plan, *, channels: int = 1, max_bytes: int = DEFAULT_XML_MAX_BYTES
+) -> str:
     """Export an out-of-place Simple protocol program for the legacy MSCCL runtime."""
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
-        raise ValueError(f"MSCCL XML channels must be an integer from 1 to {_MAX_CHANNELS}")
+        raise ValueError(
+            f"MSCCL XML channels must be an integer from 1 to {_MAX_CHANNELS}"
+        )
     if type(max_bytes) is not int or not 0 < max_bytes < 1 << 63:
         raise ValueError("MSCCL XML max_bytes must be a positive signed 64-bit integer")
     if plan.topology.ranks > _MAX_RANKS:
         raise ValueError(f"MSCCL XML supports at most {_MAX_RANKS} ranks per algorithm")
     kind, chunks, inputs, outputs = _collective_layout(plan)
     if max_bytes <= chunks:
-        raise ValueError("MSCCL XML max_bytes must exceed the loop chunk count to permit a nonempty message")
+        raise ValueError(
+            "MSCCL XML max_bytes must exceed the loop chunk count to permit a nonempty message"
+        )
     validate(plan)
     lowered = _Lowering(plan, inputs, channels)
     lowered.lower()

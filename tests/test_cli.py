@@ -11,8 +11,11 @@ from xml.etree import ElementTree as XML
 def command(*args, stdin=None):
     return subprocess.run(
         [sys.executable, "-m", "msccl", *map(str, args)],
-        cwd=Path(__file__).resolve().parents[1], input=stdin,
-        text=True, capture_output=True, timeout=10,
+        cwd=Path(__file__).resolve().parents[1],
+        input=stdin,
+        text=True,
+        capture_output=True,
+        timeout=10,
     )
 
 
@@ -27,26 +30,58 @@ class CLITests(unittest.TestCase):
             topology = self.assert_success(command("topology", "ring", "--ranks", 3))
             self.assertEqual(json.loads(topology)["format"], "msccl.topology/v2")
             schedule = work / "schedule.json"
-            self.assert_success(command(
-                "plan", "allreduce", "--topology", "-", "--chunks", 2, "-o", schedule, stdin=topology,
-            ))
-            self.assertEqual(json.loads(schedule.read_text())["format"], "msccl.schedule/v2")
+            self.assert_success(
+                command(
+                    "plan",
+                    "allreduce",
+                    "--topology",
+                    "-",
+                    "--chunks",
+                    2,
+                    "-o",
+                    schedule,
+                    stdin=topology,
+                )
+            )
+            self.assertEqual(
+                json.loads(schedule.read_text())["format"], "msccl.schedule/v2"
+            )
 
             stats = json.loads(self.assert_success(command("check", schedule)))
             self.assertEqual(stats["ranks"], 3)
             self.assertGreater(stats["reductions"], 0)
-            result = self.assert_success(command("simulate", schedule, "--inputs", "-", stdin="[[1, 10], [2, 20], [3, 30]]"))
+            result = self.assert_success(
+                command(
+                    "simulate",
+                    schedule,
+                    "--inputs",
+                    "-",
+                    stdin="[[1, 10], [2, 20], [3, 30]]",
+                )
+            )
             self.assertEqual(json.loads(result), [[6, 60]] * 3)
-            csv_text = self.assert_success(command("export", schedule, "--format", "csv"))
+            csv_text = self.assert_success(
+                command("export", schedule, "--format", "csv")
+            )
             self.assertIn("round,kind,sources,target_rank,target_slot", csv_text)
-            dot_text = self.assert_success(command("export", schedule, "--format", "dot"))
+            dot_text = self.assert_success(
+                command("export", schedule, "--format", "dot")
+            )
             self.assertIn("r0 -> r1", dot_text)
 
     def test_rejected_input_does_not_replace_existing_output(self):
         with TemporaryDirectory() as temporary:
             schedule = Path(temporary) / "schedule.json"
             schedule.write_text("earlier output")
-            result = command("plan", "allgather", "--topology", "-", "-o", schedule, stdin='{"ranks": 2}')
+            result = command(
+                "plan",
+                "allgather",
+                "--topology",
+                "-",
+                "-o",
+                schedule,
+                stdin='{"ranks": 2}',
+            )
             self.assertEqual(result.returncode, 2)
             self.assertIn("invalid topology fields", result.stderr)
             self.assertEqual(schedule.read_text(), "earlier output")
@@ -56,9 +91,13 @@ class CLITests(unittest.TestCase):
             "format": "msccl.topology/v2",
             "ranks": 2,
             "links": [{"source": 0, "target": 1}, {"source": 1, "target": 0}],
-            "capacity_groups": [{"name": "half-duplex", "capacity": 1, "links": [[0, 1], [1, 0]]}],
+            "capacity_groups": [
+                {"name": "half-duplex", "capacity": 1, "links": [[0, 1], [1, 0]]}
+            ],
         }
-        schedule = self.assert_success(command("plan", "allgather", "--topology", "-", stdin=json.dumps(topology)))
+        schedule = self.assert_success(
+            command("plan", "allgather", "--topology", "-", stdin=json.dumps(topology))
+        )
         report = json.loads(self.assert_success(command("check", "-", stdin=schedule)))
         self.assertEqual(report["rounds"], 2)
         self.assertEqual(report["capacity_group_peaks"], {"half-duplex": 1})
@@ -73,10 +112,21 @@ class CLITests(unittest.TestCase):
                 {"source": 0, "target": 2},
             ],
         }
-        schedule = self.assert_success(command(
-            "plan", "broadcast", "--root", 0, "--chunks", 4, "--routing", "compare",
-            "--topology", "-", stdin=json.dumps(topology),
-        ))
+        schedule = self.assert_success(
+            command(
+                "plan",
+                "broadcast",
+                "--root",
+                0,
+                "--chunks",
+                4,
+                "--routing",
+                "compare",
+                "--topology",
+                "-",
+                stdin=json.dumps(topology),
+            )
+        )
         report = json.loads(self.assert_success(command("check", "-", stdin=schedule)))
         self.assertEqual(report["rounds"], 2)
         self.assertEqual(report["transfers"], 8)
@@ -95,16 +145,32 @@ class CLITests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             work = Path(temporary)
             topology = work / "topology.json"
-            self.assert_success(command("topology", "line", "--ranks", 3, "-o", topology))
+            self.assert_success(
+                command("topology", "line", "--ranks", 3, "-o", topology)
+            )
             schedule = work / "schedule.json"
-            self.assert_success(command(
-                "plan-custom", "-", "--topology", topology, "--routing", "compare",
-                "-o", schedule, stdin=json.dumps(spec),
-            ))
-            self.assertEqual(json.loads(schedule.read_text())["request"], {"collective": "custom", "spec": spec})
+            self.assert_success(
+                command(
+                    "plan-custom",
+                    "-",
+                    "--topology",
+                    topology,
+                    "--routing",
+                    "compare",
+                    "-o",
+                    schedule,
+                    stdin=json.dumps(spec),
+                )
+            )
+            self.assertEqual(
+                json.loads(schedule.read_text())["request"],
+                {"collective": "custom", "spec": spec},
+            )
             report = json.loads(self.assert_success(command("check", schedule)))
             self.assertEqual((report["transfers"], report["reductions"]), (3, 1))
-            actual = self.assert_success(command("simulate", schedule, "--inputs", "-", stdin="[[4], [6], []]"))
+            actual = self.assert_success(
+                command("simulate", schedule, "--inputs", "-", stdin="[[4], [6], []]")
+            )
             self.assertEqual(json.loads(actual), [[], [], [10, 6]])
 
     def test_plan_custom_rejects_two_inputs_on_standard_input(self):
@@ -117,7 +183,18 @@ class CLITests(unittest.TestCase):
         topology = self.assert_success(command("topology", "line", "--ranks", 3))
         with TemporaryDirectory() as temporary:
             schedule = Path(temporary) / "schedule.json"
-            arguments = ("plan", "broadcast", "--root", 0, "--routing", "exact", "--topology", "-", "-o", schedule)
+            arguments = (
+                "plan",
+                "broadcast",
+                "--root",
+                0,
+                "--routing",
+                "exact",
+                "--topology",
+                "-",
+                "-o",
+                schedule,
+            )
             self.assert_success(command(*arguments, "--max-rounds", 2, stdin=topology))
             saved = schedule.read_bytes()
             check = json.loads(self.assert_success(command("check", schedule)))
@@ -133,36 +210,78 @@ class CLITests(unittest.TestCase):
         topology = self.assert_success(command("topology", "line", "--ranks", 3))
         with TemporaryDirectory() as temporary:
             schedule = Path(temporary) / "schedule.json"
-            self.assert_success(command(
-                "plan", "reduce-scatter", "--routing", "exact", "--max-rounds", 3,
-                "--topology", "-", "-o", schedule, stdin=topology,
-            ))
+            self.assert_success(
+                command(
+                    "plan",
+                    "reduce-scatter",
+                    "--routing",
+                    "exact",
+                    "--max-rounds",
+                    3,
+                    "--topology",
+                    "-",
+                    "-o",
+                    schedule,
+                    stdin=topology,
+                )
+            )
             stats = json.loads(self.assert_success(command("check", schedule)))
-            result = self.assert_success(command(
-                "simulate", schedule, "--inputs", "-", stdin="[[2, 13, 41], [3, 17, 43], [5, 19, 47]]",
-            ))
+            result = self.assert_success(
+                command(
+                    "simulate",
+                    schedule,
+                    "--inputs",
+                    "-",
+                    stdin="[[2, 13, 41], [3, 17, 43], [5, 19, 47]]",
+                )
+            )
             self.assertEqual(stats["rounds"], 3)
             self.assertEqual(json.loads(result), [[10], [49], [131]])
 
     def test_msccl_xml_cli_exports_and_preserves_previous_file_on_rejection(self):
         topology = self.assert_success(command("topology", "line", "--ranks", 2))
-        schedule = self.assert_success(command("plan", "allgather", "--topology", "-", stdin=topology))
+        schedule = self.assert_success(
+            command("plan", "allgather", "--topology", "-", stdin=topology)
+        )
         with TemporaryDirectory() as temporary:
             output = Path(temporary) / "allgather.xml"
-            self.assert_success(command("export", "-", "--format", "msccl-xml", "--channels", 2,
-                                        "--max-bytes", 8192, "-o", output, stdin=schedule))
+            self.assert_success(
+                command(
+                    "export",
+                    "-",
+                    "--format",
+                    "msccl-xml",
+                    "--channels",
+                    2,
+                    "--max-bytes",
+                    8192,
+                    "-o",
+                    output,
+                    stdin=schedule,
+                )
+            )
             saved = output.read_text()
             header = XML.fromstring(saved)
-            self.assertEqual((header.attrib["coll"], header.attrib["maxBytes"]), ("allgather", "8192"))
+            self.assertEqual(
+                (header.attrib["coll"], header.attrib["maxBytes"]),
+                ("allgather", "8192"),
+            )
 
-            broadcast = self.assert_success(command("plan", "broadcast", "--root", 0,
-                                                    "--topology", "-", stdin=topology))
-            rejected = command("export", "-", "--format", "msccl-xml", "-o", output, stdin=broadcast)
+            broadcast = self.assert_success(
+                command(
+                    "plan", "broadcast", "--root", 0, "--topology", "-", stdin=topology
+                )
+            )
+            rejected = command(
+                "export", "-", "--format", "msccl-xml", "-o", output, stdin=broadcast
+            )
             self.assertEqual(rejected.returncode, 2)
             self.assertIn("fixed root", rejected.stderr)
             self.assertEqual(output.read_text(), saved)
 
-            invalid_option = command("export", "-", "--format", "csv", "--channels", 2, stdin=schedule)
+            invalid_option = command(
+                "export", "-", "--format", "csv", "--channels", 2, stdin=schedule
+            )
             self.assertEqual(invalid_option.returncode, 2)
             self.assertIn("require msccl-xml format", invalid_option.stderr)
 

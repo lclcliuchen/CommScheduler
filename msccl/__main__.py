@@ -14,7 +14,10 @@ from . import (
     Request,
     Topology,
     compile_plan,
+    compile_program,
     export_msccl_xml,
+    parse_nvidia_smi_topology,
+    read_program,
     simulate,
     validate,
 )
@@ -43,7 +46,9 @@ def _write(filename, content):
     output = Path(filename)
     staged = None
     try:
-        with NamedTemporaryFile("w", dir=output.parent, encoding="utf-8", newline="", delete=False) as stream:
+        with NamedTemporaryFile(
+            "w", dir=output.parent, encoding="utf-8", newline="", delete=False
+        ) as stream:
             staged = Path(stream.name)
             stream.write(content)
         staged.replace(output)
@@ -61,6 +66,16 @@ def _topology(args):
     _write_json(args.output, topology_document(topology))
 
 
+def _import_topology(args):
+    capture = (
+        sys.stdin.read()
+        if args.capture == "-"
+        else Path(args.capture).read_text(encoding="utf-8")
+    )
+    imported = parse_nvidia_smi_topology(capture)
+    _write_json(args.output, topology_document(imported.topology))
+
+
 def _plan(args):
     if args.spec is None:
         request = Request(args.collective, args.chunks, args.root)
@@ -70,7 +85,11 @@ def _plan(args):
         request = read_custom_collective(_read(args.spec))
     topology = read_topology(_read(args.topology))
     plan = compile_plan(
-        topology, request, routing=args.routing, max_rounds=args.max_rounds, timeout_ms=args.timeout_ms,
+        topology,
+        request,
+        routing=args.routing,
+        max_rounds=args.max_rounds,
+        timeout_ms=args.timeout_ms,
     )
     validate(plan)
     _write_json(args.output, plan_document(plan))
@@ -92,18 +111,41 @@ def _simulate(args):
     _write_json(args.output, simulate(plan, _read(args.inputs)))
 
 
+def _xml_content(plan, args):
+    options = {}
+    if args.channels is not None:
+        options["channels"] = args.channels
+    if args.max_bytes is not None:
+        options["max_bytes"] = args.max_bytes
+    return export_msccl_xml(plan, **options)
+
+
+def _check_xml_options(args):
+    if args.format != "msccl-xml" and (
+        args.channels is not None or args.max_bytes is not None
+    ):
+        raise ValueError("--channels and --max-bytes require msccl-xml format")
+
+
+def _compile(args):
+    if args.topology == args.program == "-":
+        raise ValueError("only one input document can come from standard input")
+    _check_xml_options(args)
+    plan = compile_program(
+        read_topology(_read(args.topology)), read_program(_read(args.program))
+    )
+    if args.format == "msccl-xml":
+        _write(args.output, _xml_content(plan, args))
+    else:
+        _write_json(args.output, plan_document(plan))
+
+
 def _export(args):
     plan = read_plan(_read(args.schedule))
+    _check_xml_options(args)
     if args.format == "msccl-xml":
-        options = {}
-        if args.channels is not None:
-            options["channels"] = args.channels
-        if args.max_bytes is not None:
-            options["max_bytes"] = args.max_bytes
-        content = export_msccl_xml(plan, **options)
+        content = _xml_content(plan, args)
     else:
-        if args.channels is not None or args.max_bytes is not None:
-            raise ValueError("--channels and --max-bytes require msccl-xml format")
         validate(plan)
         render = export_csv if args.format == "csv" else export_dot
         content = render(plan)
@@ -111,57 +153,117 @@ def _export(args):
 
 
 def _output_argument(parser):
-    parser.add_argument("-o", "--output", default="-", help="output path (default: stdout)")
+    parser.add_argument(
+        "-o", "--output", default="-", help="output path (default: stdout)"
+    )
+
+
+def _xml_arguments(parser):
+    parser.add_argument(
+        "--channels", type=int, help="maximum MSCCL XML channels (default: 1)"
+    )
+    parser.add_argument(
+        "--max-bytes",
+        type=int,
+        help="exclusive MSCCL XML message size limit (default: 128 MiB)",
+    )
 
 
 def _plan_arguments(parser):
-    parser.add_argument("--topology", required=True, help="path to a v2 topology JSON document")
-    parser.add_argument("--routing", choices=("cost", "compare", "exact"), default="cost",
-                        help="use link costs, compare heuristic routes, or prove a minimum round count")
-    parser.add_argument("--max-rounds", type=int, help="limit the exact search to this round count")
-    parser.add_argument("--timeout-ms", type=int, help="exact search time budget (default: 10000 ms)")
+    parser.add_argument(
+        "--topology", required=True, help="path to a v2 topology JSON document"
+    )
+    parser.add_argument(
+        "--routing",
+        choices=("cost", "compare", "exact"),
+        default="cost",
+        help="use link costs, compare heuristic routes, or prove a minimum round count",
+    )
+    parser.add_argument(
+        "--max-rounds", type=int, help="limit the exact search to this round count"
+    )
+    parser.add_argument(
+        "--timeout-ms", type=int, help="exact search time budget (default: 10000 ms)"
+    )
     parser.set_defaults(handler=_plan)
     _output_argument(parser)
 
 
 def _parser():
-    parser = argparse.ArgumentParser(prog="msccl", description="Compile and verify collective schedules offline")
+    parser = argparse.ArgumentParser(
+        prog="msccl", description="Compile and verify collective schedules offline"
+    )
     subcommands = parser.add_subparsers(required=True)
 
     topology = subcommands.add_parser("topology", help="write a topology preset")
     topology.add_argument("shape", choices=("ring", "line", "complete"))
     topology.add_argument("--ranks", type=int, required=True)
-    topology.add_argument("--capacity", type=int, default=1, help="chunks allowed per link per round")
+    topology.add_argument(
+        "--capacity", type=int, default=1, help="chunks allowed per link per round"
+    )
     topology.set_defaults(handler=_topology)
     _output_argument(topology)
 
-    plan = subcommands.add_parser("plan", help="compile a collective against a topology")
+    imported = subcommands.add_parser(
+        "import-topology", help="read a saved NVIDIA GPU topology matrix"
+    )
+    imported.add_argument("capture", help="path to an nvidia-smi topo -m capture")
+    imported.set_defaults(handler=_import_topology)
+    _output_argument(imported)
+
+    plan = subcommands.add_parser(
+        "plan", help="compile a collective against a topology"
+    )
     plan.add_argument("collective", choices=tuple(kind.value for kind in Collective))
     plan.add_argument("--chunks", type=int, default=1)
     plan.add_argument("--root", type=int, help="source rank for broadcast")
     plan.set_defaults(spec=None)
     _plan_arguments(plan)
 
-    custom = subcommands.add_parser("plan-custom", help="compile outputs defined by an input provenance specification")
+    custom = subcommands.add_parser(
+        "plan-custom",
+        help="compile outputs defined by an input provenance specification",
+    )
     custom.add_argument("spec", help="path to a v2 custom collective JSON document")
     _plan_arguments(custom)
 
-    check = subcommands.add_parser("check", help="validate a schedule and report its resource usage")
+    authored = subcommands.add_parser(
+        "compile", help="compile an explicitly authored schedule program"
+    )
+    authored.add_argument("program", help="path to a v2 program JSON document")
+    authored.add_argument(
+        "--topology", required=True, help="path to a v2 topology JSON document"
+    )
+    authored.add_argument(
+        "--format", choices=("schedule", "msccl-xml"), default="schedule"
+    )
+    _xml_arguments(authored)
+    authored.set_defaults(handler=_compile)
+    _output_argument(authored)
+
+    check = subcommands.add_parser(
+        "check", help="validate a schedule and report its resource usage"
+    )
     check.add_argument("schedule")
     check.set_defaults(handler=_check)
     _output_argument(check)
 
-    simulation = subcommands.add_parser("simulate", help="execute a schedule with per-rank numeric inputs")
+    simulation = subcommands.add_parser(
+        "simulate", help="execute a schedule with per-rank numeric inputs"
+    )
     simulation.add_argument("schedule")
-    simulation.add_argument("--inputs", required=True, help="path to a JSON array of per-rank input arrays")
+    simulation.add_argument(
+        "--inputs", required=True, help="path to a JSON array of per-rank input arrays"
+    )
     simulation.set_defaults(handler=_simulate)
     _output_argument(simulation)
 
-    export = subcommands.add_parser("export", help="render a verified schedule as CSV, DOT, or MSCCL XML")
+    export = subcommands.add_parser(
+        "export", help="render a verified schedule as CSV, DOT, or MSCCL XML"
+    )
     export.add_argument("schedule")
     export.add_argument("--format", required=True, choices=("csv", "dot", "msccl-xml"))
-    export.add_argument("--channels", type=int, help="maximum MSCCL XML channels (default: 1)")
-    export.add_argument("--max-bytes", type=int, help="exclusive MSCCL XML message size limit (default: 128 MiB)")
+    _xml_arguments(export)
     export.set_defaults(handler=_export)
     _output_argument(export)
     return parser

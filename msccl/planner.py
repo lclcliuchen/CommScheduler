@@ -101,7 +101,9 @@ class _Budget:
 class _Builder:
     def __init__(self, topology, request):
         groups_by_link = topology.groups_by_link()
-        shared = {group.name: _Budget(group.capacity) for group in topology.capacity_groups}
+        shared = {
+            group.name: _Budget(group.capacity) for group in topology.capacity_groups
+        }
         self.budgets = {}
         for link in topology.links:
             edge = (link.source, link.target)
@@ -109,7 +111,9 @@ class _Builder:
                 _Budget(link.capacity),
                 *(shared[group.name] for group in groups_by_link[edge]),
             )
-        self.next_slot = [request.input_count(topology.ranks, rank) for rank in range(topology.ranks)]
+        self.next_slot = [
+            request.input_count(topology.ranks, rank) for rank in range(topology.ranks)
+        ]
         self.rounds = []
 
     def input(self, rank, index):
@@ -166,7 +170,9 @@ def _plan_gather(builder, routes, request, outputs):
     for source in sources:
         tree = routes.tree(source)
         for index in range(request.chunks):
-            for rank, value in _multicast(builder, tree, builder.input(source, index)).items():
+            for rank, value in _multicast(
+                builder, tree, builder.input(source, index)
+            ).items():
                 outputs[rank].append(value.slot.index)
 
 
@@ -187,13 +193,17 @@ def _plan_reduction(builder, routes, request, outputs):
         for owner in range(routes.ranks):
             incoming = routes.tree(owner, reverse=True)
             for chunk in range(request.chunks):
-                value = _gather_reduce(builder, incoming, owner * request.chunks + chunk)
+                value = _gather_reduce(
+                    builder, incoming, owner * request.chunks + chunk
+                )
                 outputs[owner].append(value.slot.index)
     else:
         for chunk in range(request.chunks):
             owner = chunk % routes.ranks
             value = _gather_reduce(builder, routes.tree(owner, reverse=True), chunk)
-            for rank, delivered in _multicast(builder, routes.tree(owner), value).items():
+            for rank, delivered in _multicast(
+                builder, routes.tree(owner), value
+            ).items():
                 outputs[rank].append(delivered.slot.index)
 
 
@@ -204,13 +214,17 @@ def _plan_custom(builder, routes, request, outputs):
             available = []
             for origin in sources:
                 if origin not in deliveries:
-                    deliveries[origin] = {origin.rank: builder.input(origin.rank, origin.index)}
+                    deliveries[origin] = {
+                        origin.rank: builder.input(origin.rank, origin.index)
+                    }
                 copies = deliveries[origin]
                 if rank not in copies:
                     tree = routes.tree(origin.rank, require_all=False)
                     for peer in tree.path_to(rank):
                         if peer not in copies:
-                            copies[peer] = builder.transfer(copies[tree.parent[peer]], peer)
+                            copies[peer] = builder.transfer(
+                                copies[tree.parent[peer]], peer
+                            )
                 available.append(copies[rank])
             outputs[rank].append(builder.reduce(available).slot.index)
 
@@ -235,7 +249,9 @@ def _capacity_weights(topology):
     weights = {}
     for link in topology.links:
         edge = (link.source, link.target)
-        effective_capacity = min((link.capacity, *(group.capacity for group in groups_by_link[edge])))
+        effective_capacity = min(
+            (link.capacity, *(group.capacity for group in groups_by_link[edge]))
+        )
         weights[edge] = Fraction(1, effective_capacity)
     return weights
 
@@ -263,7 +279,9 @@ def compile_plan(
     request.check_ranks(topology.ranks)
     if routing == "exact":
         return _compile_exact_plan(
-            topology, request, max_rounds=max_rounds,
+            topology,
+            request,
+            max_rounds=max_rounds,
             timeout_ms=DEFAULT_EXACT_TIMEOUT_MS if timeout_ms is None else timeout_ms,
         )
     if max_rounds is not None or timeout_ms is not None:
@@ -275,5 +293,7 @@ def compile_plan(
 
     costs = {(link.source, link.target): link.cost for link in topology.links}
     weight_options = (None, dict.fromkeys(costs, 1), _capacity_weights(topology))
-    candidates = (_compile_plan(topology, request, weights) for weights in weight_options)
+    candidates = (
+        _compile_plan(topology, request, weights) for weights in weight_options
+    )
     return min(candidates, key=lambda plan: _score(plan, costs))
