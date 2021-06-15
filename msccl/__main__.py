@@ -13,10 +13,12 @@ from . import (
     Collective,
     Request,
     Topology,
+    compile_hierarchical_plan,
     compile_plan,
     compile_program,
     export_msccl_xml,
     parse_nvidia_smi_topology,
+    read_hierarchy,
     read_program,
     simulate,
     validate,
@@ -95,6 +97,17 @@ def _plan(args):
     _write_json(args.output, plan_document(plan))
 
 
+def _plan_hierarchical(args):
+    if args.topology == args.hierarchy == "-":
+        raise ValueError("only one input document can come from standard input")
+    topology = read_topology(_read(args.topology))
+    groups = read_hierarchy(_read(args.hierarchy))
+    plan = compile_hierarchical_plan(
+        topology, Request(args.collective, args.chunks), groups
+    )
+    _write_json(args.output, plan_document(plan))
+
+
 def _check(args):
     plan = read_plan(_read(args.schedule))
     report = asdict(validate(plan))
@@ -117,14 +130,18 @@ def _xml_content(plan, args):
         options["channels"] = args.channels
     if args.max_bytes is not None:
         options["max_bytes"] = args.max_bytes
+    if args.compact:
+        options["compact"] = True
     return export_msccl_xml(plan, **options)
 
 
 def _check_xml_options(args):
     if args.format != "msccl-xml" and (
-        args.channels is not None or args.max_bytes is not None
+        args.channels is not None or args.max_bytes is not None or args.compact
     ):
-        raise ValueError("--channels and --max-bytes require msccl-xml format")
+        raise ValueError(
+            "--channels, --max-bytes, and --compact require msccl-xml format"
+        )
 
 
 def _compile(args):
@@ -159,6 +176,11 @@ def _output_argument(parser):
 
 
 def _xml_arguments(parser):
+    parser.add_argument(
+        "--compact",
+        action="store_true",
+        help="try zero-scratch fusion for one-channel schedules",
+    )
     parser.add_argument(
         "--channels", type=int, help="maximum MSCCL XML channels (default: 1)"
     )
@@ -226,6 +248,23 @@ def _parser():
     )
     custom.add_argument("spec", help="path to a v2 custom collective JSON document")
     _plan_arguments(custom)
+
+    hierarchical = subcommands.add_parser(
+        "plan-hierarchical", help="compile a sum collective across rank groups"
+    )
+    hierarchical.add_argument(
+        "collective",
+        choices=(Collective.ALLREDUCE.value, Collective.REDUCE_SCATTER.value),
+    )
+    hierarchical.add_argument(
+        "--topology", required=True, help="path to a v2 topology JSON document"
+    )
+    hierarchical.add_argument(
+        "--hierarchy", required=True, help="path to a v2 rank-group JSON document"
+    )
+    hierarchical.add_argument("--chunks", type=int, default=1)
+    hierarchical.set_defaults(handler=_plan_hierarchical)
+    _output_argument(hierarchical)
 
     authored = subcommands.add_parser(
         "compile", help="compile an explicitly authored schedule program"

@@ -115,6 +115,19 @@ The result is `[[], [], [10, 6]]`. The planner reuses previously delivered input
 
 In Python, pass a `CustomRequest(input_counts, output_sources)` and use `Slot(rank, index)` for each source. `compile_plan`, `validate`, and `simulate` use the same entry points as the built-in collectives.
 
+## Plan a hierarchical collective
+
+Declare a disjoint partition of the ranks and a leader in each group. The planner reduces within each group, uses directed paths to combine the group contributions, and distributes the summed chunks to their destinations. It accounts for link limits and shared capacities throughout the schedule. The resulting plan works with `check`, `simulate`, and `export`.
+
+```sh
+msccl topology line --ranks 4 -o topology.json
+msccl plan-hierarchical allreduce --topology topology.json \
+  --hierarchy examples/hierarchy-two-groups.json -o hierarchical.json
+printf '%s\n' '[[5], [3], [10], [11]]' | msccl simulate hierarchical.json --inputs -
+```
+
+Each rank gets `[29]`. Use `reduce-scatter` with the same rank groups to give each rank its corresponding summed chunks. In Python, use `read_hierarchy(document)` and `compile_hierarchical_plan(topology, request, groups)`.
+
 ## Author a schedule
 
 Use an `msccl.program/v2` document when you want to choose the transfers and reduction tree. The [three-rank ring program](examples/ring-program.json) reduces three chunks in two hops each, then distributes the sums in two more hops. Its [directed topology](examples/ring-shared-topology.json) limits each link to one chunk and the shared fabric to two chunks per round.
@@ -167,6 +180,17 @@ The XML exporter targets the legacy MSCCL/NCCL `Simple` protocol with separate i
 The exporter verifies the plan before assigning input, output, and scratch offsets. It pairs each transfer on a directed peer channel, combines contiguous transfers into bounded runs, and emits waits for values published by other threadblocks. Sender and receiver steps use the same chunk count. Local sums accumulate with copy and reduction steps. Copies initialize any outputs that use local input slots or repeat a logical result. The Python entry point is `export_msccl_xml(plan, channels=1, max_bytes=134217728)`.
 
 The caller's message must divide evenly into the declared loop chunks. The exclusive `--max-bytes` limit defaults to 128 MiB and determines how much scratch the legacy runtime reserves. The exporter checks the pinned runtime's offset, peer, threadblock, and step limits. CPU replay verifies FIFO pairing, cross-block dependencies, and buffer results. The XML retains data dependencies and per-peer order. Device execution can overlap independent ranks, so physical timing and hardware bandwidth require a GPU run. [Pinned runtime XML parser](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc)
+
+### Fuse a one-channel program
+
+```sh
+msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json \
+  --format msccl-xml --compact -o ring-compact.xml
+```
+
+Use `--compact` on either XML command or pass `compact=True` to `export_msccl_xml`. The exporter can fuse a receive with a binary sum against a local input, a forward, or both. Fusion uses a single send and receive peer per rank and writes materialized results directly to their output offsets. The compiler checks message identities and progress with the pinned Simple interpreter's two-chunk peer window. It uses regular lowering for incompatible schedules, multiple channels, and candidates that exceed interpreter limits. [Pinned Simple interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h) · [Pinned transport constants](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/include/msccl.h)
+
+On the authored three-rank ring, compact XML uses one threadblock and zero scratch chunks per rank. The plan still models six rounds, and every rank's input buffer remains separate from its result. The offline replay checks the same result and exact contribution counts across overlapping interpreter iterations.
 
 ## Migration
 

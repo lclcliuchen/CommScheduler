@@ -4,6 +4,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from xml.etree import ElementTree as XML
 
 from .check import validate
@@ -21,6 +22,9 @@ _MAX_XML_NODES = 4096
 _MAX_BUFFER_CHUNKS = 1 << 15  # A signed 16-bit offset indexes a buffer.
 _MAX_TRANSFER_CHUNKS = 71
 _MAX_REDUCE_FUSION = 16
+# The pinned Simple interpreter consumes NCCL_STEPS / 2 transport steps per
+# single-chunk primitive. Each directed peer FIFO holds two of these chunks.
+_SIMPLE_FIFO_CHUNKS = 2
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -50,6 +54,14 @@ class _Step:
     target: _Address | None
     count: int
     dependency: _Reference | None
+
+
+@dataclass(frozen=True, slots=True)
+class _CompactStep:
+    instruction: _Step
+    receive: Transfer | None = None
+    send: Transfer | None = None
+    reduction: Reduce | None = None
 
 
 def _collective_layout(plan):
@@ -277,18 +289,187 @@ class _Lowering:
                 )
 
 
-def _render(lowered, kind, chunks, input_counts, output_counts, max_bytes):
+def _fuse_receive(transfer, users, initial, outputs):
+    incoming = transfer.target
+    contributions = users.get(incoming, ())
+    reduction = contributions[0] if len(contributions) == 1 else None
+    if isinstance(reduction, Reduce):
+        if len(reduction.sources) != 2 or incoming in outputs:
+            return None
+        first, second = reduction.sources
+        local = initial.get(first if second == incoming else second)
+        if local is None:
+            return None
+        result = reduction.target
+    else:
+        reduction = None
+        local = None
+        result = incoming
+
+    consumers = users.get(result, ())
+    if len(consumers) > 1 or any(
+        not isinstance(operation, Transfer) for operation in consumers
+    ):
+        return None
+    send = consumers[0] if consumers else None
+    destination = outputs.get(result)
+    if reduction is None:
+        if destination is None:
+            return None
+        kind = "rcs" if send is not None else "r"
+    elif destination is not None:
+        kind = "rrcs" if send is not None else "rrc"
+    elif send is not None:
+        kind = "rrs"
+    else:
+        return None
+    return _CompactStep(
+        _Step(kind, local, destination, 1, None), transfer, send, reduction
+    )
+
+
+def _ordered_compact_blocks(blocks, queues):
+    """Check matching transfer identities and a bounded one-channel FIFO DAG."""
+    prerequisites = {}
+    sends, receives = defaultdict(dict), defaultdict(dict)
+    for block, steps in blocks.items():
+        previous = None
+        for index, step in enumerate(steps):
+            key = _Reference(block, index)
+            prerequisites[key] = [] if previous is None else [previous]
+            previous = key
+            if step.send is not None:
+                sends[block.rank, block.send][step.send] = key
+            if step.receive is not None:
+                receives[block.recv, block.rank][step.receive] = key
+    for edge, transfers in queues.items():
+        sender, receiver = sends[edge], receives[edge]
+        if tuple(sender) != tuple(transfers) or tuple(receiver) != tuple(transfers):
+            return False
+        for index, transfer in enumerate(transfers):
+            prerequisites[receiver[transfer]].append(sender[transfer])
+            if index >= _SIMPLE_FIFO_CHUNKS:
+                # A fused primitive waits for its input and an outgoing
+                # credit. Require enough credit even with atomic execution.
+                prior = transfers[index - _SIMPLE_FIFO_CHUNKS]
+                prerequisites[sender[transfer]].append(receiver[prior])
+    try:
+        TopologicalSorter(prerequisites).prepare()
+    except CycleError:
+        return False
+    return True
+
+
+def _compact_blocks(plan, input_counts):
+    initial = {
+        Slot(rank, index): _Address("i", index)
+        for rank, count in enumerate(input_counts)
+        for index in range(count)
+    }
+    outputs = {}
+    for rank, indices in enumerate(plan.outputs):
+        for offset, index in enumerate(indices):
+            slot = Slot(rank, index)
+            if slot in outputs:
+                return None
+            outputs[slot] = _Address("o", offset)
+
+    users = defaultdict(list)
+    queues = defaultdict(list)
+    positions = {}
+    reductions = set()
+    send_peer, receive_peer = {}, {}
+    for round_index, operations in enumerate(plan.rounds):
+        for index, operation in enumerate(operations):
+            if isinstance(operation, Reduce):
+                reductions.add(operation)
+                for source in operation.sources:
+                    users[source].append(operation)
+                continue
+            source, target = operation.source.rank, operation.target.rank
+            if (
+                send_peer.setdefault(source, target) != target
+                or receive_peer.setdefault(target, source) != source
+            ):
+                return None
+            users[operation.source].append(operation)
+            positions[operation] = (round_index, index)
+            queues[source, target].append(operation)
+
+    timeline = defaultdict(list)
+    consumed_reductions = set()
+    folded_sends = set()
+    for transfer in positions:
+        step = _fuse_receive(transfer, users, initial, outputs)
+        if step is None:
+            return None
+        if step.reduction is not None:
+            consumed_reductions.add(step.reduction)
+        if step.send is not None:
+            folded_sends.add(step.send)
+        round_index, index = positions[step.send or transfer]
+        timeline[transfer.target.rank].append(
+            ((round_index, step.send is None, index), step)
+        )
+    if consumed_reductions != reductions or not (folded_sends or consumed_reductions):
+        return None
+
+    for transfer, (round_index, index) in positions.items():
+        if transfer in folded_sends:
+            continue
+        if transfer.source not in initial:
+            return None
+        step = _CompactStep(
+            _Step("s", initial[transfer.source], None, 1, None), send=transfer
+        )
+        timeline[transfer.source.rank].append(((round_index, False, index), step))
+
+    def block_for(rank):
+        return _Block(
+            rank, send=send_peer.get(rank, -1), recv=receive_peer.get(rank, -1)
+        )
+
+    blocks = {
+        block_for(rank): [step for _, step in sorted(entries, key=lambda item: item[0])]
+        for rank, entries in timeline.items()
+    }
+    if not _ordered_compact_blocks(blocks, queues):
+        return None
+    result = {
+        block: [step.instruction for step in steps] for block, steps in blocks.items()
+    }
+    initial_outputs = defaultdict(list)
+    for slot, output in outputs.items():
+        if slot in initial:
+            initial_outputs[slot.rank].append((initial[slot], output, slot))
+    for rank, copies in initial_outputs.items():
+        steps = result.setdefault(block_for(rank), [])
+        for batch in _contiguous_batches(copies):
+            source, target, _ = batch[0]
+            steps.append(_Step("cpy", source, target, len(batch), None))
+    for steps in result.values():
+        if (
+            len(steps) > _MAX_STEPS
+            or 2 + len(input_counts) + len(steps) >= _MAX_XML_NODES
+        ):
+            return None
+    return result
+
+
+def _render(
+    block_steps, scratch_counts, kind, chunks, input_counts, output_counts, max_bytes
+):
     ranks = len(input_counts)
     by_rank = defaultdict(list)
-    for block in sorted(lowered.blocks):
+    for block in sorted(block_steps):
         by_rank[block.rank].append(block)
     referenced = {
         step.dependency
-        for steps in lowered.blocks.values()
+        for steps in block_steps.values()
         for step in steps
         if step.dependency is not None
     }
-    nchannels = max((block.channel for block in lowered.blocks), default=0) + 1
+    nchannels = max((block.channel for block in block_steps), default=0) + 1
     root = XML.Element(
         "algo",
         {
@@ -305,7 +486,7 @@ def _render(lowered, kind, chunks, input_counts, output_counts, max_bytes):
         },
     )
     for rank, (inputs, outputs, scratch) in enumerate(
-        zip(input_counts, output_counts, lowered.scratch, strict=True)
+        zip(input_counts, output_counts, scratch_counts, strict=True)
     ):
         if max_bytes * scratch >= 1 << 64:
             raise ValueError(
@@ -317,10 +498,7 @@ def _render(lowered, kind, chunks, input_counts, output_counts, max_bytes):
                 f"rank {rank} exceeds the MSCCL XML threadblock dependency index limit"
             )
         if (
-            1
-            + ranks
-            + len(blocks)
-            + sum(len(lowered.blocks[block]) for block in blocks)
+            1 + ranks + len(blocks) + sum(len(block_steps[block]) for block in blocks)
             >= _MAX_XML_NODES
         ):
             raise ValueError(
@@ -348,7 +526,7 @@ def _render(lowered, kind, chunks, input_counts, output_counts, max_bytes):
                     "chan": str(block.channel),
                 },
             )
-            for index, step in enumerate(lowered.blocks[block]):
+            for index, step in enumerate(block_steps[block]):
                 source, target = (
                     step.source or _Address("i", -1),
                     step.target or _Address("o", -1),
@@ -381,7 +559,11 @@ def _render(lowered, kind, chunks, input_counts, output_counts, max_bytes):
 
 
 def export_msccl_xml(
-    plan: Plan, *, channels: int = 1, max_bytes: int = DEFAULT_XML_MAX_BYTES
+    plan: Plan,
+    *,
+    channels: int = 1,
+    max_bytes: int = DEFAULT_XML_MAX_BYTES,
+    compact: bool = False,
 ) -> str:
     """Export an out-of-place Simple protocol program for the legacy MSCCL runtime."""
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
@@ -390,6 +572,8 @@ def export_msccl_xml(
         )
     if type(max_bytes) is not int or not 0 < max_bytes < 1 << 63:
         raise ValueError("MSCCL XML max_bytes must be a positive signed 64-bit integer")
+    if type(compact) is not bool:
+        raise ValueError("MSCCL XML compact must be a boolean")
     if plan.topology.ranks > _MAX_RANKS:
         raise ValueError(f"MSCCL XML supports at most {_MAX_RANKS} ranks per algorithm")
     kind, chunks, inputs, outputs = _collective_layout(plan)
@@ -398,6 +582,14 @@ def export_msccl_xml(
             "MSCCL XML max_bytes must exceed the loop chunk count to permit a nonempty message"
         )
     validate(plan)
+    if compact and channels == 1:
+        blocks = _compact_blocks(plan, inputs)
+        if blocks is not None:
+            return _render(
+                blocks, (0,) * len(inputs), kind, chunks, inputs, outputs, max_bytes
+            )
     lowered = _Lowering(plan, inputs, channels)
     lowered.lower()
-    return _render(lowered, kind, chunks, inputs, outputs, max_bytes)
+    return _render(
+        lowered.blocks, lowered.scratch, kind, chunks, inputs, outputs, max_bytes
+    )
