@@ -153,6 +153,19 @@ Rounds and `after` constraints shape the offline plan. XML lowering preserves da
 
 The Python API provides `TensorSpec`, `InputValue`, `Send`, `Sum`, and `ScheduleProgram`. Use `read_program(document)` to read decoded JSON, `program_document(program)` to serialize it, and `compile_program(topology, program)` to obtain a checked `Plan`.
 
+## Expand plans across message instances
+
+```sh
+msccl topology complete --ranks 2 -o topology.json
+msccl plan alltoall --topology topology.json --chunks 2 -o transfer.json
+msccl expand transfer.json --instances 3 --layout interleaved -o transfer-expanded.json
+msccl check transfer-expanded.json
+```
+
+Each instance repeats the input-to-output dependencies. The default blocked layout keeps the chunks of one instance adjacent within each peer segment. Interleaved layout places all instances of a chunk next to each other. For a custom collective, each rank's input and output extents set its segment widths.
+
+Expansion assigns new buffers and schedules transfers against the original link and shared capacity limits. It checks the input plan, buffer extents, output sources, and the resulting schedule. The default work budget is one million items and can be set with `--max-work-items`. The Python entry point is `expand_plan_instances(plan, instances, layout="blocked")`.
+
 ## Python and verification
 
 ```python
@@ -191,6 +204,17 @@ msccl compile examples/ring-program.json --topology examples/ring-shared-topolog
 Use `--compact` on either XML command or pass `compact=True` to `export_msccl_xml`. The exporter can fuse a receive with a binary sum against a local input, a forward, or both. Fusion uses a single send and receive peer per rank and writes materialized results directly to their output offsets. The compiler checks message identities and progress with the pinned Simple interpreter's two-chunk peer window. It uses regular lowering for incompatible schedules, multiple channels, and candidates that exceed interpreter limits. [Pinned Simple interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h) · [Pinned transport constants](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/include/msccl.h)
 
 On the authored three-rank ring, compact XML uses one threadblock and zero scratch chunks per rank. The plan still models six rounds, and every rank's input buffer remains separate from its result. The offline replay checks the same result and exact contribution counts across overlapping interpreter iterations.
+
+## Inspect and replay runtime XML
+
+```sh
+msccl check-xml schedule.xml
+msccl simulate-xml schedule.xml --inputs chunks.json -o runtime-results.json
+```
+
+The XML reader accepts the legacy `Simple` dialect for allgather, alltoall, allreduce, and reduce-scatter. It supports built-in in-place buffer layouts, batched sends and receives, local copies and reductions, and single-chunk `rcs`, `rrc`, `rrs`, and `rrcs` instructions. Supply a v2 custom collective with `--spec request.json` for out-of-place custom schedules. The reader limits UTF-8 documents to 2 MiB and rejects XML directives, unsupported instructions, and programs that exceed its graph or provenance limits.
+
+The checker pairs each directed peer FIFO by channel and transfer count and tracks progress with a two-chunk window. It follows threadblock dependencies, checks initialized and ordered buffer accesses, and verifies the original input slots contributing to each output. CPU simulation replays one iteration with one finite scalar per input chunk and returns the value and contributing slots per rank and output offset. The Python entry points are `read_msccl_xml`, `validate_runtime_program`, and `simulate_runtime_program`. Device timing and floating-point behavior depend on the runtime, datatype, and communicator. [Pinned runtime interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h)
 
 ## Migration
 

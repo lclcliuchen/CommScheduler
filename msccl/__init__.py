@@ -28,6 +28,15 @@ from .model import (
     Transfer,
 )
 from .planner import compile_plan
+from .replication import expand_plan_instances
+from .runtime_reader import (
+    RuntimeProgram,
+    RuntimeResult,
+    RuntimeStats,
+    read_msccl_xml,
+    simulate_runtime_program,
+    validate_runtime_program,
+)
 from .runtime_xml import export_msccl_xml
 from .topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
 
@@ -44,6 +53,9 @@ __all__ = (
     "RankGroup",
     "Reduce",
     "Request",
+    "RuntimeProgram",
+    "RuntimeResult",
+    "RuntimeStats",
     "ScheduleProgram",
     "Send",
     "Slot",
@@ -54,11 +66,15 @@ __all__ = (
     "compile_hierarchical_plan",
     "compile_plan",
     "compile_program",
+    "expand_plan_instances",
     "export_msccl_xml",
     "parse_nvidia_smi_topology",
     "program_document",
     "read_hierarchy",
+    "read_msccl_xml",
     "read_program",
     "simulate",
+    "simulate_runtime_program",
     "validate",
+    "validate_runtime_program",
 )

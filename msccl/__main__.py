@@ -16,12 +16,16 @@ from . import (
     compile_hierarchical_plan,
     compile_plan,
     compile_program,
+    expand_plan_instances,
     export_msccl_xml,
     parse_nvidia_smi_topology,
     read_hierarchy,
+    read_msccl_xml,
     read_program,
     simulate,
+    simulate_runtime_program,
     validate,
+    validate_runtime_program,
 )
 from .io import (
     export_csv,
@@ -32,6 +36,8 @@ from .io import (
     read_topology,
     topology_document,
 )
+from .replication import DEFAULT_MAX_WORK_ITEMS
+from .runtime_reader import MAX_XML_BYTES
 
 
 def _read(filename):
@@ -122,6 +128,35 @@ def _simulate(args):
         raise ValueError("only one input document can come from standard input")
     plan = read_plan(_read(args.schedule))
     _write_json(args.output, simulate(plan, _read(args.inputs)))
+
+
+def _expand(args):
+    plan = expand_plan_instances(
+        read_plan(_read(args.schedule)),
+        args.instances,
+        layout=args.layout,
+        max_work_items=args.max_work_items,
+    )
+    _write_json(args.output, plan_document(plan))
+
+
+def _runtime(args):
+    if (args.xml, args.spec, args.inputs).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    if args.xml == "-":
+        document = sys.stdin.buffer.read(MAX_XML_BYTES + 1)
+    else:
+        with Path(args.xml).open("rb") as stream:
+            document = stream.read(MAX_XML_BYTES + 1)
+    program = read_msccl_xml(document)
+    request = (
+        read_custom_collective(_read(args.spec)) if args.spec is not None else None
+    )
+    if args.inputs is None:
+        result = validate_runtime_program(program, request=request)
+    else:
+        result = simulate_runtime_program(program, _read(args.inputs), request=request)
+    _write_json(args.output, asdict(result))
 
 
 def _xml_content(plan, args):
@@ -296,6 +331,33 @@ def _parser():
     )
     simulation.set_defaults(handler=_simulate)
     _output_argument(simulation)
+
+    expansion = subcommands.add_parser(
+        "expand", help="schedule independent instances across the message chunks"
+    )
+    expansion.add_argument("schedule")
+    expansion.add_argument("--instances", type=int, required=True)
+    expansion.add_argument(
+        "--layout", choices=("blocked", "interleaved"), default="blocked"
+    )
+    expansion.add_argument("--max-work-items", type=int, default=DEFAULT_MAX_WORK_ITEMS)
+    expansion.set_defaults(handler=_expand)
+    _output_argument(expansion)
+
+    check_xml = subcommands.add_parser(
+        "check-xml", help="verify a Simple MSCCL XML program"
+    )
+    simulate_xml = subcommands.add_parser(
+        "simulate-xml", help="replay one Simple MSCCL XML iteration on a CPU"
+    )
+    for command in (check_xml, simulate_xml):
+        command.add_argument("xml", help="MSCCL runtime XML file or - for stdin")
+        command.add_argument("--spec", help="v2 custom collective specification")
+        command.set_defaults(handler=_runtime, inputs=None)
+        _output_argument(command)
+    simulate_xml.add_argument(
+        "--inputs", required=True, help="JSON array of per-rank numeric inputs"
+    )
 
     export = subcommands.add_parser(
         "export", help="render a verified schedule as CSV, DOT, or MSCCL XML"

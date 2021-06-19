@@ -24,6 +24,64 @@ class CLITests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return completed.stdout
 
+    def test_expands_and_replays_a_runtime_program(self):
+        with TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            topology = self.assert_success(
+                command("topology", "complete", "--ranks", 2)
+            )
+            plan = self.assert_success(
+                command(
+                    "plan",
+                    "allreduce",
+                    "--chunks",
+                    2,
+                    "--topology",
+                    "-",
+                    stdin=topology,
+                )
+            )
+            schedule = work / "expanded.json"
+            self.assert_success(
+                command(
+                    "expand",
+                    "-",
+                    "--instances",
+                    3,
+                    "--layout",
+                    "interleaved",
+                    "-o",
+                    schedule,
+                    stdin=plan,
+                )
+            )
+            program = self.assert_success(
+                command("export", schedule, "--format", "msccl-xml")
+            )
+            stats = json.loads(
+                self.assert_success(command("check-xml", "-", stdin=program))
+            )
+            self.assertEqual(stats["input_chunks"], [6, 6])
+            self.assertEqual(stats["output_chunks"], [6, 6])
+            inputs = work / "inputs.json"
+            inputs.write_text(json.dumps([list(range(1, 7)), list(range(10, 70, 10))]))
+            result = json.loads(
+                self.assert_success(
+                    command("simulate-xml", "-", "--inputs", inputs, stdin=program)
+                )
+            )
+            self.assertEqual(result["values"], [list(range(11, 77, 11))] * 2)
+            self.assertEqual(
+                result["origins"][1][5],
+                [
+                    {"rank": 0, "index": 5},
+                    {"rank": 1, "index": 5},
+                ],
+            )
+            rejected = command("simulate-xml", "-", "--inputs", "-", stdin=program)
+            self.assertIn("only one input document", rejected.stderr)
+            self.assertNotEqual(rejected.returncode, 0)
+
     def test_full_workflow_from_stdin_to_json_csv_and_dot(self):
         with TemporaryDirectory() as temporary:
             work = Path(temporary)
