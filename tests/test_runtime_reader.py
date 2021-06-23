@@ -273,6 +273,47 @@ class RuntimeReaderTests(unittest.TestCase):
             ((6,),),
         )
 
+    def test_reader_requires_a_writer_dependency_when_scratch_is_initialized_elsewhere(
+        self,
+    ):
+        root = _simple("allreduce", 1, [(1, 1, 1)])
+        producer = _step(_block(root[0]), "cpy", ("i", 0), ("s", 0), publish=1)
+        consumer = _step(_block(root[0]), "cpy", ("s", 0), ("o", 0))
+        with self.assertRaisesRegex(ValueError, "without ordering its writer"):
+            validate_runtime_program(read_msccl_xml(_document(root)))
+        consumer.set("depid", "0")
+        with self.assertRaisesRegex(ValueError, "needs both a block and a step"):
+            read_msccl_xml(_document(root))
+        consumer.set("deps", "0")
+        self.assertEqual(
+            simulate_runtime_program(read_msccl_xml(_document(root)), ((23,),)).values,
+            ((23,),),
+        )
+        producer.set("dstbuf", "i")
+        with self.assertRaisesRegex(ValueError, "may not write its input"):
+            read_msccl_xml(_document(root))
+
+    def test_reader_rejects_ambiguous_reduction_fusion_and_unapplied_nops(self):
+        root = _simple("allreduce", 4, [(4, 4, 2)])
+        reduction = _block(root[0])
+        _step(reduction, "re", ("i", 0), ("s", 0))
+        _step(reduction, "re", ("i", 1), ("s", 0), count=2)
+        with self.assertRaisesRegex(
+            ValueError, "adjacent reductions have ambiguous counts"
+        ):
+            read_msccl_xml(_document(root))
+
+        root = _simple("allreduce", 1, [(1, 1, 0)])
+        _step(_block(root[0]), "cpy", ("i", 0), ("o", 0), publish=1)
+        _step(_block(root[0]), "nop", count=0, wait=(0, 0))
+        with self.assertRaisesRegex(ValueError, "unapplied nop dependency"):
+            read_msccl_xml(_document(root))
+
+        compact = XML.fromstring(export_msccl_xml(_ring(), compact=True))
+        compact.find(".//step[@type='rrcs']").set("cnt", "2")
+        with self.assertRaisesRegex(ValueError, "fused .* require a single chunk"):
+            read_msccl_xml(_document(compact))
+
     def test_symbolic_provenance_rejects_equal_numeric_values_from_wrong_slots(self):
         root = _simple("allreduce", 2, [(2, 2, 2)])
         block = _block(root[0])

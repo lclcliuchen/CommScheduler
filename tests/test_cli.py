@@ -24,6 +24,49 @@ class CLITests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return completed.stdout
 
+    def test_compose_connects_reduce_scatter_and_allgather(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            topology = root / "topology.json"
+            self.assert_success(
+                command("topology", "complete", "--ranks", 2, "-o", topology)
+            )
+            first, second = root / "scatter.json", root / "gather.json"
+            self.assert_success(
+                command(
+                    "plan",
+                    "reduce-scatter",
+                    "--chunks",
+                    2,
+                    "--topology",
+                    topology,
+                    "-o",
+                    first,
+                )
+            )
+            self.assert_success(
+                command(
+                    "plan",
+                    "allgather",
+                    "--chunks",
+                    2,
+                    "--topology",
+                    topology,
+                    "-o",
+                    second,
+                )
+            )
+            composed = root / "allreduce.json"
+            self.assert_success(command("compose", first, second, "-o", composed))
+            expected = [[16, 27, 42, 56]] * 2
+            result = command(
+                "simulate", composed, "--inputs", "-", stdin="[[1,2,3,4],[15,25,39,52]]"
+            )
+            self.assertEqual(json.loads(self.assert_success(result)), expected)
+            self.assertIn(
+                "only one input document", command("compose", "-", "-").stderr
+            )
+
     def test_expands_and_replays_a_runtime_program(self):
         with TemporaryDirectory() as temporary:
             work = Path(temporary)

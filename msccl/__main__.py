@@ -16,6 +16,7 @@ from . import (
     compile_hierarchical_plan,
     compile_plan,
     compile_program,
+    compose_plans,
     expand_plan_instances,
     export_msccl_xml,
     parse_nvidia_smi_topology,
@@ -27,6 +28,7 @@ from . import (
     validate,
     validate_runtime_program,
 )
+from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .io import (
     export_csv,
     export_dot,
@@ -140,6 +142,17 @@ def _expand(args):
     _write_json(args.output, plan_document(plan))
 
 
+def _compose(args):
+    if (*args.schedules, args.spec).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    stages = tuple(read_plan(_read(path)) for path in args.schedules)
+    request = (
+        read_custom_collective(_read(args.spec)) if args.spec is not None else None
+    )
+    plan = compose_plans(stages, request=request, max_work_items=args.max_work_items)
+    _write_json(args.output, plan_document(plan))
+
+
 def _runtime(args):
     if (args.xml, args.spec, args.inputs).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
@@ -184,7 +197,11 @@ def _compile(args):
         raise ValueError("only one input document can come from standard input")
     _check_xml_options(args)
     plan = compile_program(
-        read_topology(_read(args.topology)), read_program(_read(args.program))
+        read_topology(_read(args.topology)),
+        read_program(_read(args.program)),
+        scheduling=args.scheduling,
+        max_rounds=args.max_rounds,
+        timeout_ms=args.timeout_ms,
     )
     if args.format == "msccl-xml":
         _write(args.output, _xml_content(plan, args))
@@ -311,6 +328,18 @@ def _parser():
     authored.add_argument(
         "--format", choices=("schedule", "msccl-xml"), default="schedule"
     )
+    authored.add_argument(
+        "--scheduling",
+        choices=("greedy", "exact"),
+        default="greedy",
+        help="place operations greedily or prove a minimum round count",
+    )
+    authored.add_argument(
+        "--max-rounds", type=int, help="maximum round count for exact scheduling"
+    )
+    authored.add_argument(
+        "--timeout-ms", type=int, help="time budget for exact scheduling"
+    )
     _xml_arguments(authored)
     authored.set_defaults(handler=_compile)
     _output_argument(authored)
@@ -343,6 +372,19 @@ def _parser():
     expansion.add_argument("--max-work-items", type=int, default=DEFAULT_MAX_WORK_ITEMS)
     expansion.set_defaults(handler=_expand)
     _output_argument(expansion)
+
+    composition = subcommands.add_parser(
+        "compose", help="pipeline verified collective schedules"
+    )
+    composition.add_argument("schedules", nargs="+")
+    composition.add_argument(
+        "--spec", help="explicit v2 custom collective result contract"
+    )
+    composition.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_COMPOSITION_WORK_ITEMS
+    )
+    composition.set_defaults(handler=_compose)
+    _output_argument(composition)
 
     check_xml = subcommands.add_parser(
         "check-xml", help="verify a Simple MSCCL XML program"

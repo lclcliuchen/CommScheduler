@@ -147,7 +147,15 @@ The plan has six rounds, twelve transfers, six local sums, and a shared fabric p
 - A `send` reads a named value and produces a fresh name on the target rank across one directed link. A `sum` takes two or more names on one rank. All operands must refer to the same logical tensor chunk and contain disjoint original contributions.
 - `outputs` list the requested value names at each rank in collective output order. The standard plan verifier checks the result against the built-in request or embedded custom specification.
 
-Operations can reference values declared later. Operand reads imply a dependency, and `after` adds dependencies on other named operations. Each dependency crosses a round boundary. A zero-based `round` fixes an operation in place and reserves its link and shared capacity. The compiler places the remaining ready operations at the earliest permitted round, prioritizing tighter deadlines and using declaration order for ties. Specify rounds below 100,000. The placement algorithm is greedy. An automatic placement error can be resolved by providing explicit rounds for a feasible schedule.
+Operations can reference values declared later. Operand reads imply a dependency, and `after` adds dependencies on other named operations. Each dependency crosses a round boundary. A zero-based `round` fixes an operation in place. A `deadline` sets the latest inclusive round. Both schedulers enforce dependencies, link capacities, shared capacity, pins, and deadlines. Specify rounds and deadlines below 100,000. The default greedy scheduler places ready operations at the earliest permitted round, prioritizing tighter deadlines and using declaration order for ties.
+
+```sh
+python -m pip install '.[exact]'
+msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json \
+  --scheduling exact --max-rounds 12 --timeout-ms 10000 -o ring-exact.json
+```
+
+The optional exact scheduler finds the minimum round count for the supplied operations and paths. It uses a bounded, single-thread solver and validates the resulting schedule. A timeout reports the search outcome without claiming a minimum. The Python API exposes the same options on `compile_program`.
 
 Rounds and `after` constraints shape the offline plan. XML lowering preserves data dependencies and ordered peer traffic. Cross-rank synchronization for custom barriers or control-only dependencies requires a runtime interface outside this exporter.
 
@@ -165,6 +173,18 @@ msccl check transfer-expanded.json
 Each instance repeats the input-to-output dependencies. The default blocked layout keeps the chunks of one instance adjacent within each peer segment. Interleaved layout places all instances of a chunk next to each other. For a custom collective, each rank's input and output extents set its segment widths.
 
 Expansion assigns new buffers and schedules transfers against the original link and shared capacity limits. It checks the input plan, buffer extents, output sources, and the resulting schedule. The default work budget is one million items and can be set with `--max-work-items`. The Python entry point is `expand_plan_instances(plan, instances, layout="blocked")`.
+
+## Compose collective stages
+
+```sh
+msccl topology complete --ranks 2 -o topology.json
+msccl plan reduce-scatter --chunks 2 --topology topology.json -o scatter.json
+msccl plan allgather --chunks 2 --topology topology.json -o gather.json
+msccl compose scatter.json gather.json -o allreduce.json
+msccl check allreduce.json
+```
+
+The composer connects each stage's rank outputs to the next stage's rank inputs. Stages must have the same topology and matching handoff sizes. The reduced chunks can move on to the gather as soon as their dependencies and link capacity allow. A reduce-scatter followed by a matching allgather becomes an allreduce. Other combinations derive a custom contract from the verified original inputs, or you can supply an explicit custom contract with `--spec`. Use `compose_plans(stages)` from Python.
 
 ## Python and verification
 

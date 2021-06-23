@@ -14,6 +14,7 @@ from .authoring import (
     read_program,
 )
 from .check import PlanStats, simulate, validate
+from .composition import compose_plans
 from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
 from .model import (
     CapacityGroup,
@@ -66,6 +67,7 @@ __all__ = (
     "compile_hierarchical_plan",
     "compile_plan",
     "compile_program",
+    "compose_plans",
     "expand_plan_instances",
     "export_msccl_xml",
     "parse_nvidia_smi_topology",

@@ -9,6 +9,7 @@ from graphlib import CycleError, TopologicalSorter
 from heapq import heappop, heappush
 from math import prod
 
+from .authoring_exact import _exact_positions
 from .check import validate
 from .io import _array, _read_request, _record, _request_document
 from .model import (
@@ -117,10 +118,14 @@ def _check_timing(op):
     if len(set(after)) != len(after):
         raise ValueError(f"operation {op.name!r} repeats a prerequisite")
     object.__setattr__(op, "after", after)
-    if op.round is not None:
-        _integer(op.round, "operation round", 0)
-        if op.round >= _MAX_ROUNDS:
-            raise ValueError(f"operation round must be less than {_MAX_ROUNDS}")
+    for field in ("round", "deadline"):
+        value = getattr(op, field)
+        if value is not None:
+            _integer(value, f"operation {field}", 0)
+            if value >= _MAX_ROUNDS:
+                raise ValueError(f"operation {field} must be less than {_MAX_ROUNDS}")
+    if op.round is not None and op.deadline is not None and op.round > op.deadline:
+        raise ValueError(f"operation {op.name!r} fixed round exceeds its deadline")
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +137,7 @@ class Send:
     target: int
     after: tuple[str, ...] = ()
     round: int | None = None
+    deadline: int | None = None
 
     def __post_init__(self):
         _check_timing(self)
@@ -151,6 +157,7 @@ class Sum:
     sources: tuple[str, ...]
     after: tuple[str, ...] = ()
     round: int | None = None
+    deadline: int | None = None
 
     def __post_init__(self):
         _check_timing(self)
@@ -298,10 +305,10 @@ def _bind_outputs(outputs, bound, ranks):
 
 
 def _deadlines(graph, order, operations):
-    latest = {
-        name: op.round if op.round is not None else _MAX_ROUNDS - 1
-        for name, op in operations.items()
-    }
+    latest = {}
+    for name, op in operations.items():
+        upper = op.deadline if op.deadline is not None else _MAX_ROUNDS - 1
+        latest[name] = op.round if op.round is not None else upper
     for name in reversed(order):
         fixed = operations[name].round
         if latest[name] < 0 or (fixed is not None and fixed > latest[name]):
@@ -311,8 +318,7 @@ def _deadlines(graph, order, operations):
     return latest
 
 
-def _place_operations(graph, order, operations, lowered, resources):
-    latest = _deadlines(graph, order, operations)
+def _place_operations(graph, operations, lowered, resources, latest):
     usage = defaultdict(Counter)
     for name, op in operations.items():
         if op.round is None:
@@ -361,8 +367,55 @@ def _place_operations(graph, order, operations, lowered, resources):
     return tuple(tuple(round_) for round_ in rounds)
 
 
-def compile_program(topology: Topology, program: ScheduleProgram) -> Plan:
-    """Select rounds for authored operations, then validate the resulting plan."""
+def _exact_rounds(
+    graph, order, operations, lowered, resources, latest, *, max_rounds, timeout_ms
+):
+    pins = {name: op.round for name, op in operations.items() if op.round is not None}
+    count, positions = _exact_positions(
+        graph,
+        order,
+        pins,
+        latest,
+        resources,
+        max_rounds=max_rounds,
+        timeout_ms=timeout_ms,
+        round_limit=_MAX_ROUNDS,
+    )
+    rounds = [[] for _ in range(count)]
+    if positions.keys() != operations.keys():
+        raise RuntimeError("exact authoring solver omitted authored operations")
+    for name, operation in operations.items():
+        position = positions[name]
+        if (
+            not 0 <= position < count
+            or (operation.round is not None and position != operation.round)
+            or (operation.deadline is not None and position > operation.deadline)
+            or any(positions[parent] >= position for parent in graph[name])
+        ):
+            raise RuntimeError(
+                f"exact authoring solver violated timing for operation {name!r}"
+            )
+        rounds[position].append(lowered[name])
+    if count and not rounds[-1]:
+        raise RuntimeError(
+            "exact authoring solver returned a witness shorter than the proved minimum"
+        )
+    return tuple(tuple(round_) for round_ in rounds)
+
+
+def compile_program(
+    topology: Topology,
+    program: ScheduleProgram,
+    *,
+    scheduling: str = "greedy",
+    max_rounds: int | None = None,
+    timeout_ms: int | None = None,
+) -> Plan:
+    """Place authored operations greedily or prove the minimum round count."""
+    if scheduling not in ("greedy", "exact"):
+        raise ValueError(f"unknown authored scheduling strategy {scheduling!r}")
+    if scheduling == "greedy" and (max_rounds is not None or timeout_ms is not None):
+        raise ValueError("max_rounds and timeout_ms require exact authored scheduling")
     if not isinstance(topology, Topology) or not isinstance(program, ScheduleProgram):
         raise ValueError("compilation requires a Topology and a ScheduleProgram")
     program.request.check_ranks(topology.ranks)
@@ -393,7 +446,20 @@ def compile_program(topology: Topology, program: ScheduleProgram) -> Plan:
             edge = op.source.rank, op.target.rank
             resources[name] = (links[edge], *groups[edge])
     outputs = _bind_outputs(program.outputs, bound, topology.ranks)
-    rounds = _place_operations(graph, order, operations, lowered, resources)
+    latest = _deadlines(graph, order, operations)
+    if scheduling == "exact":
+        rounds = _exact_rounds(
+            graph,
+            order,
+            operations,
+            lowered,
+            resources,
+            latest,
+            max_rounds=max_rounds,
+            timeout_ms=timeout_ms,
+        )
+    else:
+        rounds = _place_operations(graph, operations, lowered, resources, latest)
     plan = Plan(topology, program.request, rounds, outputs)
     validate(plan)
     return plan
@@ -404,19 +470,25 @@ def _read_authored_operation(value):
         value,
         "authored operation",
         ("kind", "name"),
-        ("source", "target", "sources", "after", "round"),
+        ("source", "target", "sources", "after", "round", "deadline"),
     )
     timing = {
         "after": _array(record.get("after", []), "operation prerequisites"),
         "round": record.get("round"),
+        "deadline": record.get("deadline"),
     }
     if record["kind"] == "send":
         op = _record(
-            record, "send", ("kind", "name", "source", "target"), ("after", "round")
+            record,
+            "send",
+            ("kind", "name", "source", "target"),
+            ("after", "round", "deadline"),
         )
         return Send(op["name"], op["source"], op["target"], **timing)
     if record["kind"] == "sum":
-        op = _record(record, "sum", ("kind", "name", "sources"), ("after", "round"))
+        op = _record(
+            record, "sum", ("kind", "name", "sources"), ("after", "round", "deadline")
+        )
         return Sum(op["name"], _array(op["sources"], "sum sources"), **timing)
     raise ValueError(f"unknown authored operation kind {record['kind']!r}")
 
@@ -466,6 +538,8 @@ def program_document(program: ScheduleProgram) -> dict:
             record["after"] = list(op.after)
         if op.round is not None:
             record["round"] = op.round
+        if op.deadline is not None:
+            record["deadline"] = op.deadline
         operations.append(record)
     return {
         "format": PROGRAM_FORMAT,
