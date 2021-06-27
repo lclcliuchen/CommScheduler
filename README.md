@@ -128,6 +128,20 @@ printf '%s\n' '[[5], [3], [10], [11]]' | msccl simulate hierarchical.json --inpu
 
 Each rank gets `[29]`. Use `reduce-scatter` with the same rank groups to give each rank its corresponding summed chunks. In Python, use `read_hierarchy(document)` and `compile_hierarchical_plan(topology, request, groups)`.
 
+For `alltoall`, each rank contributes `--chunks` chunks per destination. The
+planner keeps same-group exchanges inside that group when possible. Cross-group
+exchanges use the two group leaders and the least-cost directed paths between
+them, which may cross intermediate groups. `--fallback global` routes across
+the full topology for a pair whose hierarchy route is unavailable. Use
+`--fallback error` to require the hierarchy for every pair.
+
+```sh
+msccl plan-hierarchical alltoall --chunks 2 \
+  --topology examples/hierarchy-directed-topology.json \
+  --hierarchy examples/hierarchy-two-groups.json --fallback error -o exchange.json
+msccl check exchange.json
+```
+
 ## Author a schedule
 
 Use an `msccl.program/v2` document when you want to choose the transfers and reduction tree. The [three-rank ring program](examples/ring-program.json) reduces three chunks in two hops each, then distributes the sums in two more hops. Its [directed topology](examples/ring-shared-topology.json) limits each link to one chunk and the shared fabric to two chunks per round.
@@ -235,6 +249,25 @@ msccl simulate-xml schedule.xml --inputs chunks.json -o runtime-results.json
 The XML reader accepts the legacy `Simple` dialect for allgather, alltoall, allreduce, and reduce-scatter. It supports built-in in-place buffer layouts, batched sends and receives, local copies and reductions, and single-chunk `rcs`, `rrc`, `rrs`, and `rrcs` instructions. Supply a v2 custom collective with `--spec request.json` for out-of-place custom schedules. The reader limits UTF-8 documents to 2 MiB and rejects XML directives, unsupported instructions, and programs that exceed its graph or provenance limits.
 
 The checker pairs each directed peer FIFO by channel and transfer count and tracks progress with a two-chunk window. It follows threadblock dependencies, checks initialized and ordered buffer accesses, and verifies the original input slots contributing to each output. CPU simulation replays one iteration with one finite scalar per input chunk and returns the value and contributing slots per rank and output offset. The Python entry points are `read_msccl_xml`, `validate_runtime_program`, and `simulate_runtime_program`. Device timing and floating-point behavior depend on the runtime, datatype, and communicator. [Pinned runtime interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h)
+
+### Select a verified runtime program
+
+```sh
+msccl select-runtime examples/runtime-catalog/catalog.json allreduce \
+  --ranks 2 --count 9 --element-bytes 4
+```
+
+The catalog binds local XML assets by SHA-256. A call matches a program when
+the collective, rank count, buffer layout, half-open byte window, and loop
+chunk alignment agree. The eligible entry with the highest priority wins.
+The command prints its asset and checksum, along with the reason for each
+rejected or lower-priority entry. The example selects `basic` at 36 bytes
+because nine elements cannot divide into `wide`'s two loop chunks.
+
+Use `--topology` to check the program's required directed links. For a custom
+program, also provide the request with `--spec`. In Python,
+`load_runtime_catalog(path).select(CatalogQuery(...))` returns a verified
+entry, and `.inspect(query)` provides diagnostics for every entry.
 
 ## Migration
 

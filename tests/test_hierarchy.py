@@ -225,7 +225,7 @@ class HierarchyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "group member rank must be an integer"):
             RankGroup(0, (0, True))
         with self.assertRaisesRegex(
-            ValueError, "supports allreduce and reduce-scatter"
+            ValueError, "supports allreduce, alltoall and reduce-scatter"
         ):
             compile_hierarchical_plan(
                 Topology.preset("line", 2),

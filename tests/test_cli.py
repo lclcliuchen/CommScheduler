@@ -24,6 +24,56 @@ class CLITests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return completed.stdout
 
+    def test_cli_checks_a_hierarchical_alltoall(self):
+        result = self.assert_success(
+            command(
+                "plan-hierarchical",
+                "alltoall",
+                "--chunks",
+                2,
+                "--topology",
+                "examples/hierarchy-directed-topology.json",
+                "--hierarchy",
+                "examples/hierarchy-two-groups.json",
+                "--fallback",
+                "error",
+            )
+        )
+        original = [[100 * rank + item for item in range(8)] for rank in range(4)]
+        expected = [
+            [value for sender in original for value in sender[2 * rank : 2 * rank + 2]]
+            for rank in range(4)
+        ]
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "inputs.json"
+            path.write_text(json.dumps(original), encoding="utf-8")
+            actual = self.assert_success(
+                command("simulate", "-", "--inputs", path, stdin=result)
+            )
+        self.assertEqual(json.loads(actual), expected)
+
+    def test_cli_explains_loop_alignment_and_catalog_misses(self):
+        arguments = (
+            "select-runtime",
+            "examples/runtime-catalog/catalog.json",
+            "allreduce",
+            "--ranks",
+            2,
+            "--element-bytes",
+            4,
+            "--count",
+        )
+        aligned = json.loads(self.assert_success(command(*arguments, 8)))
+        self.assertEqual(aligned["selected"]["id"], "wide")
+        fallback = json.loads(self.assert_success(command(*arguments, 9)))
+        self.assertEqual(fallback["message_bytes"], 36)
+        self.assertEqual(fallback["selected"]["id"], "basic")
+        self.assertIn("loop chunks", fallback["matches"][0]["reasons"][0])
+        miss = json.loads(self.assert_success(command(*arguments, 16)))
+        self.assertIsNone(miss["selected"])
+        error = command(*arguments, 9, "--spec", "-", "--topology", "-")
+        self.assertIn("only one input document", error.stderr)
+
     def test_compose_connects_reduce_scatter_and_allgather(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

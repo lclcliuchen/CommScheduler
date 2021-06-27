@@ -1,0 +1,356 @@
+# Licensed under the MIT License.
+
+"""Verify and select local runtime XML programs by explicit message contracts."""
+
+import json
+import re
+from dataclasses import KW_ONLY, InitVar, dataclass, field, replace
+from hashlib import sha256
+from math import lcm
+from pathlib import Path
+from types import MappingProxyType
+
+from .io import _array, _record, read_custom_collective
+from .model import CustomRequest, Topology, _integer
+from .runtime_reader import (
+    MAX_XML_BYTES,
+    RuntimeProgram,
+    read_msccl_xml,
+    validate_runtime_program,
+)
+
+CATALOG_FORMAT = "msccl.runtime-catalog/v2"
+_MAX_MANIFEST_BYTES = 512 * 1024
+_MAX_ASSET_BYTES = 16 * 1024 * 1024
+_MAX_ENTRIES = 128
+_MAX_MESSAGE_BYTES = (1 << 63) - 1
+_IDENTIFIER = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_RANK_MULTIPLIED = {"allgather", "alltoall", "reduce_scatter"}
+_COLLECTIVES = _RANK_MULTIPLIED | {"allreduce", "custom"}
+
+
+def _scalar_width(value):
+    if type(value) is not int or value not in (1, 2, 4, 8):
+        raise ValueError("element_bytes must be 1, 2, 4, or 8")
+
+
+def _signed_priority(value):
+    if type(value) is not int or not -(1 << 31) <= value < 1 << 31:
+        raise ValueError("catalog priority must be a signed 32-bit integer")
+
+
+def _multiplier(collective, ranks):
+    return ranks if collective in _RANK_MULTIPLIED else 1
+
+
+def _first_multiple(lower, upper, alignment):
+    first = max(alignment, ((lower + alignment - 1) // alignment) * alignment)
+    return first if first < upper else None
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogQuery:
+    """Match an NCCL-style call count and scalar size without querying hardware."""
+
+    collective: str
+    ranks: int
+    count: int
+    element_bytes: int
+    _: KW_ONLY
+    inplace: bool = False
+    request: CustomRequest | None = None
+    topology: Topology | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.collective, str):
+            raise ValueError("catalog collective must be text")
+        collective = self.collective.replace("reduce-scatter", "reduce_scatter")
+        if collective not in _COLLECTIVES:
+            raise ValueError(f"unsupported catalog collective {collective!r}")
+        object.__setattr__(self, "collective", collective)
+        _integer(self.ranks, "rank count", 1)
+        _integer(self.count, "call count", 1)
+        _scalar_width(self.element_bytes)
+        if type(self.inplace) is not bool:
+            raise ValueError("inplace must be a Boolean")
+        if self.message_bytes > _MAX_MESSAGE_BYTES:
+            raise ValueError("message bytes exceed the signed runtime size range")
+        if collective == "custom":
+            if not isinstance(self.request, CustomRequest):
+                raise ValueError("custom catalog queries require a CustomRequest")
+            self.request.check_ranks(self.ranks)
+        elif self.request is not None:
+            raise ValueError("a CustomRequest only applies to custom catalog queries")
+        if self.topology is not None and (
+            not isinstance(self.topology, Topology) or self.topology.ranks != self.ranks
+        ):
+            raise ValueError("catalog query topology must match its rank count")
+
+    @property
+    def total_elements(self) -> int:
+        return self.count * _multiplier(self.collective, self.ranks)
+
+    @property
+    def message_bytes(self) -> int:
+        return self.total_elements * self.element_bytes
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogEntry:
+    """An XML program verified against its content digest, window and contract."""
+
+    id: str
+    asset: str
+    sha256: str
+    document: InitVar[bytes]
+    priority: int = 0
+    min_bytes: int | None = None
+    max_bytes: int | None = None
+    request: CustomRequest | None = None
+    program: RuntimeProgram = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self, document):
+        if not isinstance(self.id, str) or _IDENTIFIER.fullmatch(self.id) is None:
+            raise ValueError("invalid catalog entry id")
+        _asset_parts(self.asset)
+        _signed_priority(self.priority)
+        if not isinstance(self.sha256, str) or _DIGEST.fullmatch(self.sha256) is None:
+            raise ValueError("catalog sha256 must be 64 lowercase hexadecimal digits")
+        if not isinstance(document, bytes) or len(document) > MAX_XML_BYTES:
+            raise ValueError(
+                "catalog XML must be bytes within the runtime XML size limit"
+            )
+        if sha256(document).hexdigest() != self.sha256:
+            raise ValueError(f"catalog XML digest mismatch for {self.id!r}")
+        program = read_msccl_xml(document)
+        validate_runtime_program(program, request=self.request)
+        stats = program.stats
+        if stats.collective == "alltoall" and stats.inplace:
+            raise ValueError("in-place alltoall is unavailable in the pinned runtime")
+        lower = stats.min_bytes if self.min_bytes is None else self.min_bytes
+        upper = stats.max_bytes if self.max_bytes is None else self.max_bytes
+        if (
+            type(lower) is not int
+            or type(upper) is not int
+            or not stats.min_bytes <= lower < upper <= stats.max_bytes
+        ):
+            raise ValueError(
+                f"catalog window for {self.id!r} must fit inside the XML byte window"
+            )
+        object.__setattr__(self, "min_bytes", lower)
+        object.__setattr__(self, "max_bytes", upper)
+        # The parser's rank layouts are frozen records with dictionary members.
+        # Store private copies with read-only mappings for catalog lifetime.
+        program = replace(
+            program,
+            _layouts=tuple(
+                replace(layout, declared=MappingProxyType(dict(layout.declared)))
+                for layout in program._layouts
+            ),
+        )
+        object.__setattr__(self, "program", program)
+        if self.first_compatible_bytes(1) is None:
+            raise ValueError(
+                f"catalog entry {self.id!r} has an unreachable byte window"
+            )
+
+    def first_compatible_bytes(self, element_bytes: int) -> int | None:
+        """Return the first positive aligned byte size in this entry's window."""
+        _scalar_width(element_bytes)
+        stats = self.program.stats
+        stride = lcm(_multiplier(stats.collective, stats.ranks), stats.chunks_per_loop)
+        return _first_multiple(self.min_bytes, self.max_bytes, stride * element_bytes)
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogMatch:
+    """One catalog entry's compatibility and selection outcome for a query."""
+
+    id: str
+    compatible: bool
+    selected: bool
+    reasons: tuple[str, ...]
+
+
+def _family(entry):
+    stats = entry.program.stats
+    return stats.collective, stats.ranks, stats.inplace, entry.request
+
+
+def _check_conflicts(entries):
+    families = {}
+    for entry in entries:
+        peers = families.setdefault((*_family(entry), entry.priority), [])
+        here = entry.program.stats
+        for peer in peers:
+            every = lcm(
+                _multiplier(here.collective, here.ranks),
+                here.chunks_per_loop,
+                peer.program.stats.chunks_per_loop,
+            )
+            first = _first_multiple(
+                max(entry.min_bytes, peer.min_bytes),
+                min(entry.max_bytes, peer.max_bytes),
+                every,
+            )
+            if first is not None:
+                raise ValueError(
+                    f"catalog entries {peer.id!r} and {entry.id!r} overlap at "
+                    f"{first} bytes with equal priority"
+                )
+        peers.append(entry)
+
+
+def _incompatibilities(entry, query):
+    program = entry.program.stats
+    reasons = []
+    if program.collective != query.collective:
+        reasons.append("collective differs")
+    if program.ranks != query.ranks:
+        reasons.append("rank count differs")
+    if program.inplace != query.inplace:
+        reasons.append("buffer layout differs")
+    if entry.request != query.request:
+        reasons.append("custom provenance contract differs")
+    if not entry.min_bytes <= query.message_bytes < entry.max_bytes:
+        reasons.append("message bytes are outside the half-open window")
+    if query.total_elements % program.chunks_per_loop:
+        reasons.append("total elements do not divide evenly into loop chunks")
+    if query.topology is not None:
+        links = {(link.source, link.target) for link in query.topology.links}
+        missing = sorted({(src, dst) for _, src, dst, _ in program.traffic} - links)
+        if missing:
+            pairs = ", ".join(f"{src}->{dst}" for src, dst in missing)
+            reasons.append(f"required directed links are missing: {pairs}")
+    return tuple(reasons)
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeCatalog:
+    """An immutable catalog in descending priority with deterministic diagnostics."""
+
+    entries: tuple[CatalogEntry, ...]
+
+    def __post_init__(self):
+        entries = tuple(self.entries)
+        if len(entries) > _MAX_ENTRIES:
+            raise ValueError(f"catalog supports at most {_MAX_ENTRIES} entries")
+        if any(not isinstance(entry, CatalogEntry) for entry in entries):
+            raise ValueError("catalog requires validated CatalogEntry records")
+        if len({entry.id for entry in entries}) != len(entries):
+            raise ValueError("catalog entry ids must be unique")
+        entries = tuple(sorted(entries, key=lambda entry: (-entry.priority, entry.id)))
+        _check_conflicts(entries)
+        object.__setattr__(self, "entries", entries)
+
+    def select(self, query: CatalogQuery) -> CatalogEntry | None:
+        """Select the highest-priority compatible program."""
+        if not isinstance(query, CatalogQuery):
+            raise ValueError("selection requires a CatalogQuery")
+        return next(
+            (entry for entry in self.entries if not _incompatibilities(entry, query)),
+            None,
+        )
+
+    def inspect(self, query: CatalogQuery) -> tuple[CatalogMatch, ...]:
+        """Explain every rejected or lower-priority candidate in catalog order."""
+        if not isinstance(query, CatalogQuery):
+            raise ValueError("inspection requires a CatalogQuery")
+        matches = []
+        selected = None
+        for entry in self.entries:
+            reasons = _incompatibilities(entry, query)
+            if reasons:
+                matches.append(CatalogMatch(entry.id, False, False, reasons))
+            elif selected is None:
+                selected = entry.id
+                matches.append(CatalogMatch(entry.id, True, True, ()))
+            else:
+                matches.append(
+                    CatalogMatch(
+                        entry.id,
+                        True,
+                        False,
+                        (f"selected higher-priority entry {selected!r}",),
+                    )
+                )
+        return tuple(matches)
+
+
+def _asset_parts(asset):
+    if (
+        not isinstance(asset, str)
+        or not asset.isprintable()
+        or not asset.endswith(".xml")
+        or ":" in asset
+        or "\\" in asset
+        or any(part in {"", ".", ".."} for part in asset.split("/"))
+    ):
+        raise ValueError("catalog XML asset must be a relative local .xml path")
+    return tuple(asset.split("/"))
+
+
+def _read_file(path, maximum):
+    if not path.is_file():
+        raise ValueError(f"catalog file must be a regular local file: {path.name}")
+    with path.open("rb") as stream:
+        data = stream.read(maximum + 1)
+    if len(data) > maximum:
+        raise ValueError(f"catalog file exceeds its size limit: {path.name}")
+    return data
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"catalog JSON repeats key {key!r}")
+        result[key] = value
+    return result
+
+
+def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
+    """Read a local manifest and verify each relative XML asset before selection."""
+    manifest = Path(path).resolve()
+    raw = _read_file(manifest, _MAX_MANIFEST_BYTES)
+    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    spec = _record(data, "runtime catalog", ("format", "entries"))
+    if spec["format"] != CATALOG_FORMAT:
+        raise ValueError(f"expected catalog format {CATALOG_FORMAT}")
+    entries = _array(spec["entries"], "catalog entries")
+    if len(entries) > _MAX_ENTRIES:
+        raise ValueError(f"catalog supports at most {_MAX_ENTRIES} entries")
+
+    loaded = []
+    total_bytes = 0
+    for value in entries:
+        entry = _record(
+            value,
+            "catalog entry",
+            ("id", "xml", "sha256"),
+            ("priority", "min_bytes", "max_bytes", "request"),
+        )
+        asset = manifest.parent.joinpath(*_asset_parts(entry["xml"])).resolve()
+        if not asset.is_relative_to(manifest.parent):
+            raise ValueError("catalog XML asset escapes the manifest directory")
+        document = _read_file(asset, MAX_XML_BYTES)
+        total_bytes += len(document)
+        if total_bytes > _MAX_ASSET_BYTES:
+            raise ValueError("catalog XML assets exceed the total byte limit")
+        contract = (
+            read_custom_collective(entry["request"]) if "request" in entry else None
+        )
+        loaded.append(
+            CatalogEntry(
+                entry["id"],
+                entry["xml"],
+                entry["sha256"],
+                document,
+                priority=entry.get("priority", 0),
+                min_bytes=entry.get("min_bytes"),
+                max_bytes=entry.get("max_bytes"),
+                request=contract,
+            )
+        )
+    return RuntimeCatalog(tuple(loaded))

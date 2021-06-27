@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import (
+    CatalogQuery,
     Collective,
     Request,
     Topology,
@@ -19,6 +20,7 @@ from . import (
     compose_plans,
     expand_plan_instances,
     export_msccl_xml,
+    load_runtime_catalog,
     parse_nvidia_smi_topology,
     read_hierarchy,
     read_msccl_xml,
@@ -111,7 +113,7 @@ def _plan_hierarchical(args):
     topology = read_topology(_read(args.topology))
     groups = read_hierarchy(_read(args.hierarchy))
     plan = compile_hierarchical_plan(
-        topology, Request(args.collective, args.chunks), groups
+        topology, Request(args.collective, args.chunks), groups, fallback=args.fallback
     )
     _write_json(args.output, plan_document(plan))
 
@@ -170,6 +172,44 @@ def _runtime(args):
     else:
         result = simulate_runtime_program(program, _read(args.inputs), request=request)
     _write_json(args.output, asdict(result))
+
+
+def _select_runtime(args):
+    if args.spec == args.topology == "-":
+        raise ValueError("only one input document can come from standard input")
+    request = (
+        read_custom_collective(_read(args.spec)) if args.spec is not None else None
+    )
+    topology = (
+        read_topology(_read(args.topology)) if args.topology is not None else None
+    )
+    query = CatalogQuery(
+        args.collective,
+        args.ranks,
+        args.count,
+        args.element_bytes,
+        inplace=args.inplace,
+        request=request,
+        topology=topology,
+    )
+    catalog = load_runtime_catalog(args.catalog)
+    matches = catalog.inspect(query)
+    selected = next(
+        (entry for entry, match in zip(catalog.entries, matches) if match.selected),
+        None,
+    )
+    _write_json(
+        "-",
+        {
+            "message_bytes": query.message_bytes,
+            "selected": (
+                {"id": selected.id, "asset": selected.asset, "sha256": selected.sha256}
+                if selected is not None
+                else None
+            ),
+            "matches": [asdict(match) for match in matches],
+        },
+    )
 
 
 def _xml_content(plan, args):
@@ -302,11 +342,15 @@ def _parser():
     _plan_arguments(custom)
 
     hierarchical = subcommands.add_parser(
-        "plan-hierarchical", help="compile a sum collective across rank groups"
+        "plan-hierarchical", help="compile a collective across rank groups"
     )
     hierarchical.add_argument(
         "collective",
-        choices=(Collective.ALLREDUCE.value, Collective.REDUCE_SCATTER.value),
+        choices=(
+            Collective.ALLREDUCE.value,
+            Collective.REDUCE_SCATTER.value,
+            Collective.ALLTOALL.value,
+        ),
     )
     hierarchical.add_argument(
         "--topology", required=True, help="path to a v2 topology JSON document"
@@ -315,6 +359,12 @@ def _parser():
         "--hierarchy", required=True, help="path to a v2 rank-group JSON document"
     )
     hierarchical.add_argument("--chunks", type=int, default=1)
+    hierarchical.add_argument(
+        "--fallback",
+        choices=("global", "error"),
+        default="global",
+        help="how alltoall handles rank pairs without a route through their groups",
+    )
     hierarchical.set_defaults(handler=_plan_hierarchical)
     _output_argument(hierarchical)
 
@@ -400,6 +450,21 @@ def _parser():
     simulate_xml.add_argument(
         "--inputs", required=True, help="JSON array of per-rank numeric inputs"
     )
+
+    selection = subcommands.add_parser(
+        "select-runtime", help="explain which verified catalog program matches a call"
+    )
+    selection.add_argument("catalog", type=Path, help="local runtime catalog JSON")
+    selection.add_argument("collective", help="collective name or custom")
+    selection.add_argument("--ranks", type=int, required=True)
+    selection.add_argument(
+        "--count", type=int, required=True, help="call element count"
+    )
+    selection.add_argument("--element-bytes", type=int, required=True)
+    selection.add_argument("--inplace", action="store_true")
+    selection.add_argument("--spec", help="v2 custom collective specification")
+    selection.add_argument("--topology", help="check required directed links")
+    selection.set_defaults(handler=_select_runtime)
 
     export = subcommands.add_parser(
         "export", help="render a verified schedule as CSV, DOT, or MSCCL XML"

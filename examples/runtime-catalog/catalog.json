@@ -1,0 +1,21 @@
+{
+  "format": "msccl.runtime-catalog/v2",
+  "entries": [
+    {
+      "id": "basic",
+      "xml": "basic.xml",
+      "sha256": "0cc943cfff558953b43b0504738b380f94f1f8431a3174a4a33bc56e6c026e28",
+      "priority": 0,
+      "min_bytes": 16,
+      "max_bytes": 64
+    },
+    {
+      "id": "wide",
+      "xml": "wide.xml",
+      "sha256": "c17a85e557bb52a36124d6ab36ab25f76a5490786605a9639541717bdb9b4aa4",
+      "priority": 1,
+      "min_bytes": 32,
+      "max_bytes": 64
+    }
+  ]
+}

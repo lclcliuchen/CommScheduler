@@ -1,9 +1,10 @@
 # Licensed under the MIT License.
 
-"""Plan reductions across a partition of ranks with explicit cluster leaders."""
+"""Plan collectives across a partition of ranks with explicit leaders."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import chain
 
 from .check import validate
 from .io import _array, _record
@@ -15,7 +16,7 @@ HIERARCHY_FORMAT = "msccl.hierarchy/v2"
 
 @dataclass(frozen=True, slots=True)
 class RankGroup:
-    """An intragroup rank set and the leader that owns its partial reductions."""
+    """An intragroup rank set and the leader that represents it."""
 
     leader: int
     members: tuple[int, ...]
@@ -160,20 +161,98 @@ def _finish_allreduce(builder, groups, local_out, remote_out, aggregate):
     return copies
 
 
+def _path(routes, source, target):
+    tree = routes.tree(source, require_all=False)
+    if source != target and target not in tree.parent:
+        return None
+    return tuple(tree.path_to(target))
+
+
+def _compile_hierarchical_exchange(topology, request, owners, fallback):
+    ranks = range(topology.ranks)
+    local = _Routes(
+        Topology(
+            topology.ranks,
+            tuple(
+                link
+                for link in topology.links
+                if owners[link.source] == owners[link.target]
+            ),
+        )
+    )
+    network = _Routes(topology)
+    collect = tuple(_path(local, rank, owners[rank]) for rank in ranks)
+    distribute = tuple(_path(local, owners[rank], rank) for rank in ranks)
+
+    def route(source, target):
+        origin, destination = owners[source], owners[target]
+        if origin == destination:
+            segments = (("intragroup", _path(local, source, target)),)
+        else:
+            segments = (
+                ("source-to-leader", collect[source]),
+                ("leader-to-leader", _path(network, origin, destination)),
+                ("leader-to-target", distribute[target]),
+            )
+        for phase, peers in segments:
+            if peers is not None:
+                continue
+            if fallback == "error":
+                raise ValueError(
+                    f"alltoall rank {source} to rank {target} has no {phase} path"
+                )
+            path = _path(network, source, target)
+            if path is None:
+                raise ValueError(
+                    f"alltoall rank {source} cannot reach rank {target} on the directed topology"
+                )
+            return path
+        return tuple(chain.from_iterable(peers for _, peers in segments))
+
+    # The final offset is ordered by original source rank. Each route carries
+    # the sending rank's slice for this destination through its actual peers.
+    builder = _Builder(topology, request)
+    outputs = [[] for _ in ranks]
+    for source in ranks:
+        for target in ranks:
+            path = route(source, target)
+            for chunk in range(request.chunks):
+                value = builder.input(source, target * request.chunks + chunk)
+                for peer in path:
+                    value = builder.transfer(value, peer)
+                outputs[target].append(value.slot.index)
+    plan = Plan(topology, request, builder.rounds, outputs)
+    validate(plan)
+    return plan
+
+
 def compile_hierarchical_plan(
     topology: Topology,
     request: Request,
     groups: Iterable[RankGroup],
+    *,
+    fallback: str = "global",
 ) -> Plan:
-    """Compile a capacity-limited allreduce or reduce-scatter across rank groups."""
+    """Compile a capacity-limited collective across rank groups.
+
+    All-to-all uses the global graph for an unavailable group path unless
+    `fallback="error"` requests strict hierarchy routing.
+    """
     if not isinstance(request, Request) or request.collective not in {
         Collective.ALLREDUCE,
+        Collective.ALLTOALL,
         Collective.REDUCE_SCATTER,
     }:
-        raise ValueError("hierarchical planning supports allreduce and reduce-scatter")
+        raise ValueError(
+            "hierarchical planning supports allreduce, alltoall and reduce-scatter"
+        )
+    if fallback not in ("global", "error"):
+        raise ValueError("alltoall fallback must be 'global' or 'error'")
 
     groups = tuple(groups)
     owners = _partition(topology, groups)
+    if request.collective is Collective.ALLTOALL:
+        return _compile_hierarchical_exchange(topology, request, owners, fallback)
     groups = tuple(sorted(groups, key=lambda group: group.leader))
     leaders = tuple(group.leader for group in groups)
     local_in, local_out = _intragroup_routes(topology, groups, owners)

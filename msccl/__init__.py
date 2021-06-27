@@ -13,6 +13,13 @@ from .authoring import (
     program_document,
     read_program,
 )
+from .catalog import (
+    CatalogEntry,
+    CatalogMatch,
+    CatalogQuery,
+    RuntimeCatalog,
+    load_runtime_catalog,
+)
 from .check import PlanStats, simulate, validate
 from .composition import compose_plans
 from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
@@ -43,6 +50,9 @@ from .topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
 
 __all__ = (
     "CapacityGroup",
+    "CatalogEntry",
+    "CatalogMatch",
+    "CatalogQuery",
     "Collective",
     "CustomRequest",
     "DType",
@@ -54,6 +64,7 @@ __all__ = (
     "RankGroup",
     "Reduce",
     "Request",
+    "RuntimeCatalog",
     "RuntimeProgram",
     "RuntimeResult",
     "RuntimeStats",
@@ -70,6 +81,7 @@ __all__ = (
     "compose_plans",
     "expand_plan_instances",
     "export_msccl_xml",
+    "load_runtime_catalog",
     "parse_nvidia_smi_topology",
     "program_document",
     "read_hierarchy",
