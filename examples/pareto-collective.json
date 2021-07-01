@@ -1,0 +1,5 @@
+{
+  "format": "msccl.collective/v2",
+  "input_counts": [1, 0, 0, 0, 0],
+  "output_sources": [[], [], [], [[[0, 0]]], [[[0, 0]]]]
+}

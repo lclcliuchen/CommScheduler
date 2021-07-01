@@ -81,6 +81,22 @@ For a two-rank `allreduce` with one chunk per rank, both ranks can exchange thei
 
 `--max-rounds` (Python `max_rounds`) bounds the requested round count. The default upper bound is serialized delivery of the inputs followed by reductions at the destinations. `--timeout-ms` (Python `timeout_ms`) gives the search a default budget of 10,000 milliseconds. The exact planner limits the input layout to 100,000 rank and slot entries and bounds its model to 100,000 estimated terms. The reduction search includes every useful subset of contributors within that budget, so model size grows with contributor count. If a resource limit or incomplete solver result prevents a proof, planning fails with a diagnostic and the previous output file remains intact.
 
+### Prove round and transfer tradeoffs
+
+```sh
+msccl frontier --topology examples/pareto-topology.json \
+  --spec examples/pareto-collective.json --max-rounds 5 --timeout-ms 10000
+```
+
+For a fixed topology and chunking, the frontier lists plans that minimize
+rounds and link-chunk transmissions. The example proves two points with
+two rounds and four transmissions or three rounds and three transmissions.
+Every reported plan has verified outputs and capacity limits. Use
+`--collective` with built-in requests or `--spec` for explicit input origins.
+The result gives `proven_through` and the termination reason. A time or model
+limit can return a proven prefix. Python exposes the same behavior through
+`compile_pareto_frontier(topology, request, max_rounds=5, timeout_ms=10000)`.
+
 ## Collectives and chunk order
 
 | Collective | Inputs per rank | Outputs per rank |
@@ -268,6 +284,26 @@ Use `--topology` to check the program's required directed links. For a custom
 program, also provide the request with `--spec`. In Python,
 `load_runtime_catalog(path).select(CatalogQuery(...))` returns a verified
 entry, and `.inspect(query)` provides diagnostics for every entry.
+
+### Replay a full aligned message
+
+Supply one flat scalar input buffer per rank. The per-call element count
+and byte width select the program and determine how many adjacent scalars
+each XML chunk contains. The result includes scalar values and their input
+rank and offset origins. Select a catalog entry automatically or supply one
+program directly with `--xml`.
+
+```sh
+printf '%s\n' '[[1,2,3,4,5,6,7,8],[8,7,6,5,4,3,2,1]]' | \
+  msccl simulate-message allreduce --catalog examples/runtime-catalog/catalog.json \
+    --ranks 2 --count 8 --element-bytes 4 --inputs -
+```
+
+Both ranks receive eight values of 9. The catalog selects `wide`, and each
+of its two chunks holds four scalars. Use `--inplace` for an XML program
+with in-place layout. The replay models aliasing internally and returns
+fresh buffers. Reduction uses finite host numerics in program order. In
+Python, call `simulate_runtime_message(program_or_catalog, query, inputs)`.
 
 ## Migration
 

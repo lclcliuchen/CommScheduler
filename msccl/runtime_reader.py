@@ -602,6 +602,7 @@ def _verify_output_budget(stats, request):
         terms = multiplier * sum(stats.output_chunks)
     if terms > _MAX_OUTPUT_ORIGINS:
         raise ValueError("runtime output provenance exceeds the CPU result limit")
+    return terms
 
 
 def _execute(program, inputs, request):
@@ -615,6 +616,12 @@ def _execute(program, inputs, request):
         if inputs is not None
         else tuple((0,) * count for count in stats.input_chunks)
     )
+    return RuntimeResult(*_execute_chunks(program, rows, request, _numeric_sum))
+
+
+def _execute_chunks(program, rows, request, combine):
+    """Run the checked interpreter on prepared chunk values."""
+    stats = program.stats
     starts = tuple(accumulate(stats.input_chunks, initial=0))
     memory = {
         layout.address("i", offset): (value, 1 << (starts[rank] + offset))
@@ -659,7 +666,7 @@ def _execute(program, inputs, request):
                     raise ValueError(
                         f"{location} reduces an original input more than once"
                     )
-                result = _numeric_sum((value, source[0])), origins | source[1]
+                result = combine((value, source[0])), origins | source[1]
         if action.kind in _SEND:
             payloads[index] = result
         if action.target is not None:
@@ -692,7 +699,7 @@ def _execute(program, inputs, request):
             origins_row.append(expected)
         values.append(tuple(row))
         provenance.append(tuple(origins_row))
-    return RuntimeResult(tuple(values), tuple(provenance))
+    return tuple(values), tuple(provenance)
 
 
 def validate_runtime_program(

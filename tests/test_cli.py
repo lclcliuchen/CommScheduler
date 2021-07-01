@@ -74,6 +74,80 @@ class CLITests(unittest.TestCase):
         error = command(*arguments, 9, "--spec", "-", "--topology", "-")
         self.assertIn("only one input document", error.stderr)
 
+    def test_cli_replays_message_catalog_and_xml_with_scalar_origins(self):
+        arguments = (
+            "simulate-message",
+            "allreduce",
+            "--ranks",
+            2,
+            "--count",
+            8,
+            "--element-bytes",
+            4,
+            "--inputs",
+            "-",
+        )
+        inputs = json.dumps([list(range(1, 9)), list(range(8, 0, -1))])
+        catalog = json.loads(
+            self.assert_success(
+                command(
+                    *arguments,
+                    "--catalog",
+                    "examples/runtime-catalog/catalog.json",
+                    stdin=inputs,
+                )
+            )
+        )
+        direct = json.loads(
+            self.assert_success(
+                command(
+                    *arguments,
+                    "--xml",
+                    "examples/runtime-catalog/wide.xml",
+                    stdin=inputs,
+                )
+            )
+        )
+        self.assertEqual(catalog["catalog_id"], "wide")
+        self.assertIsNone(direct["catalog_id"])
+        self.assertEqual(direct["values"], [[9] * 8] * 2)
+        self.assertEqual(catalog["origins"], direct["origins"])
+        self.assertEqual(
+            direct["origins"][1][7], [{"rank": 0, "index": 7}, {"rank": 1, "index": 7}]
+        )
+        self.assertIn(
+            "only one input document", command(*arguments, "--xml", "-").stderr
+        )
+
+    @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
+    def test_cli_returns_complete_validated_frontier(self):
+        result = json.loads(
+            self.assert_success(
+                command(
+                    "frontier",
+                    "--topology",
+                    "examples/pareto-topology.json",
+                    "--spec",
+                    "examples/pareto-collective.json",
+                    "--max-rounds",
+                    5,
+                    "--timeout-ms",
+                    10000,
+                )
+            )
+        )
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["proven_through"], 5)
+        self.assertEqual(
+            [(p["rounds"], p["transfers"]) for p in result["points"]], [(2, 4), (3, 3)]
+        )
+        for point in result["points"]:
+            with self.subTest(rounds=point["rounds"]):
+                report = self.assert_success(
+                    command("check", "-", stdin=json.dumps(point["plan"]))
+                )
+                self.assertEqual(json.loads(report)["transfers"], point["transfers"])
+
     def test_compose_connects_reduce_scatter_and_allgather(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

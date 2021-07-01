@@ -15,11 +15,37 @@ _MAX_LAYOUT_SLOTS = 100_000
 _MAX_MODEL_TERMS = 100_000
 
 
+class _ExactUnproved(ValueError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+class _UnreachableOutput(ValueError):
+    pass
+
+
+def _exact_deadline(timeout_ms):
+    if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_TIMEOUT_MS:
+        raise ValueError(f"timeout_ms must be an integer from 1 to {_MAX_TIMEOUT_MS}")
+    return monotonic_ns() + timeout_ms * 1_000_000
+
+
+def _budget_ms(deadline):
+    remaining = deadline - monotonic_ns()
+    if remaining <= 0:
+        raise _ExactUnproved(
+            "timeout", "exact planning timed out before establishing a minimum"
+        )
+    return min(_MAX_TIMEOUT_MS, (remaining + 999_999) // 1_000_000)
+
+
 def _output_origins(topology, request):
     ranks = topology.ranks
     if ranks > _MAX_LAYOUT_SLOTS:
-        raise ValueError(
-            f"exact planning layout exceeds {_MAX_LAYOUT_SLOTS} rank and slot entries"
+        raise _ExactUnproved(
+            "model-limit",
+            f"exact planning layout exceeds {_MAX_LAYOUT_SLOTS} rank and slot entries",
         )
     input_counts = tuple(request.input_count(ranks, rank) for rank in range(ranks))
     output_count = (
@@ -28,8 +54,9 @@ def _output_origins(topology, request):
         else ranks * request.output_count(ranks)
     )
     if ranks + sum(input_counts) + output_count > _MAX_LAYOUT_SLOTS:
-        raise ValueError(
-            f"exact planning layout exceeds {_MAX_LAYOUT_SLOTS} rank and slot entries"
+        raise _ExactUnproved(
+            "model-limit",
+            f"exact planning layout exceeds {_MAX_LAYOUT_SLOTS} rank and slot entries",
         )
 
     if isinstance(request, CustomRequest):
@@ -73,6 +100,26 @@ def _output_origins(topology, request):
     raise ValueError(f"unsupported exact collective {request.collective.value!r}")
 
 
+def _remote_goals(layout):
+    goals = defaultdict(set)
+    for rank, row in enumerate(layout):
+        for payload in row:
+            if len(payload) > 1 or payload[0].rank != rank:
+                goals[payload].add(rank)
+    return goals
+
+
+def _local_plan(topology, request, layout):
+    plan = Plan(
+        topology,
+        request,
+        (),
+        tuple(tuple(payload[0].index for payload in row) for row in layout),
+    )
+    validate(plan)
+    return plan
+
+
 def _distances(root, outgoing):
     distances = {root: 0}
     queue = deque((root,))
@@ -85,21 +132,27 @@ def _distances(root, outgoing):
     return distances
 
 
-def _round_bounds(topology, goals):
+def _round_bounds(topology, goals, *, deadline=None):
     outgoing = [[] for _ in range(topology.ranks)]
     for link in topology.links:
         outgoing[link.source].append(link.target)
     roots = {origin.rank for payload in goals for origin in payload}
-    distances = {rank: _distances(rank, outgoing) for rank in sorted(roots)}
+    distances = {}
+    for rank in sorted(roots):
+        if deadline is not None:
+            _budget_ms(deadline)
+        distances[rank] = _distances(rank, outgoing)
     remote_origins = set()
     lower = upper = 0
     for payload, targets in goals.items():
+        if deadline is not None:
+            _budget_ms(deadline)
         combining = len(payload) > 1
         for origin in payload:
             reachable = distances[origin.rank]
             missing = sorted(targets - reachable.keys())
             if missing:
-                raise ValueError(
+                raise _UnreachableOutput(
                     f"rank {origin.rank} cannot reach requested output ranks {missing}"
                 )
             # Every contribution of a sum passes through at least one local
@@ -115,7 +168,7 @@ def _round_bounds(topology, goals):
     return lower, upper
 
 
-def _payloads_and_terms(topology, goals):
+def _payloads_and_terms(topology, goals, *, deadline=None):
     """Enumerate useful partial sums and charge for the time-expanded model."""
     width = (
         topology.ranks
@@ -125,13 +178,18 @@ def _payloads_and_terms(topology, goals):
     payloads = set()
     terms = 0
     for payload in goals:
+        if deadline is not None:
+            _budget_ms(deadline)
         # Every nonempty subset can be produced, retained, copied, or reduced.
         # Check the lower estimate before enumerating an oversized powerset.
         if ((1 << len(payload)) - 1) * width > _MAX_MODEL_TERMS:
-            raise ValueError(
-                "exact planning model exceeds its size limit for one round"
+            raise _ExactUnproved(
+                "model-limit",
+                "exact planning model exceeds its size limit for one round",
             )
         for size in range(1, len(payload) + 1):
+            if deadline is not None:
+                _budget_ms(deadline)
             terms_per_payload = width
             if size > 1:
                 choices = (1 << size) - 2
@@ -141,8 +199,9 @@ def _payloads_and_terms(topology, goals):
                 if partial not in payloads:
                     terms += terms_per_payload
                     if terms > _MAX_MODEL_TERMS:
-                        raise ValueError(
-                            "exact planning model exceeds its size limit for one round"
+                        raise _ExactUnproved(
+                            "model-limit",
+                            "exact planning model exceeds its size limit for one round",
                         )
                     payloads.add(partial)
     return tuple(sorted(payloads)), terms
@@ -217,10 +276,7 @@ class _Encoding:
         ]
 
     def _remaining_ms(self):
-        remaining = self.deadline - monotonic_ns()
-        if remaining <= 0:
-            raise ValueError("exact planning timed out before establishing a minimum")
-        return min(_MAX_TIMEOUT_MS, (remaining + 999_999) // 1_000_000)
+        return _budget_ms(self.deadline)
 
     def _limit(self, terms, capacity):
         if len(terms) > capacity:
@@ -293,10 +349,17 @@ class _Encoding:
         self.reductions.append(tuple(reductions))
         self.available.append(tuple(after))
 
-    def witness(self, rounds):
+    def witness(self, rounds, *, max_transfers=None):
         while len(self.sends) < rounds:
             self._append_round()
         goals = [self.available[rounds][origin][rank] for origin, rank in self.goals]
+        if max_transfers is not None:
+            self._remaining_ms()
+            moves = [
+                flag for step in self.sends[:rounds] for edge in step for flag in edge
+            ]
+            if len(moves) > max_transfers:
+                goals.append(self.z3.AtMost(*moves, max_transfers))
         self.solver.set(timeout=self._remaining_ms())
         status = self.solver.check(*goals)
         if status == self.z3.sat:
@@ -304,8 +367,14 @@ class _Encoding:
         if status == self.z3.unsat:
             return None
         reason = self.solver.reason_unknown()
-        raise ValueError(
-            f"exact planning stopped at {rounds} rounds ({reason}); minimum remains unproved"
+        kind = (
+            "timeout"
+            if reason == "timeout" or monotonic_ns() >= self.deadline
+            else "solver-unknown"
+        )
+        raise _ExactUnproved(
+            kind,
+            f"exact planning stopped at {rounds} rounds ({reason}); minimum remains unproved",
         )
 
     def _needed_publications(self, model, rounds):
@@ -410,24 +479,11 @@ def _search(encoding, lower, limit):
 def _compile_exact_plan(topology, request, *, max_rounds, timeout_ms):
     if max_rounds is not None and (type(max_rounds) is not int or max_rounds < 0):
         raise ValueError("max_rounds must be a nonnegative integer")
-    if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_TIMEOUT_MS:
-        raise ValueError(f"timeout_ms must be an integer from 1 to {_MAX_TIMEOUT_MS}")
-    deadline = monotonic_ns() + timeout_ms * 1_000_000
+    deadline = _exact_deadline(timeout_ms)
     layout = _output_origins(topology, request)
-    goals = defaultdict(set)
-    for rank, row in enumerate(layout):
-        for payload in row:
-            if len(payload) > 1 or payload[0].rank != rank:
-                goals[payload].add(rank)
+    goals = _remote_goals(layout)
     if not goals:
-        plan = Plan(
-            topology,
-            request,
-            (),
-            tuple(tuple(payload[0].index for payload in row) for row in layout),
-        )
-        validate(plan)
-        return plan
+        return _local_plan(topology, request, layout)
 
     if max_rounds == 0:
         raise ValueError(

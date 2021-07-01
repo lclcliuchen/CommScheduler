@@ -22,7 +22,9 @@ from .catalog import (
 )
 from .check import PlanStats, simulate, validate
 from .composition import compose_plans
+from .frontier import ParetoFrontier, ParetoPoint, compile_pareto_frontier
 from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
+from .message import RuntimeMessageResult, simulate_runtime_message
 from .model import (
     CapacityGroup,
     Collective,
@@ -59,12 +61,15 @@ __all__ = (
     "ImportedNvidiaTopology",
     "InputValue",
     "Link",
+    "ParetoFrontier",
+    "ParetoPoint",
     "Plan",
     "PlanStats",
     "RankGroup",
     "Reduce",
     "Request",
     "RuntimeCatalog",
+    "RuntimeMessageResult",
     "RuntimeProgram",
     "RuntimeResult",
     "RuntimeStats",
@@ -76,6 +81,7 @@ __all__ = (
     "Topology",
     "Transfer",
     "compile_hierarchical_plan",
+    "compile_pareto_frontier",
     "compile_plan",
     "compile_program",
     "compose_plans",
@@ -88,6 +94,7 @@ __all__ = (
     "read_msccl_xml",
     "read_program",
     "simulate",
+    "simulate_runtime_message",
     "simulate_runtime_program",
     "validate",
     "validate_runtime_program",

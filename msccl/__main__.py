@@ -15,6 +15,7 @@ from . import (
     Request,
     Topology,
     compile_hierarchical_plan,
+    compile_pareto_frontier,
     compile_plan,
     compile_program,
     compose_plans,
@@ -26,6 +27,7 @@ from . import (
     read_msccl_xml,
     read_program,
     simulate,
+    simulate_runtime_message,
     simulate_runtime_program,
     validate,
     validate_runtime_program,
@@ -40,6 +42,7 @@ from .io import (
     read_topology,
     topology_document,
 )
+from .message import DEFAULT_MESSAGE_WORK_ITEMS
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
 
@@ -118,6 +121,40 @@ def _plan_hierarchical(args):
     _write_json(args.output, plan_document(plan))
 
 
+def _frontier(args):
+    if args.topology == args.spec == "-":
+        raise ValueError("only one input document can come from standard input")
+    topology = read_topology(_read(args.topology))
+    if args.spec is None:
+        chunks = 1 if args.chunks is None else args.chunks
+        request = Request(args.collective, chunks, args.root)
+    else:
+        if args.chunks is not None or args.root is not None:
+            raise ValueError("--chunks and --root apply to built-in collectives")
+        request = read_custom_collective(_read(args.spec))
+    frontier = compile_pareto_frontier(
+        topology, request, max_rounds=args.max_rounds, timeout_ms=args.timeout_ms
+    )
+    _write_json(
+        "-",
+        {
+            "complete": frontier.complete,
+            "max_rounds": frontier.max_rounds,
+            "proven_through": frontier.proven_through,
+            "termination": frontier.termination,
+            "detail": frontier.detail,
+            "points": [
+                {
+                    "rounds": point.rounds,
+                    "transfers": point.transfers,
+                    "plan": plan_document(point.plan),
+                }
+                for point in frontier.points
+            ],
+        },
+    )
+
+
 def _check(args):
     plan = read_plan(_read(args.schedule))
     report = asdict(validate(plan))
@@ -155,15 +192,19 @@ def _compose(args):
     _write_json(args.output, plan_document(plan))
 
 
+def _runtime_program(path):
+    if path == "-":
+        document = sys.stdin.buffer.read(MAX_XML_BYTES + 1)
+    else:
+        with Path(path).open("rb") as stream:
+            document = stream.read(MAX_XML_BYTES + 1)
+    return read_msccl_xml(document)
+
+
 def _runtime(args):
     if (args.xml, args.spec, args.inputs).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
-    if args.xml == "-":
-        document = sys.stdin.buffer.read(MAX_XML_BYTES + 1)
-    else:
-        with Path(args.xml).open("rb") as stream:
-            document = stream.read(MAX_XML_BYTES + 1)
-    program = read_msccl_xml(document)
+    program = _runtime_program(args.xml)
     request = (
         read_custom_collective(_read(args.spec)) if args.spec is not None else None
     )
@@ -174,16 +215,14 @@ def _runtime(args):
     _write_json(args.output, asdict(result))
 
 
-def _select_runtime(args):
-    if args.spec == args.topology == "-":
-        raise ValueError("only one input document can come from standard input")
+def _catalog_query(args):
     request = (
         read_custom_collective(_read(args.spec)) if args.spec is not None else None
     )
     topology = (
         read_topology(_read(args.topology)) if args.topology is not None else None
     )
-    query = CatalogQuery(
+    return CatalogQuery(
         args.collective,
         args.ranks,
         args.count,
@@ -192,6 +231,12 @@ def _select_runtime(args):
         request=request,
         topology=topology,
     )
+
+
+def _select_runtime(args):
+    if args.spec == args.topology == "-":
+        raise ValueError("only one input document can come from standard input")
+    query = _catalog_query(args)
     catalog = load_runtime_catalog(args.catalog)
     matches = catalog.inspect(query)
     selected = next(
@@ -210,6 +255,21 @@ def _select_runtime(args):
             "matches": [asdict(match) for match in matches],
         },
     )
+
+
+def _simulate_message(args):
+    if (args.xml, args.spec, args.topology, args.inputs).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    query = _catalog_query(args)
+    source = (
+        load_runtime_catalog(args.catalog)
+        if args.catalog is not None
+        else _runtime_program(args.xml)
+    )
+    result = simulate_runtime_message(
+        source, query, _read(args.inputs), max_work_items=args.max_work_items
+    )
+    _write_json("-", asdict(result))
 
 
 def _xml_content(plan, args):
@@ -303,6 +363,16 @@ def _plan_arguments(parser):
     _output_argument(parser)
 
 
+def _runtime_query_arguments(parser):
+    parser.add_argument("collective", help="collective name or custom")
+    parser.add_argument("--ranks", type=int, required=True)
+    parser.add_argument("--count", type=int, required=True, help="call element count")
+    parser.add_argument("--element-bytes", type=int, required=True)
+    parser.add_argument("--inplace", action="store_true")
+    parser.add_argument("--spec", help="v2 custom collective specification")
+    parser.add_argument("--topology", help="check required directed links")
+
+
 def _parser():
     parser = argparse.ArgumentParser(
         prog="msccl", description="Compile and verify collective schedules offline"
@@ -367,6 +437,21 @@ def _parser():
     )
     hierarchical.set_defaults(handler=_plan_hierarchical)
     _output_argument(hierarchical)
+
+    frontier = subcommands.add_parser(
+        "frontier", help="prove round and transfer tradeoffs"
+    )
+    collective = frontier.add_mutually_exclusive_group(required=True)
+    collective.add_argument(
+        "--collective", choices=tuple(kind.value for kind in Collective)
+    )
+    collective.add_argument("--spec", help="v2 custom collective specification")
+    frontier.add_argument("--topology", required=True, help="v2 topology JSON document")
+    frontier.add_argument("--chunks", type=int, help="chunks for a built-in collective")
+    frontier.add_argument("--root", type=int, help="source rank for broadcast")
+    frontier.add_argument("--max-rounds", type=int, required=True)
+    frontier.add_argument("--timeout-ms", type=int, required=True)
+    frontier.set_defaults(handler=_frontier)
 
     authored = subcommands.add_parser(
         "compile", help="compile an explicitly authored schedule program"
@@ -455,16 +540,24 @@ def _parser():
         "select-runtime", help="explain which verified catalog program matches a call"
     )
     selection.add_argument("catalog", type=Path, help="local runtime catalog JSON")
-    selection.add_argument("collective", help="collective name or custom")
-    selection.add_argument("--ranks", type=int, required=True)
-    selection.add_argument(
-        "--count", type=int, required=True, help="call element count"
-    )
-    selection.add_argument("--element-bytes", type=int, required=True)
-    selection.add_argument("--inplace", action="store_true")
-    selection.add_argument("--spec", help="v2 custom collective specification")
-    selection.add_argument("--topology", help="check required directed links")
+    _runtime_query_arguments(selection)
     selection.set_defaults(handler=_select_runtime)
+
+    message = subcommands.add_parser(
+        "simulate-message",
+        help="replay aligned per-rank scalar buffers in a Simple program",
+    )
+    _runtime_query_arguments(message)
+    source = message.add_mutually_exclusive_group(required=True)
+    source.add_argument("--catalog", type=Path, help="local runtime catalog JSON")
+    source.add_argument("--xml", help="MSCCL runtime XML file or - for stdin")
+    message.add_argument(
+        "--inputs", required=True, help="JSON array of per-rank scalar buffers"
+    )
+    message.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
+    )
+    message.set_defaults(handler=_simulate_message)
 
     export = subcommands.add_parser(
         "export", help="render a verified schedule as CSV, DOT, or MSCCL XML"
