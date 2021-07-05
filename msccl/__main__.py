@@ -13,6 +13,7 @@ from . import (
     CatalogQuery,
     Collective,
     Request,
+    StockCollective,
     Topology,
     compile_hierarchical_plan,
     compile_pareto_frontier,
@@ -29,6 +30,7 @@ from . import (
     simulate,
     simulate_runtime_message,
     simulate_runtime_program,
+    stock_request,
     validate,
     validate_runtime_program,
 )
@@ -45,6 +47,9 @@ from .io import (
 from .message import DEFAULT_MESSAGE_WORK_ITEMS
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
+
+_STOCK_NAMES = tuple(kind.value for kind in StockCollective)
+_PLAN_NAMES = tuple(kind.value for kind in Collective) + _STOCK_NAMES
 
 
 def _read(filename):
@@ -91,14 +96,26 @@ def _import_topology(args):
     _write_json(args.output, topology_document(imported.topology))
 
 
+def _named_request(args, topology):
+    chunks = 1 if args.chunks is None else args.chunks
+    if args.collective in _STOCK_NAMES:
+        return stock_request(
+            args.collective, topology.ranks, chunks, root=args.root, roots=args.roots
+        )
+    if args.roots is not None:
+        raise ValueError("--roots applies to multiroot collectives")
+    return Request(args.collective, chunks, args.root)
+
+
 def _plan(args):
-    if args.spec is None:
-        request = Request(args.collective, args.chunks, args.root)
-    else:
-        if args.topology == args.spec == "-":
-            raise ValueError("only one input document can come from standard input")
-        request = read_custom_collective(_read(args.spec))
+    if args.topology == args.spec == "-":
+        raise ValueError("only one input document can come from standard input")
     topology = read_topology(_read(args.topology))
+    request = (
+        _named_request(args, topology)
+        if args.spec is None
+        else read_custom_collective(_read(args.spec))
+    )
     plan = compile_plan(
         topology,
         request,
@@ -126,11 +143,12 @@ def _frontier(args):
         raise ValueError("only one input document can come from standard input")
     topology = read_topology(_read(args.topology))
     if args.spec is None:
-        chunks = 1 if args.chunks is None else args.chunks
-        request = Request(args.collective, chunks, args.root)
+        request = _named_request(args, topology)
     else:
-        if args.chunks is not None or args.root is not None:
-            raise ValueError("--chunks and --root apply to built-in collectives")
+        if args.chunks is not None or args.root is not None or args.roots is not None:
+            raise ValueError(
+                "--chunks, --root, and --roots apply to built-in collectives"
+            )
         request = read_custom_collective(_read(args.spec))
     frontier = compile_pareto_frontier(
         topology, request, max_rounds=args.max_rounds, timeout_ms=args.timeout_ms
@@ -280,13 +298,21 @@ def _xml_content(plan, args):
         options["max_bytes"] = args.max_bytes
     if args.compact:
         options["compact"] = True
+    if args.reuse_scratch:
+        options["reuse_scratch"] = True
+    if args.max_scratch_slots is not None:
+        options["max_scratch_slots"] = args.max_scratch_slots
     return export_msccl_xml(plan, **options)
 
 
 def _check_xml_options(args):
-    if args.format != "msccl-xml" and (
-        args.channels is not None or args.max_bytes is not None or args.compact
-    ):
+    if args.format == "msccl-xml":
+        return
+    if args.reuse_scratch or args.max_scratch_slots is not None:
+        raise ValueError(
+            "--reuse-scratch and --max-scratch-slots require msccl-xml format"
+        )
+    if args.channels is not None or args.max_bytes is not None or args.compact:
         raise ValueError(
             "--channels, --max-bytes, and --compact require msccl-xml format"
         )
@@ -340,6 +366,16 @@ def _xml_arguments(parser):
         "--max-bytes",
         type=int,
         help="exclusive MSCCL XML message size limit (default: 128 MiB)",
+    )
+    parser.add_argument(
+        "--reuse-scratch",
+        action="store_true",
+        help="reuse scratch where XML dependencies prove safe lifetimes",
+    )
+    parser.add_argument(
+        "--max-scratch-slots",
+        type=int,
+        help="upper bound on allocated scratch slots per rank",
     )
 
 
@@ -398,9 +434,15 @@ def _parser():
     plan = subcommands.add_parser(
         "plan", help="compile a collective against a topology"
     )
-    plan.add_argument("collective", choices=tuple(kind.value for kind in Collective))
+    plan.add_argument("collective", choices=_PLAN_NAMES)
     plan.add_argument("--chunks", type=int, default=1)
-    plan.add_argument("--root", type=int, help="source rank for broadcast")
+    plan.add_argument("--root", type=int, help="rank for a single-root collective")
+    plan.add_argument(
+        "--roots",
+        type=int,
+        nargs="+",
+        help="ordered lane roots for a multiroot collective",
+    )
     plan.set_defaults(spec=None)
     _plan_arguments(plan)
 
@@ -442,13 +484,17 @@ def _parser():
         "frontier", help="prove round and transfer tradeoffs"
     )
     collective = frontier.add_mutually_exclusive_group(required=True)
-    collective.add_argument(
-        "--collective", choices=tuple(kind.value for kind in Collective)
-    )
+    collective.add_argument("--collective", choices=_PLAN_NAMES)
     collective.add_argument("--spec", help="v2 custom collective specification")
     frontier.add_argument("--topology", required=True, help="v2 topology JSON document")
     frontier.add_argument("--chunks", type=int, help="chunks for a built-in collective")
-    frontier.add_argument("--root", type=int, help="source rank for broadcast")
+    frontier.add_argument("--root", type=int, help="rank for a single-root collective")
+    frontier.add_argument(
+        "--roots",
+        type=int,
+        nargs="+",
+        help="ordered lane roots for a multiroot collective",
+    )
     frontier.add_argument("--max-rounds", type=int, required=True)
     frontier.add_argument("--timeout-ms", type=int, required=True)
     frontier.set_defaults(handler=_frontier)

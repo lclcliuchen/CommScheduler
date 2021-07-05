@@ -109,6 +109,25 @@ limit can return a proven prefix. Python exposes the same behavior through
 
 N is the value of `--chunks`. The numerical simulator uses finite integer or floating-point values. The order of floating-point additions follows the generated reduction tree.
 
+### Rooted, prefix, and multiroot collectives
+
+Use `reduce`, `gather`, or `scatter` with a single `--root` rank. `scan`
+returns each inclusive rank prefix. The multiroot variants use `--roots` in
+lane order. A repeated rank contributes or receives multiple distinct lanes.
+For example, `--roots 2 0 2` places the first and third lanes at rank 2.
+
+```sh
+msccl topology complete --ranks 3 -o topology.json
+msccl plan scan --topology topology.json -o prefix.json
+printf '%s\n' '[[2], [5], [-1]]' | msccl simulate prefix.json --inputs -
+```
+
+The outputs are `[[2], [7], [6]]`. The compiler encodes these collectives as
+provenance requests. Both the plan and frontier commands use the same contracts.
+`stock_request(kind, ranks, chunks, root=...)` and `roots=[...]` build these
+contracts in Python. The Simple runtime XML exporter accepts contracts with
+uniform input and output layouts, subject to its legacy buffer limits.
+
 ## Define a custom collective
 
 When output shapes or ownership vary by rank, use a `msccl.collective/v2` document. Set `input_counts` to the number of initial slots at each rank. In `output_sources`, provide one row per rank and a list of input slots for every desired output. Each slot is a zero-based `[rank, index]` pair. An output copies one input or sums several distinct inputs. Individual ranks can have empty input or output rows.
@@ -254,6 +273,23 @@ msccl compile examples/ring-program.json --topology examples/ring-shared-topolog
 Use `--compact` on either XML command or pass `compact=True` to `export_msccl_xml`. The exporter can fuse a receive with a binary sum against a local input, a forward, or both. Fusion uses a single send and receive peer per rank and writes materialized results directly to their output offsets. The compiler checks message identities and progress with the pinned Simple interpreter's two-chunk peer window. It uses regular lowering for incompatible schedules, multiple channels, and candidates that exceed interpreter limits. [Pinned Simple interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h) · [Pinned transport constants](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/include/msccl.h)
 
 On the authored three-rank ring, compact XML uses one threadblock and zero scratch chunks per rank. The plan still models six rounds, and every rank's input buffer remains separate from its result. The offline replay checks the same result and exact contribution counts across overlapping interpreter iterations.
+
+### Reuse scratch slots
+
+Add `--reuse-scratch` to `msccl export` or `msccl compile --format msccl-xml`.
+The exporter derives scratch lifetimes from the actual threadblock order and
+the dependencies in the emitted instructions. It keeps contiguous instruction
+batches intact and replays the optimized XML to check its provenance before
+returning it. Use `--max-scratch-slots` to cap the declared allocation on each
+rank. A program that cannot satisfy the bound produces an error before export.
+
+```sh
+msccl export schedule.json --format msccl-xml --channels 2 \
+  --reuse-scratch --max-scratch-slots 32 -o reuse.xml
+msccl check-xml reuse.xml
+```
+
+Use `export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=32)` in Python.
 
 ## Inspect and replay runtime XML
 

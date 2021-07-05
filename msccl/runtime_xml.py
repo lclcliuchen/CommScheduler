@@ -3,12 +3,14 @@
 """Lower validated plans to the legacy MSCCL/NCCL interpreter dialect."""
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from graphlib import CycleError, TopologicalSorter
+from itertools import groupby
 from xml.etree import ElementTree as XML
 
 from .check import validate
 from .model import Collective, CustomRequest, Plan, Reduce, Slot, Transfer
+from .runtime_reader import read_msccl_xml, validate_runtime_program
 
 DEFAULT_XML_MAX_BYTES = 128 * 1024 * 1024
 _MAX_CHANNELS = 32
@@ -456,6 +458,114 @@ def _compact_blocks(plan, input_counts):
     return result
 
 
+@dataclass(slots=True)
+class _ScratchRegion:
+    start: int
+    end: int
+    accesses: set[int]
+
+
+def _rank_scratch_mapping(blocks):
+    prerequisites, instructions = {}, {}
+    reduction_runs = {}
+    for block, steps in sorted(blocks.items()):
+        previous = None
+        for index, step in enumerate(steps):
+            node = _Reference(block, index)
+            prerequisites[node] = tuple(
+                predecessor
+                for predecessor in (previous, step.dependency)
+                if predecessor is not None
+            )
+            instructions[node] = step
+            previous = node
+        for is_reduction, entries in groupby(
+            enumerate(steps), key=lambda item: item[1].kind == "re"
+        ):
+            if is_reduction:
+                members = tuple(_Reference(block, index) for index, _ in entries)
+                reduction_runs.update(dict.fromkeys(members, members))
+    try:
+        order = tuple(TopologicalSorter(prerequisites).static_order())
+    except CycleError as error:
+        raise ValueError(
+            "MSCCL XML scratch reuse encountered a threadblock dependency cycle"
+        ) from error
+    positions = {reference: index for index, reference in enumerate(order)}
+    ancestors, accesses = [], []
+    for reference in order:
+        preceding = 0
+        for dependency in prerequisites[reference]:
+            position = positions[dependency]
+            preceding |= ancestors[position] | (1 << position)
+        ancestors.append(preceding)
+        step = instructions[reference]
+        for address in (step.source, step.target):
+            if address is not None and address.buffer == "s":
+                # The legacy parser can fuse consecutive reductions. Treat
+                # the full run as one possible primitive for memory reuse.
+                accesses.extend(
+                    (address.offset, address.offset + step.count, positions[member])
+                    for member in reduction_runs.get(reference, (reference,))
+                )
+
+    # Each transfer keeps its original chunk count and order. Overlapping
+    # ranges must move together to preserve every contiguous primitive.
+    regions = []
+    for start, end, index in sorted(accesses):
+        if regions and start < regions[-1].end:
+            regions[-1].end = max(regions[-1].end, end)
+            regions[-1].accesses.add(index)
+        else:
+            regions.append(_ScratchRegion(start, end, {index}))
+
+    extent = 0
+    mapping = {}
+    allocated = []
+    for region in sorted(regions, key=lambda item: (min(item.accesses), item.start)):
+        size = region.end - region.start
+        # A topological order is only an enumeration. Reuse needs all prior
+        # accesses to happen before every new access in the dependency graph.
+        before = -1
+        for index in region.accesses:
+            before &= ancestors[index]
+        visited = sum(1 << index for index in region.accesses)
+        for index, (offset, capacity, last_accesses) in enumerate(allocated):
+            if size <= capacity and not last_accesses & ~before:
+                allocated[index] = (offset, capacity, visited)
+                break
+        else:
+            offset = extent
+            allocated.append((offset, size, visited))
+            extent += size
+        mapping.update((region.start + index, offset + index) for index in range(size))
+    return mapping, extent
+
+
+def _reuse_scratch_chunks(blocks, ranks):
+    by_rank = defaultdict(dict)
+    for block, steps in blocks.items():
+        by_rank[block.rank][block] = steps
+    maps, scratch = zip(
+        *(_rank_scratch_mapping(by_rank[rank]) for rank in range(ranks)),
+        strict=True,
+    )
+    updated = {}
+    for block, steps in blocks.items():
+        mapping = maps[block.rank]
+
+        def remap(address):
+            if address is None or address.buffer != "s":
+                return address
+            return _Address("s", mapping[address.offset])
+
+        updated[block] = [
+            replace(step, source=remap(step.source), target=remap(step.target))
+            for step in steps
+        ]
+    return updated, scratch
+
+
 def _render(
     block_steps, scratch_counts, kind, chunks, input_counts, output_counts, max_bytes
 ):
@@ -564,8 +674,14 @@ def export_msccl_xml(
     channels: int = 1,
     max_bytes: int = DEFAULT_XML_MAX_BYTES,
     compact: bool = False,
+    reuse_scratch: bool = False,
+    max_scratch_slots: int | None = None,
 ) -> str:
-    """Export an out-of-place Simple protocol program for the legacy MSCCL runtime."""
+    """Export an out-of-place Simple protocol program for the legacy MSCCL runtime.
+
+    Reuse scratch only where the existing whole-instruction order separates
+    lifetimes. The scratch limit, if supplied, applies to each rank separately.
+    """
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
         raise ValueError(
             f"MSCCL XML channels must be an integer from 1 to {_MAX_CHANNELS}"
@@ -574,6 +690,15 @@ def export_msccl_xml(
         raise ValueError("MSCCL XML max_bytes must be a positive signed 64-bit integer")
     if type(compact) is not bool:
         raise ValueError("MSCCL XML compact must be a boolean")
+    if type(reuse_scratch) is not bool:
+        raise ValueError("MSCCL XML reuse_scratch must be a boolean")
+    if max_scratch_slots is not None and (
+        type(max_scratch_slots) is not int
+        or not 0 <= max_scratch_slots <= _MAX_BUFFER_CHUNKS
+    ):
+        raise ValueError(
+            f"MSCCL XML max_scratch_slots must be an integer from 0 to {_MAX_BUFFER_CHUNKS}"
+        )
     if plan.topology.ranks > _MAX_RANKS:
         raise ValueError(f"MSCCL XML supports at most {_MAX_RANKS} ranks per algorithm")
     kind, chunks, inputs, outputs = _collective_layout(plan)
@@ -582,14 +707,23 @@ def export_msccl_xml(
             "MSCCL XML max_bytes must exceed the loop chunk count to permit a nonempty message"
         )
     validate(plan)
-    if compact and channels == 1:
-        blocks = _compact_blocks(plan, inputs)
-        if blocks is not None:
-            return _render(
-                blocks, (0,) * len(inputs), kind, chunks, inputs, outputs, max_bytes
-            )
-    lowered = _Lowering(plan, inputs, channels)
-    lowered.lower()
-    return _render(
-        lowered.blocks, lowered.scratch, kind, chunks, inputs, outputs, max_bytes
-    )
+    blocks = _compact_blocks(plan, inputs) if compact and channels == 1 else None
+    if blocks is not None:
+        scratch = (0,) * len(inputs)
+    else:
+        lowered = _Lowering(plan, inputs, channels)
+        lowered.lower()
+        blocks, scratch = lowered.blocks, lowered.scratch
+        if reuse_scratch:
+            blocks, scratch = _reuse_scratch_chunks(blocks, len(inputs))
+    if max_scratch_slots is not None:
+        for rank, count in enumerate(scratch):
+            if count > max_scratch_slots:
+                raise ValueError(
+                    f"rank {rank} needs {count} MSCCL XML scratch slots, exceeding the budget of {max_scratch_slots}"
+                )
+    document = _render(blocks, scratch, kind, chunks, inputs, outputs, max_bytes)
+    if reuse_scratch:
+        request = plan.request if isinstance(plan.request, CustomRequest) else None
+        validate_runtime_program(read_msccl_xml(document), request=request)
+    return document

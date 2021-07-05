@@ -21,6 +21,7 @@ from .catalog import (
     load_runtime_catalog,
 )
 from .check import PlanStats, simulate, validate
+from .collectives import StockCollective, stock_request
 from .composition import compose_plans
 from .frontier import ParetoFrontier, ParetoPoint, compile_pareto_frontier
 from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
@@ -76,6 +77,7 @@ __all__ = (
     "ScheduleProgram",
     "Send",
     "Slot",
+    "StockCollective",
     "Sum",
     "TensorSpec",
     "Topology",
@@ -96,6 +98,7 @@ __all__ = (
     "simulate",
     "simulate_runtime_message",
     "simulate_runtime_program",
+    "stock_request",
     "validate",
     "validate_runtime_program",
 )

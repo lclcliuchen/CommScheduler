@@ -510,6 +510,42 @@ class CLITests(unittest.TestCase):
             self.assertEqual(invalid_option.returncode, 2)
             self.assertIn("require msccl-xml format", invalid_option.stderr)
 
+    def test_named_scan_and_scratch_options_reach_the_runtime_export(self):
+        topology = self.assert_success(command("topology", "complete", "--ranks", 3))
+        schedule = self.assert_success(
+            command("plan", "scan", "--topology", "-", stdin=topology)
+        )
+        with TemporaryDirectory() as temporary:
+            plan = Path(temporary) / "scan.json"
+            plan.write_text(schedule, encoding="utf-8")
+            values = self.assert_success(
+                command("simulate", plan, "--inputs", "-", stdin="[[2],[3],[5]]")
+            )
+        self.assertEqual(json.loads(values), [[2], [5], [10]])
+        xml = self.assert_success(
+            command(
+                "export",
+                "-",
+                "--format",
+                "msccl-xml",
+                "--reuse-scratch",
+                "--max-scratch-slots",
+                64,
+                stdin=schedule,
+            )
+        )
+        self.assertEqual(XML.fromstring(xml).attrib["coll"], "custom")
+        mismatch = command(
+            "export", "-", "--format", "csv", "--reuse-scratch", stdin=schedule
+        )
+        self.assertEqual(mismatch.returncode, 2)
+        self.assertIn("require msccl-xml format", mismatch.stderr)
+        unexpected_roots = command(
+            "plan", "allgather", "--roots", 1, "--topology", "-", stdin=topology
+        )
+        self.assertEqual(unexpected_roots.returncode, 2)
+        self.assertIn("--roots applies to multiroot", unexpected_roots.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
