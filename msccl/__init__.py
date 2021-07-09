@@ -25,6 +25,12 @@ from .collectives import StockCollective, stock_request
 from .composition import compose_plans
 from .frontier import ParetoFrontier, ParetoPoint, compile_pareto_frontier
 from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
+from .isomorphism import (
+    TopologyMatch,
+    find_topology_isomorphism,
+    relabel_topology,
+    transplant_plan,
+)
 from .message import RuntimeMessageResult, simulate_runtime_message
 from .model import (
     CapacityGroup,
@@ -37,6 +43,16 @@ from .model import (
     Slot,
     Topology,
     Transfer,
+)
+from .padding import (
+    PaddedLayout,
+    PaddedPlan,
+    pack_padded_inputs,
+    pad_custom_plan,
+    padded_layout_document,
+    read_padded_layout,
+    simulate_padded_message,
+    unpack_padded_outputs,
 )
 from .planner import compile_plan
 from .replication import expand_plan_instances
@@ -62,6 +78,8 @@ __all__ = (
     "ImportedNvidiaTopology",
     "InputValue",
     "Link",
+    "PaddedLayout",
+    "PaddedPlan",
     "ParetoFrontier",
     "ParetoPoint",
     "Plan",
@@ -81,6 +99,7 @@ __all__ = (
     "Sum",
     "TensorSpec",
     "Topology",
+    "TopologyMatch",
     "Transfer",
     "compile_hierarchical_plan",
     "compile_pareto_frontier",
@@ -89,16 +108,25 @@ __all__ = (
     "compose_plans",
     "expand_plan_instances",
     "export_msccl_xml",
+    "find_topology_isomorphism",
     "load_runtime_catalog",
+    "pack_padded_inputs",
+    "pad_custom_plan",
+    "padded_layout_document",
     "parse_nvidia_smi_topology",
     "program_document",
     "read_hierarchy",
     "read_msccl_xml",
+    "read_padded_layout",
     "read_program",
+    "relabel_topology",
     "simulate",
     "simulate_runtime_message",
+    "simulate_padded_message",
     "simulate_runtime_program",
     "stock_request",
+    "transplant_plan",
+    "unpack_padded_outputs",
     "validate",
     "validate_runtime_program",
 )

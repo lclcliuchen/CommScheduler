@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 from . import (
     CatalogQuery,
     Collective,
+    CustomRequest,
     Request,
     StockCollective,
     Topology,
@@ -22,15 +23,21 @@ from . import (
     compose_plans,
     expand_plan_instances,
     export_msccl_xml,
+    find_topology_isomorphism,
     load_runtime_catalog,
+    pad_custom_plan,
+    padded_layout_document,
     parse_nvidia_smi_topology,
     read_hierarchy,
     read_msccl_xml,
+    read_padded_layout,
     read_program,
     simulate,
+    simulate_padded_message,
     simulate_runtime_message,
     simulate_runtime_program,
     stock_request,
+    transplant_plan,
     validate,
     validate_runtime_program,
 )
@@ -44,6 +51,7 @@ from .io import (
     read_topology,
     topology_document,
 )
+from .isomorphism import DEFAULT_ISOMORPHISM_STATES
 from .message import DEFAULT_MESSAGE_WORK_ITEMS
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
@@ -94,6 +102,34 @@ def _import_topology(args):
     )
     imported = parse_nvidia_smi_topology(capture)
     _write_json(args.output, topology_document(imported.topology))
+
+
+def _match_topology(args):
+    if args.source == args.target == "-":
+        raise ValueError("only one topology can come from standard input")
+    source, target = (read_topology(_read(path)) for path in (args.source, args.target))
+    match = find_topology_isomorphism(source, target, max_states=args.max_states)
+    _write_json(args.output, asdict(match))
+
+
+def _transplant_topology(args):
+    if args.schedule == args.target == "-":
+        raise ValueError("only one input document can come from standard input")
+    plan = read_plan(_read(args.schedule))
+    target = read_topology(_read(args.target))
+    mapping = args.mapping
+    if mapping is None:
+        match = find_topology_isomorphism(
+            plan.topology, target, max_states=args.max_states
+        )
+        if match.status == "incomplete":
+            raise ValueError(
+                "topology matching exhausted the state budget; supply --mapping or increase --max-states"
+            )
+        if match.mapping is None:
+            raise ValueError("topologies are not isomorphic")
+        mapping = match.mapping
+    _write_json(args.output, plan_document(transplant_plan(plan, target, mapping)))
 
 
 def _named_request(args, topology):
@@ -347,6 +383,65 @@ def _export(args):
     _write(args.output, content)
 
 
+def _export_padded(args):
+    plan = read_plan(_read(args.schedule))
+    if not isinstance(plan.request, CustomRequest):
+        raise ValueError("padding requires a Plan with a CustomRequest")
+    padded = pad_custom_plan(plan, max_work_items=args.max_work_items)
+    program = (
+        {"kind": "host", "plan": plan_document(padded.plan)}
+        if padded.layout.host_only
+        else {"kind": "xml", "text": _xml_content(padded.plan, args)}
+    )
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.padded-runtime/v2",
+            "layout": padded_layout_document(padded.layout),
+            "program": program,
+        },
+    )
+
+
+def _simulate_padded(args):
+    if args.artifact == args.inputs == "-":
+        raise ValueError("only one input document can come from standard input")
+    data = _read(args.artifact)
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"format", "layout", "program"}
+        or data["format"] != "msccl.padded-runtime/v2"
+    ):
+        raise ValueError("expected an msccl.padded-runtime/v2 object")
+    layout = read_padded_layout(data["layout"])
+    program = data["program"]
+    if not isinstance(program, dict):
+        raise ValueError("padded artifact program must be an object")
+    if (
+        layout.host_only
+        and set(program) == {"kind", "plan"}
+        and program["kind"] == "host"
+    ):
+        source = read_plan(program["plan"])
+    elif (
+        not layout.host_only
+        and set(program) == {"kind", "text"}
+        and program["kind"] == "xml"
+    ):
+        source = read_msccl_xml(program["text"])
+    else:
+        raise ValueError("padded artifact program kind does not match its layout")
+    result = simulate_padded_message(
+        layout,
+        source,
+        _read(args.inputs),
+        elements_per_chunk=args.elements_per_chunk,
+        element_bytes=args.element_bytes,
+        max_work_items=args.max_work_items,
+    )
+    _write_json(args.output, asdict(result))
+
+
 def _output_argument(parser):
     parser.add_argument(
         "-o", "--output", default="-", help="output path (default: stdout)"
@@ -430,6 +525,25 @@ def _parser():
     imported.add_argument("capture", help="path to an nvidia-smi topo -m capture")
     imported.set_defaults(handler=_import_topology)
     _output_argument(imported)
+
+    matching = subcommands.add_parser(
+        "match-topology", help="find a verified rank bijection"
+    )
+    matching.add_argument("source")
+    matching.add_argument("target")
+    matching.set_defaults(handler=_match_topology)
+    transplant = subcommands.add_parser(
+        "transplant", help="relabel a plan for an equivalent topology"
+    )
+    transplant.add_argument("schedule")
+    transplant.add_argument("target")
+    transplant.add_argument("--mapping", type=int, nargs="+", metavar="RANK")
+    transplant.set_defaults(handler=_transplant_topology)
+    for command in (matching, transplant):
+        command.add_argument(
+            "--max-states", type=int, default=DEFAULT_ISOMORPHISM_STATES
+        )
+        _output_argument(command)
 
     plan = subcommands.add_parser(
         "plan", help="compile a collective against a topology"
@@ -613,6 +727,29 @@ def _parser():
     _xml_arguments(export)
     export.set_defaults(handler=_export)
     _output_argument(export)
+
+    padded = subcommands.add_parser(
+        "export-padded", help="bundle a uniform runtime and logical layout"
+    )
+    padded.add_argument("schedule")
+    padded.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
+    )
+    _xml_arguments(padded)
+    padded.set_defaults(handler=_export_padded)
+    _output_argument(padded)
+    padded_sim = subcommands.add_parser(
+        "simulate-padded", help="replay a padded bundle with logical inputs"
+    )
+    padded_sim.add_argument("artifact")
+    padded_sim.add_argument("--inputs", required=True)
+    padded_sim.add_argument("--elements-per-chunk", type=int, default=1)
+    padded_sim.add_argument("--element-bytes", type=int, default=4)
+    padded_sim.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
+    )
+    padded_sim.set_defaults(handler=_simulate_padded)
+    _output_argument(padded_sim)
     return parser
 
 

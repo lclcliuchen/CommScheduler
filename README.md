@@ -48,6 +48,21 @@ The importer reads a saved capture or standard input with `msccl import-topology
 
 Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capacity 1, with costs 2 through 6 for `PIX`, `PXB`, `PHB`, `NODE`, and `SYS`, respectively. These model weights support offline planning. Configure shared capacity groups explicitly and use hardware measurements for bandwidth and peer-access evaluation. [NVIDIA topology command reference](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
 
+### Move a verified plan to equivalent ranks
+
+```sh
+msccl match-topology examples/isomorphism-source-topology.json examples/isomorphism-target-topology.json
+msccl plan allgather --topology examples/isomorphism-source-topology.json -o source.json
+msccl transplant source.json examples/isomorphism-target-topology.json -o target.json
+```
+
+The mapping lists the target rank for each source rank in order. Matching
+checks directed edges, their capacities and costs, and the full membership of
+each shared capacity group. Search returns `incomplete` if it exhausts its
+state budget. Supply a known mapping with `--mapping` to verify and use it
+directly. Transplanting relabels stock collective layouts as well as operations
+and checks the new plan's output provenance.
+
 ## Compare routing strategies
 
 ```sh
@@ -290,6 +305,24 @@ msccl check-xml reuse.xml
 ```
 
 Use `export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=32)` in Python.
+
+### Export an asymmetric collective with explicit padding
+
+```sh
+msccl topology line --ranks 3 -o topology.json
+msccl plan gather --root 1 --topology topology.json -o gather.json
+msccl export-padded gather.json -o gather-runtime.json
+printf '%s\n' '[[2], [3], [5]]' | msccl simulate-padded gather-runtime.json --inputs -
+```
+
+The bundle stores the logical layout and its runtime program together. The host
+places each logical input in the prefix of a uniform per-rank buffer and fills
+the padding with zeros. Logical outputs keep their original indices and discard
+the physical padding. The exported schedule keeps the same directed transfers
+and rounds. The bundle for a single rank uses a host plan. Set
+`--elements-per-chunk` to replay several scalars per logical chunk. In Python,
+`pad_custom_plan`, `pack_padded_inputs`, and `unpack_padded_outputs` expose the
+layout transformation and host-buffer contract.
 
 ## Inspect and replay runtime XML
 

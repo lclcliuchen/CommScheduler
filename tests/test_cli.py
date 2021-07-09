@@ -546,6 +546,73 @@ class CLITests(unittest.TestCase):
         self.assertEqual(unexpected_roots.returncode, 2)
         self.assertIn("--roots applies to multiroot", unexpected_roots.stderr)
 
+    def test_padded_cli_replays_asymmetric_logical_buffers(self):
+        topology = self.assert_success(command("topology", "line", "--ranks", 3))
+        schedule = self.assert_success(
+            command("plan", "gather", "--root", 1, "--topology", "-", stdin=topology)
+        )
+        padded = json.loads(
+            self.assert_success(command("export-padded", "-", stdin=schedule))
+        )
+        self.assertEqual(padded["layout"]["buffer_chunks"], 3)
+        self.assertEqual(
+            XML.fromstring(padded["program"]["text"]).attrib["coll"], "custom"
+        )
+        with TemporaryDirectory() as directory:
+            artifact = Path(directory) / "padded.json"
+            artifact.write_text(json.dumps(padded), encoding="utf-8")
+            replay = json.loads(
+                self.assert_success(
+                    command(
+                        "simulate-padded",
+                        artifact,
+                        "--inputs",
+                        "-",
+                        "--elements-per-chunk",
+                        2,
+                        stdin="[[2, 11], [3, 13], [5, 17]]",
+                    )
+                )
+            )
+            self.assertEqual(replay["values"], [[], [2, 11, 3, 13, 5, 17], []])
+            self.assertEqual(replay["origins"][1][3], [{"rank": 1, "index": 1}])
+            padded["program"]["kind"] = "host"
+            artifact.write_text(json.dumps(padded), encoding="utf-8")
+            wrong_kind = command(
+                "simulate-padded", artifact, "--inputs", "-", stdin="[]"
+            )
+            self.assertEqual(wrong_kind.returncode, 2)
+            self.assertIn("program kind does not match", wrong_kind.stderr)
+
+    def test_topology_cli_transplants_only_with_a_verified_mapping(self):
+        source = "examples/isomorphism-source-topology.json"
+        target = "examples/isomorphism-target-topology.json"
+        mapping = json.loads(
+            self.assert_success(command("match-topology", source, target))
+        )
+        self.assertEqual(mapping["mapping"], [2, 0, 3, 1])
+        incomplete = json.loads(
+            self.assert_success(
+                command("match-topology", source, target, "--max-states", 1)
+            )
+        )
+        self.assertEqual(incomplete["status"], "incomplete")
+        schedule = self.assert_success(
+            command("plan", "allgather", "--topology", source)
+        )
+        transplanted = self.assert_success(
+            command("transplant", "-", target, stdin=schedule)
+        )
+        expected = self.assert_success(
+            command("transplant", "-", target, "--mapping", 2, 0, 3, 1, stdin=schedule)
+        )
+        self.assertEqual(transplanted, expected)
+        invalid = command(
+            "transplant", "-", target, "--mapping", 0, 1, 2, 3, stdin=schedule
+        )
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("does not preserve the target topology", invalid.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
