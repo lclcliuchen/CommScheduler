@@ -613,6 +613,56 @@ class CLITests(unittest.TestCase):
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("does not preserve the target topology", invalid.stderr)
 
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "prior.json"
+            output.write_text("previous verified plan", encoding="utf-8")
+            halted = command(
+                "transplant",
+                "-",
+                target,
+                "--max-states",
+                1,
+                "-o",
+                output,
+                stdin=schedule,
+            )
+            self.assertEqual(halted.returncode, 2)
+            self.assertIn("exhausted the state budget", halted.stderr)
+            self.assertEqual(output.read_text(), "previous verified plan")
+
+    def test_padded_cli_uses_host_semantics_for_one_rank(self):
+        topology = self.assert_success(command("topology", "line", "--ranks", 1))
+        named = self.assert_success(
+            command("plan", "scan", "--topology", "-", stdin=topology)
+        )
+        built_in = self.assert_success(
+            command("plan", "allgather", "--topology", "-", stdin=topology)
+        )
+        unsupported = command("export-padded", "-", stdin=built_in)
+        self.assertEqual(unsupported.returncode, 2)
+        self.assertIn("requires a Plan with a CustomRequest", unsupported.stderr)
+
+        exported = self.assert_success(command("export-padded", "-", stdin=named))
+        self.assertEqual(json.loads(exported)["program"]["kind"], "host")
+        with TemporaryDirectory() as directory:
+            inputs = Path(directory) / "inputs.json"
+            inputs.write_text("[[2, 11]]", encoding="utf-8")
+            simulation = self.assert_success(
+                command(
+                    "simulate-padded",
+                    "-",
+                    "--inputs",
+                    inputs,
+                    "--elements-per-chunk",
+                    2,
+                    stdin=exported,
+                )
+            )
+        self.assertEqual(json.loads(simulation)["values"], [[2, 11]])
+        double_stdin = command("simulate-padded", "-", "--inputs", "-", stdin=exported)
+        self.assertEqual(double_stdin.returncode, 2)
+        self.assertIn("only one input document", double_stdin.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
