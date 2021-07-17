@@ -2,17 +2,20 @@
 
 """Minimum-round copy and sum scheduling with exact input provenance."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from itertools import combinations
 from time import monotonic_ns
 
+from .bounds import _best_cuts, _distances, _Work
 from .check import validate
-from .model import Collective, CustomRequest, Plan, Reduce, Slot, Transfer
+from .model import Plan, Reduce, Slot, Transfer
+from .provenance import output_count, output_rows
 
 DEFAULT_EXACT_TIMEOUT_MS = 10_000
 _MAX_TIMEOUT_MS = (1 << 31) - 1
 _MAX_LAYOUT_SLOTS = 100_000
 _MAX_MODEL_TERMS = 100_000
+_CUT_WORK_ITEMS = 25_000
 
 
 class _ExactUnproved(ValueError):
@@ -48,56 +51,13 @@ def _output_origins(topology, request):
             f"exact planning layout exceeds {_MAX_LAYOUT_SLOTS} rank and slot entries",
         )
     input_counts = tuple(request.input_count(ranks, rank) for rank in range(ranks))
-    output_count = (
-        sum(map(len, request.output_sources))
-        if isinstance(request, CustomRequest)
-        else ranks * request.output_count(ranks)
-    )
-    if ranks + sum(input_counts) + output_count > _MAX_LAYOUT_SLOTS:
+    if ranks + sum(input_counts) + output_count(request, ranks) > _MAX_LAYOUT_SLOTS:
         raise _ExactUnproved(
             "model-limit",
             f"exact planning layout exceeds {_MAX_LAYOUT_SLOTS} rank and slot entries",
         )
 
-    if isinstance(request, CustomRequest):
-        return request.output_sources
-    if request.collective is Collective.BROADCAST:
-        origins = tuple((Slot(request.root, chunk),) for chunk in range(request.chunks))
-        return (origins,) * ranks
-    if request.collective is Collective.ALLGATHER:
-        origins = tuple(
-            (Slot(rank, chunk),)
-            for rank in range(ranks)
-            for chunk in range(request.chunks)
-        )
-        return (origins,) * ranks
-    if request.collective is Collective.ALLTOALL:
-        return tuple(
-            tuple(
-                (Slot(source, rank * request.chunks + chunk),)
-                for source in range(ranks)
-                for chunk in range(request.chunks)
-            )
-            for rank in range(ranks)
-        )
-    if request.collective is Collective.ALLREDUCE:
-        origins = tuple(
-            tuple(Slot(source, chunk) for source in range(ranks))
-            for chunk in range(request.chunks)
-        )
-        return (origins,) * ranks
-    if request.collective is Collective.REDUCE_SCATTER:
-        return tuple(
-            tuple(
-                tuple(
-                    Slot(source, rank * request.chunks + chunk)
-                    for source in range(ranks)
-                )
-                for chunk in range(request.chunks)
-            )
-            for rank in range(ranks)
-        )
-    raise ValueError(f"unsupported exact collective {request.collective.value!r}")
+    return output_rows(topology, request)
 
 
 def _remote_goals(layout):
@@ -120,33 +80,19 @@ def _local_plan(topology, request, layout):
     return plan
 
 
-def _distances(root, outgoing):
-    distances = {root: 0}
-    queue = deque((root,))
-    while queue:
-        rank = queue.popleft()
-        for peer in outgoing[rank]:
-            if peer not in distances:
-                distances[peer] = distances[rank] + 1
-                queue.append(peer)
-    return distances
-
-
-def _round_bounds(topology, goals, *, deadline=None):
+def _round_bounds(topology, goals, *, deadline):
     outgoing = [[] for _ in range(topology.ranks)]
     for link in topology.links:
         outgoing[link.source].append(link.target)
     roots = {origin.rank for payload in goals for origin in payload}
     distances = {}
     for rank in sorted(roots):
-        if deadline is not None:
-            _budget_ms(deadline)
+        _budget_ms(deadline)
         distances[rank] = _distances(rank, outgoing)
     remote_origins = set()
     lower = upper = 0
     for payload, targets in goals.items():
-        if deadline is not None:
-            _budget_ms(deadline)
+        _budget_ms(deadline)
         combining = len(payload) > 1
         for origin in payload:
             reachable = distances[origin.rank]
@@ -166,6 +112,19 @@ def _round_bounds(topology, goals, *, deadline=None):
     # at their destinations. This respects every directed and shared capacity.
     upper += sum(len(distances[origin.rank]) - 1 for origin in remote_origins)
     return lower, upper
+
+
+def _bounds_for_search(topology, goals, layout, deadline):
+    lower, serial = _round_bounds(topology, goals, deadline=deadline)
+    now = monotonic_ns()
+    # Keep optional cut enumeration within a small share of the solver budget.
+    cut_deadline = now + min(10_000_000, (deadline - now) // 10)
+    cut, _, _, status = _best_cuts(
+        topology, layout, _Work(_CUT_WORK_ITEMS, deadline=cut_deadline)
+    )
+    if status == "unreachable":
+        raise RuntimeError("capacity cut contradicted the reachable dependency graph")
+    return lower, serial, cut
 
 
 def _payloads_and_terms(topology, goals, *, deadline=None):
@@ -489,18 +448,20 @@ def _compile_exact_plan(topology, request, *, max_rounds, timeout_ms):
         raise ValueError(
             "no plan fits within 0 rounds; an output requires transfer or reduction"
         )
-    payloads, terms = _payloads_and_terms(topology, goals)
-    lower, serial = _round_bounds(topology, goals)
+    path_lower, serial, cut = _bounds_for_search(topology, goals, layout, deadline)
+    lower = max(path_lower, cut.rounds if cut is not None else 0)
     requested = serial if max_rounds is None else min(max_rounds, serial)
     if lower > requested:
-        source = (
-            "paths and local reductions"
-            if any(len(payload) > 1 for payload in goals)
-            else "directed paths"
-        )
+        if lower > path_lower:
+            source = "directed cut capacity constraints"
+        elif any(len(payload) > 1 for payload in goals):
+            source = "paths and local reductions"
+        else:
+            source = "directed paths"
         raise ValueError(
             f"no plan fits within {requested} rounds; {source} require at least {lower}"
         )
+    payloads, terms = _payloads_and_terms(topology, goals, deadline=deadline)
     limit = min(requested, _MAX_MODEL_TERMS // terms)
     if lower > limit:
         raise ValueError(

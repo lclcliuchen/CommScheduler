@@ -13,6 +13,13 @@ from .authoring import (
     program_document,
     read_program,
 )
+from .bounds import (
+    CollectiveBounds,
+    CutBound,
+    PathBound,
+    certify_bounds,
+    validate_bounds,
+)
 from .catalog import (
     CatalogEntry,
     CatalogMatch,
@@ -55,6 +62,7 @@ from .padding import (
     unpack_padded_outputs,
 )
 from .planner import compile_plan
+from .replan import ReplanConflict, ReplanFailure, ReplanResult, replan_collective
 from .replication import expand_plan_instances
 from .runtime_reader import (
     RuntimeProgram,
@@ -73,7 +81,9 @@ __all__ = (
     "CatalogMatch",
     "CatalogQuery",
     "Collective",
+    "CollectiveBounds",
     "CustomRequest",
+    "CutBound",
     "DType",
     "ImportedNvidiaTopology",
     "InputValue",
@@ -82,10 +92,14 @@ __all__ = (
     "PaddedPlan",
     "ParetoFrontier",
     "ParetoPoint",
+    "PathBound",
     "Plan",
     "PlanStats",
     "RankGroup",
     "Reduce",
+    "ReplanConflict",
+    "ReplanFailure",
+    "ReplanResult",
     "Request",
     "RuntimeCatalog",
     "RuntimeMessageResult",
@@ -101,6 +115,7 @@ __all__ = (
     "Topology",
     "TopologyMatch",
     "Transfer",
+    "certify_bounds",
     "compile_hierarchical_plan",
     "compile_pareto_frontier",
     "compile_plan",
@@ -120,13 +135,15 @@ __all__ = (
     "read_padded_layout",
     "read_program",
     "relabel_topology",
+    "replan_collective",
     "simulate",
-    "simulate_runtime_message",
     "simulate_padded_message",
+    "simulate_runtime_message",
     "simulate_runtime_program",
     "stock_request",
     "transplant_plan",
     "unpack_padded_outputs",
     "validate",
+    "validate_bounds",
     "validate_runtime_program",
 )

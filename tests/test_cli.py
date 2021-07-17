@@ -630,6 +630,52 @@ class CLITests(unittest.TestCase):
             self.assertIn("exhausted the state budget", halted.stderr)
             self.assertEqual(output.read_text(), "previous verified plan")
 
+    def test_replan_cli_reports_preserved_work_and_keeps_previous_output_on_failure(
+        self,
+    ):
+        source = "examples/replan-base-topology.json"
+        target = "examples/replan-failed-topology.json"
+        plan = self.assert_success(
+            command(
+                "plan", "broadcast", "--root", 0, "--chunks", 4, "--topology", source
+            )
+        )
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "repaired.json"
+            self.assert_success(
+                command("replan", "-", target, "-o", output, stdin=plan)
+            )
+            previous = output.read_bytes()
+            detail = json.loads(
+                self.assert_success(
+                    command("replan", "-", target, "--details", stdin=plan)
+                )
+            )
+            self.assertEqual(detail["plan"], json.loads(previous))
+            self.assertEqual(detail["mode"], "repaired")
+            self.assertEqual(detail["preserved_rounds"], 2)
+            self.assertEqual(detail["first_conflict"]["reason"], "missing-link")
+            self.assertEqual(detail["extra_transfers"], 4)
+            simulated = self.assert_success(
+                command(
+                    "simulate", output, "--inputs", "-", stdin="[[4,11,29,37],[],[],[]]"
+                )
+            )
+            self.assertEqual(json.loads(simulated), [[4, 11, 29, 37]] * 4)
+            failure = command(
+                "replan",
+                "-",
+                target,
+                "--max-extra-transfers",
+                0,
+                "-o",
+                output,
+                stdin=plan,
+            )
+            self.assertEqual(failure.returncode, 2)
+            self.assertIn("transfer", failure.stderr)
+            self.assertEqual(output.read_bytes(), previous)
+
     def test_padded_cli_uses_host_semantics_for_one_rank(self):
         topology = self.assert_success(command("topology", "line", "--ranks", 1))
         named = self.assert_success(

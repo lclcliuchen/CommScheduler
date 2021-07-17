@@ -63,6 +63,22 @@ state budget. Supply a known mapping with `--mapping` to verify and use it
 directly. Transplanting relabels stock collective layouts as well as operations
 and checks the new plan's output provenance.
 
+### Repair a schedule after a topology change
+
+```sh
+msccl plan broadcast --root 0 --chunks 4 \
+  --topology examples/replan-base-topology.json -o original.json
+msccl replan original.json examples/replan-failed-topology.json -o repaired.json
+msccl check repaired.json
+```
+
+Repair preserves the longest executable prefix and each original result slot.
+Later rounds respect the new link and shared capacity limits. A transfer that
+lost its link can use an available directed path while retaining its logical
+destination. Use `--details` to include the first conflict, preserved rounds,
+and transfer counts. Use `--allow-relabel` when the physical change is a rank
+renumbering and apply the verified rank mapping to the caller's buffers.
+
 ## Compare routing strategies
 
 ```sh
@@ -90,11 +106,26 @@ The four ranks each receive `[3, 7]`. The two chunks take different routes to th
 
 Use `--routing exact` or `compile_plan(..., routing="exact")` for the built-in collectives and custom copies or sums. The solver records each value by the input slots contributing to it. A reduction reads disjoint partials already available on one rank, includes each requested contribution exactly once, and publishes one new value. The solver counts both transfers and local reductions according to `msccl.schedule/v2`. Every operation reads from the start of its round and publishes at the end. Parallel local reductions can share inputs, and ranks can retain every value. Directed link and shared capacity limits apply to the transfers in each round.
 
-The solver rules out smaller horizons using directed paths, the required local reduction, or an unsatisfiable model. It checks the resulting schedule with the independent verifier. The objective is the number of abstract rounds. Different Z3 versions may choose different routes or reduction trees with the same minimum round count. Arithmetic order follows the selected reduction tree, so floating-point sums may differ from the heuristic schedule.
+The solver rules out smaller horizons using directed paths, the required local reduction, certified cut capacities, or an unsatisfiable model. It checks the resulting schedule with the independent verifier. The objective is the number of abstract rounds. Different Z3 versions may choose different routes or reduction trees with the same minimum round count. Arithmetic order follows the selected reduction tree, so floating-point sums may differ from the heuristic schedule.
 
 For a two-rank `allreduce` with one chunk per rank, both ranks can exchange their inputs in the first round and reduce locally in the second. The pinned upstream solver expresses combination implicitly at the receiving address and reports one network step for this example. Both schedules produce the same sums. [Upstream path encoding](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/path_encoding.py)
 
 `--max-rounds` (Python `max_rounds`) bounds the requested round count. The default upper bound is serialized delivery of the inputs followed by reductions at the destinations. `--timeout-ms` (Python `timeout_ms`) gives the search a default budget of 10,000 milliseconds. The exact planner limits the input layout to 100,000 rank and slot entries and bounds its model to 100,000 estimated terms. The reduction search includes every useful subset of contributors within that budget, so model size grows with contributor count. If a resource limit or incomplete solver result prevents a proof, planning fails with a diagnostic and the previous output file remains intact.
+
+### Inspect certified topology bounds
+
+```sh
+msccl bounds --collective allreduce --chunks 2 \
+  --topology examples/bounds-half-duplex-topology.json
+```
+
+The two directed links share one transfer slot per round. Each direction must carry two independent input chunks, so the cut certificate proves at least four rounds. The report also gives a one-hop network step bound and a transfer cost bound of 20 from the directed link weights. Transfer cost sums the routing weight of each transmitted chunk. Round capacity is measured in whole chunk transmissions per round.
+
+The path certificate gives a hop potential per rank and adds one local round when the selected output needs a sum. Each cut certificate lists logical output offsets whose source projections are linearly independent over GF(2). One aggregate message can carry several input contributions, and repeated outputs across the same cut can share that message. Counting independent projections gives the number of crossings required in each direction. Individual link limits and shared group limits cover those crossings, including a group that limits both directions together.
+
+Use `--collective` for stock requests or `--spec` for custom provenance. The search visits cuts in order of smaller side size. `complete` means the scan finished within the work budget. `incomplete` keeps the certificates established so far, and `unreachable` contains a closed directed cut with positive demand and zero capacity. The certificate covers can be conservative, because the search uses a greedy cover for overlapping capacity groups. `certify_bounds(topology, request, max_work_items=250000)` and `validate_bounds(topology, request, result)` expose generation and checking in Python. Exact routing and frontier analysis use a bounded cut scan before solving for feasible schedules.
+
+The pinned upstream tools report separate hop and fractional network-load bounds. The local report uses the fixed chunk count, whole-round capacities, and explicit local reduction work. [Upstream step bound](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/steps_bound.py) · [Upstream round bound](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/rounds_bound.py)
 
 ### Prove round and transfer tradeoffs
 

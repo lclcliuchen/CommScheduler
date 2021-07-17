@@ -1,0 +1,11 @@
+{
+  "format": "msccl.topology/v2",
+  "ranks": 2,
+  "links": [
+    {"source": 0, "target": 1, "capacity": 4, "cost": 3},
+    {"source": 1, "target": 0, "capacity": 4, "cost": 7}
+  ],
+  "capacity_groups": [
+    {"name": "fabric", "capacity": 1, "links": [[0, 1], [1, 0]]}
+  ]
+}

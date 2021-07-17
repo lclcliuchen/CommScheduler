@@ -16,6 +16,7 @@ from . import (
     Request,
     StockCollective,
     Topology,
+    certify_bounds,
     compile_hierarchical_plan,
     compile_pareto_frontier,
     compile_plan,
@@ -41,6 +42,7 @@ from . import (
     validate,
     validate_runtime_program,
 )
+from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .io import (
     export_csv,
@@ -53,6 +55,7 @@ from .io import (
 )
 from .isomorphism import DEFAULT_ISOMORPHISM_STATES
 from .message import DEFAULT_MESSAGE_WORK_ITEMS
+from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, replan_collective
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
 
@@ -132,6 +135,33 @@ def _transplant_topology(args):
     _write_json(args.output, plan_document(transplant_plan(plan, target, mapping)))
 
 
+def _replan_topology(args):
+    if args.schedule == args.topology == "-":
+        raise ValueError("only one input document can come from standard input")
+    result = replan_collective(
+        read_plan(_read(args.schedule)),
+        read_topology(_read(args.topology)),
+        allow_relabel=args.allow_relabel,
+        max_extra_transfers=args.max_extra_transfers,
+        max_rounds=args.max_rounds,
+        max_isomorphism_states=args.max_states,
+    )
+    document = plan_document(result.plan)
+    if args.details:
+        document = {
+            "plan": document,
+            "mode": result.mode,
+            "rank_mapping": result.rank_mapping,
+            "preserved_rounds": result.preserved_rounds,
+            "rerouted_transfers": result.rerouted_transfers,
+            "extra_transfers": result.extra_transfers,
+            "first_conflict": asdict(result.first_conflict)
+            if result.first_conflict
+            else None,
+        }
+    _write_json(args.output, document)
+
+
 def _named_request(args, topology):
     chunks = 1 if args.chunks is None else args.chunks
     if args.collective in _STOCK_NAMES:
@@ -174,7 +204,7 @@ def _plan_hierarchical(args):
     _write_json(args.output, plan_document(plan))
 
 
-def _frontier(args):
+def _analysis_request(args):
     if args.topology == args.spec == "-":
         raise ValueError("only one input document can come from standard input")
     topology = read_topology(_read(args.topology))
@@ -186,6 +216,26 @@ def _frontier(args):
                 "--chunks, --root, and --roots apply to built-in collectives"
             )
         request = read_custom_collective(_read(args.spec))
+    return topology, request
+
+
+def _bounds(args):
+    topology, request = _analysis_request(args)
+    result = certify_bounds(topology, request, max_work_items=args.max_work_items)
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.bounds/v2",
+            "rounds": result.rounds,
+            "network_steps": result.network_steps,
+            "transfer_cost": result.transfer_cost,
+            **asdict(result),
+        },
+    )
+
+
+def _frontier(args):
+    topology, request = _analysis_request(args)
     frontier = compile_pareto_frontier(
         topology, request, max_rounds=args.max_rounds, timeout_ms=args.timeout_ms
     )
@@ -504,6 +554,16 @@ def _runtime_query_arguments(parser):
     parser.add_argument("--topology", help="check required directed links")
 
 
+def _analysis_arguments(parser):
+    collective = parser.add_mutually_exclusive_group(required=True)
+    collective.add_argument("--collective", choices=_PLAN_NAMES)
+    collective.add_argument("--spec", help="v2 custom collective specification")
+    parser.add_argument("--topology", required=True, help="v2 topology JSON document")
+    parser.add_argument("--chunks", type=int, help="chunks per collective lane")
+    parser.add_argument("--root", type=int, help="rank for a single-root collective")
+    parser.add_argument("--roots", type=int, nargs="+", help="ordered multiroot lanes")
+
+
 def _parser():
     parser = argparse.ArgumentParser(
         prog="msccl", description="Compile and verify collective schedules offline"
@@ -544,6 +604,25 @@ def _parser():
             "--max-states", type=int, default=DEFAULT_ISOMORPHISM_STATES
         )
         _output_argument(command)
+
+    replan = subcommands.add_parser(
+        "replan", help="repair a plan for changed links and capacity limits"
+    )
+    replan.add_argument("schedule")
+    replan.add_argument("topology")
+    replan.add_argument("--allow-relabel", action="store_true")
+    replan.add_argument(
+        "--max-extra-transfers", type=int, default=DEFAULT_MAX_EXTRA_TRANSFERS
+    )
+    replan.add_argument("--max-states", type=int, default=DEFAULT_ISOMORPHISM_STATES)
+    replan.add_argument("--max-rounds", type=int)
+    replan.add_argument(
+        "--details",
+        action="store_true",
+        help="include the repaired plan and diagnostics",
+    )
+    replan.set_defaults(handler=_replan_topology)
+    _output_argument(replan)
 
     plan = subcommands.add_parser(
         "plan", help="compile a collective against a topology"
@@ -594,21 +673,18 @@ def _parser():
     hierarchical.set_defaults(handler=_plan_hierarchical)
     _output_argument(hierarchical)
 
+    bounds = subcommands.add_parser(
+        "bounds", help="certify topology and cut lower bounds"
+    )
+    _analysis_arguments(bounds)
+    bounds.add_argument("--max-work-items", type=int, default=DEFAULT_BOUND_WORK_ITEMS)
+    bounds.set_defaults(handler=_bounds)
+    _output_argument(bounds)
+
     frontier = subcommands.add_parser(
         "frontier", help="prove round and transfer tradeoffs"
     )
-    collective = frontier.add_mutually_exclusive_group(required=True)
-    collective.add_argument("--collective", choices=_PLAN_NAMES)
-    collective.add_argument("--spec", help="v2 custom collective specification")
-    frontier.add_argument("--topology", required=True, help="v2 topology JSON document")
-    frontier.add_argument("--chunks", type=int, help="chunks for a built-in collective")
-    frontier.add_argument("--root", type=int, help="rank for a single-root collective")
-    frontier.add_argument(
-        "--roots",
-        type=int,
-        nargs="+",
-        help="ordered lane roots for a multiroot collective",
-    )
+    _analysis_arguments(frontier)
     frontier.add_argument("--max-rounds", type=int, required=True)
     frontier.add_argument("--timeout-ms", type=int, required=True)
     frontier.set_defaults(handler=_frontier)

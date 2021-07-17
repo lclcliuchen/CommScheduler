@@ -131,7 +131,8 @@ def compile_pareto_frontier(
     points = []
     proven = 0
     try:
-        lower, _ = exact._round_bounds(topology, goals, deadline=deadline)
+        path_lower, _, cut = exact._bounds_for_search(topology, goals, layout, deadline)
+        lower = max(path_lower, cut.rounds if cut is not None else 0)
         proven = min(lower - 1, max_rounds)
         if lower > max_rounds:
             return ParetoFrontier((), max_rounds, max_rounds, "round-bound")
@@ -145,6 +146,8 @@ def compile_pareto_frontier(
         limit = min(horizon, exact._MAX_MODEL_TERMS // terms)
         if lower <= limit:
             floor = _transfer_floor(topology, goals, deadline)
+            if cut is not None:
+                floor = max(floor, cut.transfers)
             encoding = exact._Encoding(topology, goals, payloads, deadline)
             problem = (topology, request, layout)
             for rounds in range(lower, limit + 1):
