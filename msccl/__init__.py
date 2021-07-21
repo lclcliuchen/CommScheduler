@@ -30,6 +30,14 @@ from .catalog import (
 from .check import PlanStats, simulate, validate
 from .collectives import StockCollective, stock_request
 from .composition import compose_plans
+from .distributed import (
+    DistributedAlltoall,
+    DistributedRoute,
+    compile_distributed_alltoall,
+    distributed_alltoall_document,
+    read_distributed_alltoall,
+    validate_distributed_alltoall,
+)
 from .frontier import ParetoFrontier, ParetoPoint, compile_pareto_frontier
 from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
 from .isomorphism import (
@@ -85,6 +93,8 @@ __all__ = (
     "CustomRequest",
     "CutBound",
     "DType",
+    "DistributedAlltoall",
+    "DistributedRoute",
     "ImportedNvidiaTopology",
     "InputValue",
     "Link",
@@ -116,11 +126,13 @@ __all__ = (
     "TopologyMatch",
     "Transfer",
     "certify_bounds",
+    "compile_distributed_alltoall",
     "compile_hierarchical_plan",
     "compile_pareto_frontier",
     "compile_plan",
     "compile_program",
     "compose_plans",
+    "distributed_alltoall_document",
     "expand_plan_instances",
     "export_msccl_xml",
     "find_topology_isomorphism",
@@ -130,6 +142,7 @@ __all__ = (
     "padded_layout_document",
     "parse_nvidia_smi_topology",
     "program_document",
+    "read_distributed_alltoall",
     "read_hierarchy",
     "read_msccl_xml",
     "read_padded_layout",
@@ -145,5 +158,6 @@ __all__ = (
     "unpack_padded_outputs",
     "validate",
     "validate_bounds",
+    "validate_distributed_alltoall",
     "validate_runtime_program",
 )

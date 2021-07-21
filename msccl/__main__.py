@@ -17,11 +17,13 @@ from . import (
     StockCollective,
     Topology,
     certify_bounds,
+    compile_distributed_alltoall,
     compile_hierarchical_plan,
     compile_pareto_frontier,
     compile_plan,
     compile_program,
     compose_plans,
+    distributed_alltoall_document,
     expand_plan_instances,
     export_msccl_xml,
     find_topology_isomorphism,
@@ -29,6 +31,7 @@ from . import (
     pad_custom_plan,
     padded_layout_document,
     parse_nvidia_smi_topology,
+    read_distributed_alltoall,
     read_hierarchy,
     read_msccl_xml,
     read_padded_layout,
@@ -44,6 +47,7 @@ from . import (
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
+from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
 from .io import (
     export_csv,
     export_dot,
@@ -145,6 +149,8 @@ def _replan_topology(args):
         max_extra_transfers=args.max_extra_transfers,
         max_rounds=args.max_rounds,
         max_isomorphism_states=args.max_states,
+        exact_suffix=args.exact_suffix,
+        timeout_ms=args.timeout_ms,
     )
     document = plan_document(result.plan)
     if args.details:
@@ -159,6 +165,8 @@ def _replan_topology(args):
             if result.first_conflict
             else None,
         }
+        if result.optimality is not None:
+            document["optimality"] = asdict(result.optimality)
     _write_json(args.output, document)
 
 
@@ -202,6 +210,43 @@ def _plan_hierarchical(args):
         topology, Request(args.collective, args.chunks), groups, fallback=args.fallback
     )
     _write_json(args.output, plan_document(plan))
+
+
+def _plan_distributed(args):
+    if (args.topology, args.hierarchy, args.local_template).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    topology = read_topology(_read(args.topology))
+    hosts = read_hierarchy(_read(args.hierarchy))
+    template = read_plan(_read(args.local_template)) if args.local_template else None
+    result = compile_distributed_alltoall(
+        topology,
+        hosts,
+        chunks=args.chunks,
+        local_template=template,
+        mode=args.mode,
+        allow_relay=args.allow_relay,
+        max_work_items=args.max_work_items,
+    )
+    document = (
+        distributed_alltoall_document(result)
+        if args.format == "witness"
+        else plan_document(result.plan)
+    )
+    _write_json(args.output, document)
+
+
+def _check_distributed(args):
+    result = read_distributed_alltoall(
+        _read(args.witness), max_work_items=args.max_work_items
+    )
+    _write_json(
+        args.output,
+        {
+            "mode": result.mode,
+            "routes": len(result.routes),
+            "schedule": asdict(validate(result.plan)),
+        },
+    )
 
 
 def _analysis_request(args):
@@ -617,6 +662,14 @@ def _parser():
     replan.add_argument("--max-states", type=int, default=DEFAULT_ISOMORPHISM_STATES)
     replan.add_argument("--max-rounds", type=int)
     replan.add_argument(
+        "--exact-suffix",
+        action="store_true",
+        help="keep the executable prefix and prove a minimum-transfer copy suffix",
+    )
+    replan.add_argument(
+        "--timeout-ms", type=int, help="time limit for --exact-suffix (default: 10000)"
+    )
+    replan.add_argument(
         "--details",
         action="store_true",
         help="include the repaired plan and diagnostics",
@@ -672,6 +725,42 @@ def _parser():
     )
     hierarchical.set_defaults(handler=_plan_hierarchical)
     _output_argument(hierarchical)
+
+    distributed = subcommands.add_parser(
+        "plan-distributed-alltoall", help="stitch local AllToAll across directed hosts"
+    )
+    distributed.add_argument(
+        "--topology", required=True, help="v2 topology JSON document"
+    )
+    distributed.add_argument(
+        "--hierarchy", required=True, help="v2 host partition JSON document"
+    )
+    distributed.add_argument("--chunks", type=int, default=1)
+    distributed.add_argument(
+        "--local-template", help="local AllToAll schedule to reuse on each host"
+    )
+    distributed.add_argument(
+        "--mode", choices=("pipelined", "staged"), default="pipelined"
+    )
+    distributed.add_argument(
+        "--allow-relay",
+        action="store_true",
+        help="permit intermediate hosts when a direct host route is missing",
+    )
+    distributed.add_argument(
+        "--format", choices=("schedule", "witness"), default="schedule"
+    )
+    distributed.set_defaults(handler=_plan_distributed)
+    distributed_check = subcommands.add_parser(
+        "check-distributed", help="validate a distributed AllToAll witness"
+    )
+    distributed_check.add_argument("witness")
+    distributed_check.set_defaults(handler=_check_distributed)
+    for command in (distributed, distributed_check):
+        command.add_argument(
+            "--max-work-items", type=int, default=DEFAULT_DISTRIBUTED_WORK_ITEMS
+        )
+        _output_argument(command)
 
     bounds = subcommands.add_parser(
         "bounds", help="certify topology and cut lower bounds"

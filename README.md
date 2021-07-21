@@ -79,6 +79,19 @@ destination. Use `--details` to include the first conflict, preserved rounds,
 and transfer counts. Use `--allow-relabel` when the physical change is a rank
 renumbering and apply the verified rank mapping to the caller's buffers.
 
+Use `--exact-suffix` with the optional `.[exact]` solver dependency to prove
+the fewest remaining transfers for a copy-only collective, then the fewest
+suffix rounds among those schedules. It fixes the same longest executable
+prefix and can use the copy slots that prefix actually produced. The suffix
+can choose new routes and result slots while preserving output provenance.
+
+`--max-rounds` bounds the whole plan and `--max-extra-transfers` bounds
+traffic above the previous suffix. `--timeout-ms` defaults to 10,000.
+`--details` includes the proved counts and the prefix-produced slots used by
+the new suffix or exposed in its results. Infeasible budgets, solver limits,
+and unfinished searches return errors. Output sums use the default repair
+mode, which retains their original operands and order.
+
 ## Compare routing strategies
 
 ```sh
@@ -222,6 +235,20 @@ msccl plan-hierarchical alltoall --chunks 2 \
   --hierarchy examples/hierarchy-two-groups.json --fallback error -o exchange.json
 msccl check exchange.json
 ```
+
+### Compose AllToAll across hosts
+
+```sh
+msccl plan-distributed-alltoall --topology examples/distributed-two-rail-topology.json \
+  --hierarchy examples/hierarchy-two-groups.json --format witness -o exchange.json
+msccl check-distributed exchange.json
+```
+
+The distributed planner first builds a local AllToAll for each host. Supply `--local-template` to reuse a verified AllToAll schedule across equally sized hosts, with local rank IDs mapped in ascending physical-rank order. The planner keeps each used template route and its earliest send rounds. For inter-host traffic it evaluates actual egress and ingress gateways, schedules a directed fabric transfer, and distributes the payload within the receiving host. Several gateway links can carry different lanes. Link limits and shared capacity groups apply to the combined schedule, including groups that cover both local and fabric links.
+
+`--mode pipelined` places each dependency as soon as its route and shared resources permit. `--mode staged` uses the same routes and orders local transfers and egress before fabric sends, then ingress. The two-rail example schedules 16 transfers in six pipelined rounds or seven staged rounds. `--allow-relay` permits a directed path through intermediate hosts for a pair without a direct host route. The default schedule output works with `check`, `simulate`, and XML export. Witness output additionally records each off-diagonal lane's rank path and transmission rounds. `check-distributed` reconstructs the paths from the plan, checks every capacity and output origin, and verifies the phase boundaries for staged schedules.
+
+Use `compile_distributed_alltoall(topology, groups, chunks=1)` and `validate_distributed_alltoall(result)` in Python. Synthesis is bounded by `--max-work-items` and picks routes heuristically. Use exact planning for a minimum-round proof on a small topology. [Pinned upstream direct distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/greedy_alltoall.py) · [Pinned upstream relay distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/alltoall_subproblem.py)
 
 ## Author a schedule
 
