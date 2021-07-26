@@ -7,6 +7,8 @@ from dataclasses import dataclass, field, replace
 from itertools import islice, pairwise
 
 from .check import validate
+from .distributed_exact import _solve_routes
+from .exact import DEFAULT_EXACT_TIMEOUT_MS, _budget_ms, _exact_deadline, _ExactUnproved
 from .hierarchy import HIERARCHY_FORMAT, RankGroup, _partition, _path, read_hierarchy
 from .io import _array, _record, plan_document, read_plan
 from .model import (
@@ -49,17 +51,25 @@ class DistributedAlltoall:
 
 
 class _Work:
-    def __init__(self, maximum):
+    def __init__(self, maximum, *, deadline=None):
         _integer(maximum, "distributed work item budget", 1)
         self.maximum = maximum
         self.remaining = maximum
+        self.deadline = deadline
 
     def use(self, count):
         self.remaining -= count
         if self.remaining < 0:
-            raise ValueError(
+            message = (
                 f"distributed synthesis exceeds its {self.maximum} work item budget"
             )
+            if self.deadline is not None:
+                raise _ExactUnproved(
+                    "work-limit", f"{message}; minimum remains unproved"
+                )
+            raise ValueError(message)
+        if self.deadline is not None:
+            _budget_ms(self.deadline)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,8 +95,8 @@ class _Delivery:
 
 
 def _options(mode, allow_relay):
-    if mode not in ("pipelined", "staged"):
-        raise ValueError("distributed mode must be 'pipelined' or 'staged'")
+    if mode not in ("pipelined", "staged", "exact"):
+        raise ValueError("distributed mode must be 'pipelined', 'staged', or 'exact'")
     if type(allow_relay) is not bool:
         raise ValueError("allow_relay must be a boolean")
 
@@ -327,6 +337,70 @@ def _staged(topology, request, local, remote, work):
     return builder
 
 
+def _pipelined(topology, request, local, pairs, work):
+    builder = _Builder(topology, request)
+    for job in local:
+        _start(builder, job, request.chunks)
+        _place(builder, job, 0, len(job.route.peers) - 1, 0, work)
+    ordered = sorted(
+        pairs, key=lambda item: (-min(len(path.peers) for path in item[2]), item[:2])
+    )
+    costs = {(link.source, link.target): link.cost for link in topology.links}
+    remote = []
+    for source, target, choices in ordered:
+        priorities = tuple(
+            (
+                len(path.peers),
+                sum(costs[edge] for edge in pairwise(path.peers)),
+                path.peers,
+            )
+            for path in choices
+        )
+        for lane in range(request.chunks):
+            _, route = min(
+                zip(priorities, choices, strict=True),
+                key=lambda entry: (_finish(builder, entry[1], work), entry[0]),
+            )
+            job = _Delivery(source, target, lane, route)
+            _start(builder, job, request.chunks)
+            _place(builder, job, 0, len(route.peers) - 1, 0, work)
+            remote.append(job)
+    return builder, remote
+
+
+def _place_exact(topology, request, local, pairs, maximum, deadline, work):
+    layouts = [(job.source, job.target, job.lane, (job.route,)) for job in local]
+    for source, target, choices in pairs:
+        work.use(request.chunks)
+        layouts.extend(
+            (source, target, lane, choices) for lane in range(request.chunks)
+        )
+    rounds, selected = _solve_routes(
+        topology, tuple(row[3] for row in layouts), maximum, deadline, work
+    )
+    builder = _Builder(topology, request)
+    deliveries = []
+    for (source, target, lane, choices), (index, placements) in zip(
+        layouts, selected, strict=True
+    ):
+        job = _Delivery(source, target, lane, choices[index])
+        _start(builder, job, request.chunks)
+        for peer, step in zip(job.route.peers[1:], placements, strict=True):
+            work.use(1)
+            job.value = builder.transfer(
+                replace(job.value, ready=max(job.value.ready, step)), peer
+            )
+            if job.value.ready != step + 1:
+                raise RuntimeError(
+                    "exact distributed placement exceeded a capacity constraint"
+                )
+            job.rounds.append(step)
+        deliveries.append(job)
+    if len(builder.rounds) != rounds:
+        raise RuntimeError("exact distributed schedule contradicted the proven horizon")
+    return builder, tuple(deliveries)
+
+
 def compile_distributed_alltoall(
     topology: Topology,
     groups: Iterable[RankGroup],
@@ -336,13 +410,25 @@ def compile_distributed_alltoall(
     mode: str = "pipelined",
     allow_relay: bool = False,
     max_work_items: int = DEFAULT_DISTRIBUTED_WORK_ITEMS,
+    max_rounds: int | None = None,
+    timeout_ms: int | None = None,
 ) -> DistributedAlltoall:
-    """Compose local schedules with gateway paths and validate every delivery."""
+    """Compose and validate gateway paths with optional exact round placement."""
     _options(mode, allow_relay)
     if not isinstance(topology, Topology):
         raise TypeError("distributed AllToAll requires a Topology")
+    deadline = None
+    if mode == "exact":
+        if max_rounds is None:
+            raise ValueError("exact distributed planning requires max_rounds")
+        _integer(max_rounds, "max_rounds", 0)
+        deadline = _exact_deadline(
+            DEFAULT_EXACT_TIMEOUT_MS if timeout_ms is None else timeout_ms
+        )
+    elif max_rounds is not None or timeout_ms is not None:
+        raise ValueError("max_rounds and timeout_ms require exact distributed planning")
     request = Request(Collective.ALLTOALL, chunks)
-    work = _Work(max_work_items)
+    work = _Work(max_work_items, deadline=deadline)
     _shape_limit(topology, request, work)
     hosts = tuple(islice(groups, topology.ranks + 1))
     if len(hosts) > topology.ranks:
@@ -358,46 +444,24 @@ def compile_distributed_alltoall(
         else:
             cross_links.setdefault(pair, []).append(link)
     work.use(topology.ranks * len(topology.links))
-    builder = _Builder(topology, request)
     local = tuple(
         _local_deliveries(topology, hosts, local_links, request, local_template, work)
     )
-    for job in local:
-        _start(builder, job, chunks)
-        _place(builder, job, 0, len(job.route.peers) - 1, 0, work)
     pairs = _route_choices(
         topology, owners, cross_links, local_links, allow_relay, work
     )
-    ordered = sorted(
-        pairs, key=lambda item: (-min(len(path.peers) for path in item[2]), item[:2])
-    )
-    costs = {(link.source, link.target): link.cost for link in topology.links}
-    remote = []
-    for source, target, choices in ordered:
-        priorities = tuple(
-            (
-                len(path.peers),
-                sum(costs[edge] for edge in pairwise(path.peers)),
-                path.peers,
-            )
-            for path in choices
+    if mode == "exact":
+        builder, jobs = _place_exact(
+            topology, request, local, pairs, max_rounds, deadline, work
         )
-        for lane in range(chunks):
-            _, route = min(
-                zip(priorities, choices, strict=True),
-                key=lambda entry: (_finish(builder, entry[1], work), entry[0]),
-            )
-            job = _Delivery(source, target, lane, route)
-            _start(builder, job, chunks)
-            _place(builder, job, 0, len(route.peers) - 1, 0, work)
-            remote.append(job)
-    if mode == "staged":
-        builder = _staged(topology, request, local, remote, work)
+    else:
+        builder, remote = _pipelined(topology, request, local, pairs, work)
+        if mode == "staged":
+            builder = _staged(topology, request, local, remote, work)
+        jobs = (*local, *remote)
 
     outputs = [list(range(topology.ranks * chunks)) for _ in range(topology.ranks)]
-    deliveries = sorted(
-        (*local, *remote), key=lambda job: (job.source, job.target, job.lane)
-    )
+    deliveries = sorted(jobs, key=lambda job: (job.source, job.target, job.lane))
     for job in deliveries:
         outputs[job.target][job.source * chunks + job.lane] = job.value.slot.index
     plan = Plan(topology, request, builder.rounds, outputs)

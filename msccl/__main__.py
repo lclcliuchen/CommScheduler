@@ -226,6 +226,8 @@ def _plan_distributed(args):
         mode=args.mode,
         allow_relay=args.allow_relay,
         max_work_items=args.max_work_items,
+        max_rounds=args.max_rounds,
+        timeout_ms=args.timeout_ms,
     )
     document = (
         distributed_alltoall_document(result)
@@ -664,7 +666,7 @@ def _parser():
     replan.add_argument(
         "--exact-suffix",
         action="store_true",
-        help="keep the executable prefix and prove a minimum-transfer copy suffix",
+        help="keep the executable prefix and prove a minimum-transfer suffix with ordered reductions",
     )
     replan.add_argument(
         "--timeout-ms", type=int, help="time limit for --exact-suffix (default: 10000)"
@@ -740,7 +742,17 @@ def _parser():
         "--local-template", help="local AllToAll schedule to reuse on each host"
     )
     distributed.add_argument(
-        "--mode", choices=("pipelined", "staged"), default="pipelined"
+        "--mode", choices=("pipelined", "staged", "exact"), default="pipelined"
+    )
+    distributed.add_argument(
+        "--max-rounds",
+        type=int,
+        help="required horizon limit for exact distributed placement",
+    )
+    distributed.add_argument(
+        "--timeout-ms",
+        type=int,
+        help="exact distributed search time budget (default: 10000 ms)",
     )
     distributed.add_argument(
         "--allow-relay",

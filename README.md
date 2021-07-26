@@ -80,17 +80,18 @@ and transfer counts. Use `--allow-relabel` when the physical change is a rank
 renumbering and apply the verified rank mapping to the caller's buffers.
 
 Use `--exact-suffix` with the optional `.[exact]` solver dependency to prove
-the fewest remaining transfers for a copy-only collective, then the fewest
-suffix rounds among those schedules. It fixes the same longest executable
-prefix and can use the copy slots that prefix actually produced. The suffix
-can choose new routes and result slots while preserving output provenance.
+the fewest remaining transfers, then the fewest suffix rounds among those
+schedules. It retains the same longest executable prefix and can use its
+resident copies and partial sums. For reductions, the search preserves each
+original output's ordered expression, including grouping and operand order.
+It can relocate a reduction or route its result to new slots.
 
 `--max-rounds` bounds the whole plan and `--max-extra-transfers` bounds
 traffic above the previous suffix. `--timeout-ms` defaults to 10,000.
 `--details` includes the proved counts and the prefix-produced slots used by
-the new suffix or exposed in its results. Infeasible budgets, solver limits,
-and unfinished searches return errors. Output sums use the default repair
-mode, which retains their original operands and order.
+the new suffix or exposed in its results. The proof covers schedules built
+from the original output expressions. Infeasible budgets, solver limits,
+and unfinished searches return errors.
 
 ## Compare routing strategies
 
@@ -248,7 +249,21 @@ The distributed planner first builds a local AllToAll for each host. Supply `--l
 
 `--mode pipelined` places each dependency as soon as its route and shared resources permit. `--mode staged` uses the same routes and orders local transfers and egress before fabric sends, then ingress. The two-rail example schedules 16 transfers in six pipelined rounds or seven staged rounds. `--allow-relay` permits a directed path through intermediate hosts for a pair without a direct host route. The default schedule output works with `check`, `simulate`, and XML export. Witness output additionally records each off-diagonal lane's rank path and transmission rounds. `check-distributed` reconstructs the paths from the plan, checks every capacity and output origin, and verifies the phase boundaries for staged schedules.
 
-Use `compile_distributed_alltoall(topology, groups, chunks=1)` and `validate_distributed_alltoall(result)` in Python. Synthesis is bounded by `--max-work-items` and picks routes heuristically. Use exact planning for a minimum-round proof on a small topology. [Pinned upstream direct distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/greedy_alltoall.py) · [Pinned upstream relay distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/alltoall_subproblem.py)
+Use `compile_distributed_alltoall(topology, groups, chunks=1)` and `validate_distributed_alltoall(result)` in Python. `--max-work-items` bounds the work of each synthesis mode. [Pinned upstream direct distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/greedy_alltoall.py) · [Pinned upstream relay distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/alltoall_subproblem.py)
+
+#### Prove the minimum for the available gateway routes
+
+```sh
+python -m pip install '.[exact]'
+msccl plan-distributed-alltoall --topology examples/distributed-two-rail-topology.json \
+  --hierarchy examples/hierarchy-two-groups.json --mode exact --max-rounds 6 \
+  --format witness -o exact-exchange.json
+msccl check-distributed exact-exchange.json
+```
+
+The two-rail example completes in five rounds with 16 transfers. The exact mode chooses one candidate route per lane and schedules each hop under directed and shared capacities. Its search covers the reusable local paths with their earliest send rounds, the candidate paths through each eligible gateway link, and the relay fallback if enabled. The minimum applies to this finite route set. The objective is round count. Different solver versions may choose different routes with the same minimum.
+
+Set `--max-rounds` to bound the exact search. `--timeout-ms` defaults to 10,000 milliseconds, and the work budget covers route and model preparation. A horizon ruled out by the constraints, an incomplete solver result, and a resource limit have distinct diagnostics. `check-distributed` independently verifies the selected schedule. Rerun synthesis with the same topology, hierarchy, template, and bounds to reproduce the optimization proof. Python accepts `mode="exact"`, `max_rounds=6`, and optional `timeout_ms` on `compile_distributed_alltoall`.
 
 ## Author a schedule
 

@@ -13,9 +13,10 @@ from .isomorphism import (
     find_topology_isomorphism,
     transplant_plan,
 )
-from .model import CustomRequest, Plan, Topology, Transfer, _integer
+from .model import Collective, CustomRequest, Plan, Topology, Transfer, _integer
 from .planner import _Builder, _Routes, _Value
 from .replan_exact import ReplanProof, _optimize_copy_suffix
+from .replan_ordered import _optimize_ordered_suffix
 
 DEFAULT_MAX_EXTRA_TRANSFERS = 65_536
 
@@ -120,6 +121,17 @@ def _unreachable_output(source, target):
         "output-unreachable",
         f"original input rank {source} cannot reach required output rank {target}",
         edge=(source, target),
+    )
+
+
+def _has_sum_outputs(request, ranks):
+    if isinstance(request, CustomRequest):
+        return any(
+            len(sources) > 1 for row in request.output_sources for sources in row
+        )
+    return ranks > 1 and request.collective in (
+        Collective.ALLREDUCE,
+        Collective.REDUCE_SCATTER,
     )
 
 
@@ -280,8 +292,9 @@ def replan_collective(
     the new capacity limits. Original phases are lower bounds on their work.
 
     With `exact_suffix`, keep the same executable prefix and search from its
-    resident copies for a minimum-transfer suffix, breaking ties by rounds.
-    This mode supports copy-only outputs and can assign new suffix slots.
+    resident values for a minimum-transfer suffix, breaking ties by rounds.
+    It preserves each output's original ordered reduction expression and
+    can assign new suffix slots.
     """
     if not isinstance(plan, Plan) or not isinstance(target, Topology):
         raise ValueError("replanning requires a Plan and a replacement Topology")
@@ -340,8 +353,13 @@ def replan_collective(
             for row in plan.rounds[prefix:]
             for operation in row
         )
+        optimize = (
+            _optimize_ordered_suffix
+            if _has_sum_outputs(plan.request, ranks)
+            else _optimize_copy_suffix
+        )
         try:
-            result, proof = _optimize_copy_suffix(
+            result, proof = optimize(
                 plan,
                 target,
                 prefix,

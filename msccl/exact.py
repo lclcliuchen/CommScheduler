@@ -189,7 +189,9 @@ def _reduction_inputs(payloads, index):
 
 
 class _Encoding:
-    def __init__(self, topology, goals, payloads, deadline):
+    def __init__(
+        self, topology, goals, payloads, deadline, *, initial=None, recipes=None
+    ):
         try:
             import z3
         except ImportError as error:
@@ -210,7 +212,9 @@ class _Encoding:
             for payload in sorted(goals)
             for rank in sorted(goals[payload])
         )
-        self.recipes = _reduction_inputs(payloads, self.index)
+        self.recipes = (
+            _reduction_inputs(payloads, self.index) if recipes is None else recipes
+        )
         self.incoming = [[] for _ in range(topology.ranks)]
         edge_index = {}
         for index, link in enumerate(self.links):
@@ -226,7 +230,10 @@ class _Encoding:
             tuple(
                 tuple(
                     z3.BoolVal(
-                        len(payload) == 1 and rank == payload[0].rank, ctx=self.context
+                        initial(payload, rank)
+                        if initial is not None
+                        else len(payload) == 1 and rank == payload[0].rank,
+                        ctx=self.context,
                     )
                     for rank in range(topology.ranks)
                 )

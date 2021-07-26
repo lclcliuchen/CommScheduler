@@ -15,7 +15,7 @@ from .exact import (
     _output_origins,
     _payloads_and_terms,
 )
-from .model import Plan, Slot, Transfer
+from .model import Plan, Reduce, Slot, Transfer
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,13 +31,12 @@ class _SeededEncoding(_Encoding):
     """Use actual resident copies instead of a schedule's initial rank layout."""
 
     def __init__(self, topology, goals, payloads, deadline, copies):
-        super().__init__(topology, goals, payloads, deadline)
-        self.available[0] = tuple(
-            tuple(
-                self.z3.BoolVal((payload[0], rank) in copies, ctx=self.context)
-                for rank in range(topology.ranks)
-            )
-            for payload in self.payloads
+        super().__init__(
+            topology,
+            goals,
+            payloads,
+            deadline,
+            initial=lambda payload, rank: (payload, rank) in copies,
         )
 
 
@@ -59,7 +58,7 @@ def _find_copies(plan, layout, prefix, deadline):
     for slot, origin in sorted(origins.items()):
         # Verified copies of the same singleton may alias in a result. The
         # lowest actual resident slot is a deterministic representative.
-        stored.setdefault((origin, slot.rank), slot)
+        stored.setdefault(((origin,), slot.rank), slot)
     return stored, next_slots
 
 
@@ -77,7 +76,7 @@ def _lower_bounds(topology, goals, stored, deadline):
     sends = earliest = 0
     for payload, ranks in goals.items():
         _budget_ms(deadline)
-        outgoing[-1] = ready[payload[0]]
+        outgoing[-1] = ready[payload]
         paths = _distances(topology.ranks, outgoing)
         longest = max(paths[rank] - 1 for rank in ranks)
         sends += max(len(ranks), longest)
@@ -162,23 +161,28 @@ def _materialize(
         for publications in encoding._needed_publications(model, suffix_rounds):
             step = []
             incoming = {}
-            for (payload, rank), ((source, sender),) in publications:
+            for (payload, rank), sources in publications:
                 slot = Slot(rank, next_slots[rank])
                 next_slots[rank] += 1
-                sender_slot = stored[encoding.payloads[source][0], sender]
-                if sender_slot in prior_targets:
-                    used.add(sender_slot)
-                step.append(Transfer(sender_slot, slot))
-                incoming[encoding.payloads[payload][0], rank] = slot
+                operands = tuple(
+                    stored[encoding.payloads[source], sender]
+                    for source, sender in sources
+                )
+                used.update(prior_targets.intersection(operands))
+                if len(operands) == 1:
+                    step.append(Transfer(operands[0], slot))
+                    suffix_sends += 1
+                else:
+                    step.append(Reduce(operands, slot))
+                incoming[encoding.payloads[payload], rank] = slot
             stored.update(incoming)
             rounds.append(tuple(step))
-            suffix_sends += len(step)
     if suffix_sends != transfers:
-        raise RuntimeError("minimum copy witness changed its proved transfer count")
+        raise RuntimeError("exact suffix witness changed its proved transfer count")
 
     outputs = []
     for rank, row in enumerate(layout):
-        slots = tuple(stored[payload[0], rank] for payload in row)
+        slots = tuple(stored[payload, rank] for payload in row)
         used.update(slot for slot in slots if slot in prior_targets)
         outputs.append(tuple(slot.index for slot in slots))
     result = Plan(target, plan.request, tuple(rounds), tuple(outputs))
@@ -198,7 +202,7 @@ def _optimize_copy_suffix(plan, target, prefix, *, transfer_cap, max_rounds, dea
     goals = defaultdict(set)
     for rank, row in enumerate(layout):
         for payload in row:
-            if (payload[0], rank) not in stored:
+            if (payload, rank) not in stored:
                 goals[payload].add(rank)
     if not goals:
         return _materialize(
@@ -218,7 +222,7 @@ def _optimize_copy_suffix(plan, target, prefix, *, transfer_cap, max_rounds, dea
     # An optimal copy schedule needs at most one delivery of a payload to a
     # previously unoccupied rank. Any such schedule can serialize its sends
     # in that many rounds, so the finite horizon is complete for this cap.
-    maximum = sum(target.ranks - known[payload[0]] for payload in goals)
+    maximum = sum(target.ranks - known[payload] for payload in goals)
     transfers = min(transfer_cap, maximum)
     horizon = transfers if max_rounds is None else min(transfers, max_rounds - prefix)
     if horizon <= 0:

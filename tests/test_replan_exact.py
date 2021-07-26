@@ -138,20 +138,6 @@ class ExactReplanValidationTests(unittest.TestCase):
         self.assertEqual((proof.suffix_transfers, proof.suffix_rounds), (0, 0))
         self.assertEqual(proof.used_prefix_slots, (Slot(1, 0),))
 
-    def test_reduction_outputs_use_order_preserving_default_repair(self):
-        source = Topology.preset("complete", 3)
-        target = replace(
-            source,
-            links=tuple(
-                link for link in source.links if (link.source, link.target) != (0, 1)
-            ),
-        )
-        original = compile_plan(source, Request("allreduce", 1))
-        with self.assertRaises(ReplanFailure) as error:
-            replan_collective(original, target, exact_suffix=True)
-        self.assertEqual(error.exception.reason, "exact-suffix-unsupported")
-        self.assertEqual(replan_collective(original, target).mode, "repaired")
-
 
 @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
 class ExactReplanTests(unittest.TestCase):
