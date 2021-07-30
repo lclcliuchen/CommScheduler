@@ -12,6 +12,7 @@ from types import MappingProxyType
 
 from .io import _array, _record, read_custom_collective
 from .model import CustomRequest, Topology, _integer
+from .runtime_protocol import RuntimeProtocol, _runtime_protocol, _single_grid_upper
 from .runtime_reader import (
     MAX_XML_BYTES,
     RuntimeProgram,
@@ -61,6 +62,7 @@ class CatalogQuery:
     inplace: bool = False
     request: CustomRequest | None = None
     topology: Topology | None = None
+    protocol: RuntimeProtocol | str | None = None
 
     def __post_init__(self):
         if not isinstance(self.collective, str):
@@ -74,6 +76,8 @@ class CatalogQuery:
         _scalar_width(self.element_bytes)
         if type(self.inplace) is not bool:
             raise ValueError("inplace must be a Boolean")
+        if self.protocol is not None:
+            object.__setattr__(self, "protocol", _runtime_protocol(self.protocol))
         if self.message_bytes > _MAX_MESSAGE_BYTES:
             raise ValueError("message bytes exceed the signed runtime size range")
         if collective == "custom":
@@ -160,7 +164,10 @@ class CatalogEntry:
         _scalar_width(element_bytes)
         stats = self.program.stats
         stride = lcm(_multiplier(stats.collective, stats.ranks), stats.chunks_per_loop)
-        return _first_multiple(self.min_bytes, self.max_bytes, stride * element_bytes)
+        upper = _single_grid_upper(
+            stats.protocol, stats.chunks_per_loop, self.max_bytes
+        )
+        return _first_multiple(self.min_bytes, upper, stride * element_bytes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,14 +191,22 @@ def _check_conflicts(entries):
         peers = families.setdefault((*_family(entry), entry.priority), [])
         here = entry.program.stats
         for peer in peers:
+            there = peer.program.stats
             every = lcm(
                 _multiplier(here.collective, here.ranks),
                 here.chunks_per_loop,
-                peer.program.stats.chunks_per_loop,
+                there.chunks_per_loop,
             )
             first = _first_multiple(
                 max(entry.min_bytes, peer.min_bytes),
-                min(entry.max_bytes, peer.max_bytes),
+                min(
+                    _single_grid_upper(
+                        here.protocol, here.chunks_per_loop, entry.max_bytes
+                    ),
+                    _single_grid_upper(
+                        there.protocol, there.chunks_per_loop, peer.max_bytes
+                    ),
+                ),
                 every,
             )
             if first is not None:
@@ -211,10 +226,16 @@ def _incompatibilities(entry, query):
         reasons.append("rank count differs")
     if program.inplace != query.inplace:
         reasons.append("buffer layout differs")
+    if query.protocol is not None and program.protocol is not query.protocol:
+        reasons.append("runtime protocol differs")
     if entry.request != query.request:
         reasons.append("custom provenance contract differs")
     if not entry.min_bytes <= query.message_bytes < entry.max_bytes:
         reasons.append("message bytes are outside the half-open window")
+    elif query.message_bytes >= _single_grid_upper(
+        program.protocol, program.chunks_per_loop, entry.max_bytes
+    ):
+        reasons.append("message exceeds the protocol's single-grid payload limit")
     if query.total_elements % program.chunks_per_loop:
         reasons.append("total elements do not divide evenly into loop chunks")
     if query.topology is not None:

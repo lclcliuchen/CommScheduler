@@ -10,6 +10,7 @@ from xml.etree import ElementTree as XML
 
 from .check import validate
 from .model import Collective, CustomRequest, Plan, Reduce, Slot, Transfer
+from .runtime_protocol import RuntimeProtocol, _runtime_protocol, _single_grid_upper
 from .runtime_reader import read_msccl_xml, validate_runtime_program
 
 DEFAULT_XML_MAX_BYTES = 128 * 1024 * 1024
@@ -124,7 +125,7 @@ def _choose_channels(edges, channels):
     return result
 
 
-def _contiguous_batches(records):
+def _contiguous_batches(records, max_count=_MAX_TRANSFER_CHUNKS):
     """Combine equal-buffer contiguous source and destination chunk ranges."""
     batch = []
     for record in sorted(records, key=lambda item: (item[0], item[1])):
@@ -133,7 +134,7 @@ def _contiguous_batches(records):
             first_source, first_target, _ = batch[0]
             size = len(batch)
             if (
-                size == _MAX_TRANSFER_CHUNKS
+                size == max_count
                 or source != _Address(first_source.buffer, first_source.offset + size)
                 or target != _Address(first_target.buffer, first_target.offset + size)
             ):
@@ -145,8 +146,9 @@ def _contiguous_batches(records):
 
 
 class _Lowering:
-    def __init__(self, plan, input_counts, channels):
+    def __init__(self, plan, input_counts, channels, max_count):
         self.plan = plan
+        self.max_count = max_count
         self.blocks: dict[_Block, list[_Step]] = defaultdict(list)
         self.writers: dict[Slot, _Reference] = {}
         self.scratch = [0] * plan.topology.ranks
@@ -263,7 +265,7 @@ class _Lowering:
 
             pending = {}
             for edge, records in sorted(transfers.items()):
-                for batch in _contiguous_batches(records):
+                for batch in _contiguous_batches(records, self.max_count):
                     writer = self._send_batch(edge, batch)
                     pending.update(
                         (transfer.target, writer) for _, _, transfer in batch
@@ -279,7 +281,7 @@ class _Lowering:
                 source, target = self.addresses[slot], _Address("o", offset)
                 if source != target:
                     copies.append((source, target, slot))
-            for batch in _contiguous_batches(copies):
+            for batch in _contiguous_batches(copies, self.max_count):
                 source, target, _ = batch[0]
                 self._emit(
                     _Block(rank),
@@ -567,7 +569,14 @@ def _reuse_scratch_chunks(blocks, ranks):
 
 
 def _render(
-    block_steps, scratch_counts, kind, chunks, input_counts, output_counts, max_bytes
+    block_steps,
+    scratch_counts,
+    kind,
+    chunks,
+    input_counts,
+    output_counts,
+    max_bytes,
+    protocol,
 ):
     ranks = len(input_counts)
     by_rank = defaultdict(list)
@@ -584,7 +593,7 @@ def _render(
         "algo",
         {
             "name": f"{kind}-{ranks}r-{chunks}c",
-            "proto": "Simple",
+            "proto": protocol.value,
             "nchannels": str(nchannels),
             "ngpus": str(ranks),
             "nchunksperloop": str(chunks),
@@ -673,15 +682,18 @@ def export_msccl_xml(
     *,
     channels: int = 1,
     max_bytes: int = DEFAULT_XML_MAX_BYTES,
+    protocol: RuntimeProtocol | str = RuntimeProtocol.SIMPLE,
     compact: bool = False,
     reuse_scratch: bool = False,
     max_scratch_slots: int | None = None,
 ) -> str:
-    """Export an out-of-place Simple protocol program for the legacy MSCCL runtime.
+    """Export an out-of-place program for the legacy MSCCL runtime.
 
     Reuse scratch only where the existing whole-instruction order separates
     lifetimes. The scratch limit, if supplied, applies to each rank separately.
+    LL and LL128 use unit instructions and a default-buffer single-grid window.
     """
+    protocol = _runtime_protocol(protocol)
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
         raise ValueError(
             f"MSCCL XML channels must be an integer from 1 to {_MAX_CHANNELS}"
@@ -701,7 +713,13 @@ def export_msccl_xml(
         )
     if plan.topology.ranks > _MAX_RANKS:
         raise ValueError(f"MSCCL XML supports at most {_MAX_RANKS} ranks per algorithm")
+    low_latency = protocol is not RuntimeProtocol.SIMPLE
+    if low_latency and (plan.topology.ranks == 1 or compact):
+        raise ValueError(
+            "low-latency XML export requires multiple ranks and ordinary lowering"
+        )
     kind, chunks, inputs, outputs = _collective_layout(plan)
+    max_bytes = _single_grid_upper(protocol, chunks, max_bytes)
     if max_bytes <= chunks:
         raise ValueError(
             "MSCCL XML max_bytes must exceed the loop chunk count to permit a nonempty message"
@@ -711,7 +729,9 @@ def export_msccl_xml(
     if blocks is not None:
         scratch = (0,) * len(inputs)
     else:
-        lowered = _Lowering(plan, inputs, channels)
+        lowered = _Lowering(
+            plan, inputs, channels, 1 if low_latency else _MAX_TRANSFER_CHUNKS
+        )
         lowered.lower()
         blocks, scratch = lowered.blocks, lowered.scratch
         if reuse_scratch:
@@ -722,8 +742,10 @@ def export_msccl_xml(
                 raise ValueError(
                     f"rank {rank} needs {count} MSCCL XML scratch slots, exceeding the budget of {max_scratch_slots}"
                 )
-    document = _render(blocks, scratch, kind, chunks, inputs, outputs, max_bytes)
-    if reuse_scratch:
+    document = _render(
+        blocks, scratch, kind, chunks, inputs, outputs, max_bytes, protocol
+    )
+    if reuse_scratch or low_latency:
         request = plan.request if isinstance(plan.request, CustomRequest) else None
         validate_runtime_program(read_msccl_xml(document), request=request)
     return document

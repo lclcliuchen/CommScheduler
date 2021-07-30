@@ -1,6 +1,6 @@
 # Licensed under the MIT License.
 
-"""Replay aligned Simple runtime messages as contiguous host scalar chunks."""
+"""Replay aligned runtime messages as contiguous host scalar chunks."""
 
 from dataclasses import dataclass
 from itertools import chain
@@ -8,6 +8,7 @@ from itertools import chain
 from .catalog import CatalogQuery, RuntimeCatalog
 from .check import _numeric_sum
 from .model import Slot, _integer
+from .runtime_protocol import _single_grid_upper
 from .runtime_reader import (
     RuntimeProgram,
     _check_contract,
@@ -39,10 +40,16 @@ def _check_program_query(program, query):
         )
     if stats.inplace != query.inplace:
         raise ValueError("runtime program layout does not match the message")
+    if query.protocol is not None and stats.protocol is not query.protocol:
+        raise ValueError("runtime program protocol does not match the message")
     if query.collective == "alltoall" and query.inplace:
         raise ValueError("in-place alltoall is unavailable in the pinned runtime")
     if not stats.min_bytes <= query.message_bytes < stats.max_bytes:
         raise ValueError("message bytes are outside the runtime XML byte window")
+    if query.message_bytes >= _single_grid_upper(
+        stats.protocol, stats.chunks_per_loop, stats.max_bytes
+    ):
+        raise ValueError("message exceeds the protocol's single-grid payload limit")
     width, remainder = divmod(query.total_elements, stats.chunks_per_loop)
     if remainder:
         raise ValueError(

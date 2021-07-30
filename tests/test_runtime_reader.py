@@ -199,7 +199,10 @@ class RuntimeReaderTests(unittest.TestCase):
             (b"\xff" + baseline.encode(), "UTF-8"),
             (b" " * (MAX_XML_BYTES + 1), "exceeds .* bytes"),
             ("é" * (MAX_XML_BYTES // 2 + 1), "exceeds .* bytes"),
-            (baseline.replace('proto="Simple"', 'proto="LL128"'), "only the Simple"),
+            (
+                baseline.replace('proto="Simple"', 'proto="LL64"'),
+                "must be Simple, LL, or LL128",
+            ),
             (
                 baseline.replace('coll="allreduce"', 'coll="broadcast"'),
                 "unsupported.*collective",

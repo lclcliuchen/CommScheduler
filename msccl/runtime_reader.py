@@ -1,6 +1,6 @@
 # Licensed under the MIT License.
 
-"""Read and replay the bounded Simple MSCCL XML dialect on a CPU."""
+"""Read and replay the bounded legacy MSCCL XML dialect on a CPU."""
 
 import re
 from collections import Counter, defaultdict, deque
@@ -11,6 +11,7 @@ from xml.etree import ElementTree as XML
 
 from .check import _finite_number, _numeric_sum
 from .model import CustomRequest, Request, Slot
+from .runtime_protocol import RuntimeProtocol, _runtime_protocol
 
 MAX_XML_BYTES = 2 * 1024 * 1024
 _MAX_NODES = 16_384
@@ -26,8 +27,6 @@ _MAX_REDUCTIONS = 16
 _MAX_CHANNELS = 32
 _MAX_PEERS = 31
 _MAX_COUNT = 71
-_FIFO_CHUNKS = 2
-_PROTOCOL = "Simple"
 _BUILTINS = {"allreduce", "allgather", "alltoall", "reduce_scatter"}
 _READ = {"s", "cpy", "re", "rrc", "rrs", "rrcs"}
 _WRITE = {"r", "cpy", "re", "rcs", "rrc", "rrcs"}
@@ -81,6 +80,7 @@ class RuntimeStats:
     threadblocks: tuple[int, ...]
     instructions: tuple[int, ...]
     traffic: tuple[tuple[int, int, int, int], ...]
+    protocol: RuntimeProtocol = RuntimeProtocol.SIMPLE
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,7 +296,7 @@ def _read_address(attrs, which, layout, count, used):
     return layout.address(buffer, offset)
 
 
-def _read_step(step, index, layout):
+def _read_step(step, index, layout, protocol):
     attrs = _attributes(step, "step", _STEP_FIELDS)
     if len(step) or _number(attrs, "s", 0, _MAX_STEPS - 1) != index:
         raise ValueError("runtime XML step indices must be consecutive leaf elements")
@@ -308,6 +308,8 @@ def _read_step(step, index, layout):
     )
     if kind in _FUSED and count != 1:
         raise ValueError("fused runtime XML instructions require a single chunk")
+    if protocol is not RuntimeProtocol.SIMPLE and count > 1:
+        raise ValueError("low-latency runtime XML requires single-chunk instructions")
     depid = _number(attrs, "depid", -1, _MAX_BLOCKS - 1)
     deps = _number(attrs, "deps", -1, _MAX_STEPS - 1)
     if (depid < 0) != (deps < 0):
@@ -333,14 +335,15 @@ def _read_step(step, index, layout):
     return _Instruction(kind, source, target, count, dependency, publishes)
 
 
-def _check_block(block):
+def _check_block(block, protocol):
+    max_dependencies = 64 if protocol is RuntimeProtocol.LL else _MAX_DEPENDENCIES
     nops = reductions = 0
     previous = None
     for step in block.instructions:
         if step.kind == "nop":
             nops += 1
             continue
-        if nops and (step.dependency is None or nops + 1 > _MAX_DEPENDENCIES):
+        if nops and (step.dependency is None or nops + 1 > max_dependencies):
             raise ValueError(
                 "runtime XML nop chain needs a final instruction with a bounded dependency list"
             )
@@ -377,7 +380,7 @@ def _check_block(block):
         )
 
 
-def _read_blocks(gpu, layout, ranks, channels):
+def _read_blocks(gpu, layout, ranks, channels, protocol):
     if len(gpu) > _MAX_BLOCKS:
         raise ValueError("runtime XML exceeds the per-rank threadblock limit")
     blocks = {}
@@ -403,10 +406,11 @@ def _read_blocks(gpu, layout, ranks, channels):
         if not 0 < len(element) <= _MAX_STEPS:
             raise ValueError("runtime XML threadblock must contain 1 to 256 steps")
         steps = tuple(
-            _read_step(step, position, layout) for position, step in enumerate(element)
+            _read_step(step, position, layout, protocol)
+            for position, step in enumerate(element)
         )
         block = _Block(layout.rank, index, channel, send, receive, steps)
-        _check_block(block)
+        _check_block(block, protocol)
         blocks[index] = block
     return tuple(blocks[index] for index in range(len(blocks)))
 
@@ -417,7 +421,7 @@ def _at_offset(address, offset):
     return replace(address, offset=address.offset + offset)
 
 
-def _actions_for(blocks):
+def _actions_for(blocks, fifo_chunks):
     actions, parents, barriers = [], [], []
     publish = {}
     queues = defaultdict(list)
@@ -478,7 +482,7 @@ def _actions_for(blocks):
             for sender, receiver in zip(sent, received, strict=True):
                 actions[receiver] = replace(actions[receiver], sender=sender)
                 parents[receiver].append(sender)
-                if len(pending) == _FIFO_CHUNKS:
+                if len(pending) == fifo_chunks:
                     parents[sender].append(pending.popleft())
                 pending.append(receiver)
                 count += 1
@@ -501,14 +505,17 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         raise ValueError(
             "runtime XML algorithm name must contain 1 to 63 printable UTF-8 bytes"
         )
-    if attrs["proto"] != _PROTOCOL:
-        raise ValueError("runtime XML supports only the Simple protocol")
+    protocol = _runtime_protocol(attrs["proto"])
     if collective not in _BUILTINS and collective != "custom":
         raise ValueError(f"unsupported runtime XML collective {collective!r}")
     ranks = _number(attrs, "ngpus", 1, _MAX_RANKS)
     channels = _number(attrs, "nchannels", 1, _MAX_CHANNELS)
     loop_chunks = _number(attrs, "nchunksperloop", 1, _MAX_CHUNKS)
     inplace = bool(_number(attrs, "inplace", 0, 1))
+    if protocol is not RuntimeProtocol.SIMPLE and (inplace or ranks == 1):
+        raise ValueError(
+            "low-latency runtime XML requires an out-of-place multi-rank program"
+        )
     if "outofplace" in attrs and _number(attrs, "outofplace", 0, 1) == inplace:
         raise ValueError("runtime XML in-place and out-of-place flags are ambiguous")
     if inplace and collective == "custom":
@@ -519,11 +526,12 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
     upper = _number(attrs, "maxBytes", lower + 1, (1 << 63) - 1, str(128 * 1024 * 1024))
     gpu_layouts = _layouts(root, collective, loop_chunks, ranks, inplace)
     blocks = tuple(
-        _read_blocks(gpu, layout, ranks, channels) for gpu, layout, _, _ in gpu_layouts
+        _read_blocks(gpu, layout, ranks, channels, protocol)
+        for gpu, layout, _, _ in gpu_layouts
     )
     layout = tuple(entry[1] for entry in gpu_layouts)
     actions, dependencies, order, traffic = _actions_for(
-        block for group in blocks for block in group
+        (block for group in blocks for block in group), protocol.fifo_chunks
     )
     stats = RuntimeStats(
         name,
@@ -540,6 +548,7 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         tuple(map(len, blocks)),
         tuple(sum(len(block.instructions) for block in group) for group in blocks),
         traffic,
+        protocol,
     )
     return RuntimeProgram(stats, layout, actions, dependencies, order)
 

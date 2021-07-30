@@ -1,0 +1,137 @@
+{
+  "format": "msccl.schedule/v2",
+  "topology": {
+    "format": "msccl.topology/v2",
+    "ranks": 3,
+    "links": [
+      {
+        "source": 0,
+        "target": 1,
+        "capacity": 4,
+        "cost": 1
+      },
+      {
+        "source": 0,
+        "target": 2,
+        "capacity": 1,
+        "cost": 4
+      },
+      {
+        "source": 1,
+        "target": 2,
+        "capacity": 4,
+        "cost": 1
+      }
+    ],
+    "capacity_groups": [
+      {
+        "name": "root-out",
+        "capacity": 3,
+        "links": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ]
+      }
+    ]
+  },
+  "request": {
+    "collective": "broadcast",
+    "chunks": 3,
+    "root": 0
+  },
+  "rounds": [
+    [
+      {
+        "kind": "transfer",
+        "source": [
+          0,
+          0
+        ],
+        "target": [
+          1,
+          0
+        ]
+      },
+      {
+        "kind": "transfer",
+        "source": [
+          0,
+          1
+        ],
+        "target": [
+          1,
+          1
+        ]
+      },
+      {
+        "kind": "transfer",
+        "source": [
+          0,
+          2
+        ],
+        "target": [
+          1,
+          2
+        ]
+      }
+    ],
+    [
+      {
+        "kind": "transfer",
+        "source": [
+          1,
+          0
+        ],
+        "target": [
+          2,
+          0
+        ]
+      },
+      {
+        "kind": "transfer",
+        "source": [
+          1,
+          1
+        ],
+        "target": [
+          2,
+          1
+        ]
+      },
+      {
+        "kind": "transfer",
+        "source": [
+          1,
+          2
+        ],
+        "target": [
+          2,
+          2
+        ]
+      }
+    ]
+  ],
+  "outputs": [
+    [
+      0,
+      1,
+      2
+    ],
+    [
+      0,
+      1,
+      2
+    ],
+    [
+      0,
+      1,
+      2
+    ]
+  ]
+}

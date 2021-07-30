@@ -14,6 +14,7 @@ from . import (
     Collective,
     CustomRequest,
     Request,
+    RuntimeProtocol,
     StockCollective,
     Topology,
     certify_bounds,
@@ -24,6 +25,7 @@ from . import (
     compile_program,
     compose_plans,
     distributed_alltoall_document,
+    estimate_plan_cost,
     expand_plan_instances,
     export_msccl_xml,
     find_topology_isomorphism,
@@ -35,7 +37,9 @@ from . import (
     read_hierarchy,
     read_msccl_xml,
     read_padded_layout,
+    read_performance_profile,
     read_program,
+    select_plan_by_cost,
     simulate,
     simulate_padded_message,
     simulate_runtime_message,
@@ -59,6 +63,7 @@ from .io import (
 )
 from .isomorphism import DEFAULT_ISOMORPHISM_STATES
 from .message import DEFAULT_MESSAGE_WORK_ITEMS
+from .performance import DEFAULT_COST_WORK_ITEMS
 from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, replan_collective
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
@@ -306,6 +311,56 @@ def _frontier(args):
     )
 
 
+def _cost_size(args):
+    return {
+        "count": args.count,
+        "elements_per_chunk": args.elements_per_chunk,
+        "element_bytes": args.element_bytes,
+        "max_work_items": args.max_work_items,
+    }
+
+
+def _estimate_cost(args):
+    if args.schedule == args.profile == "-":
+        raise ValueError("only one input document can come from standard input")
+    profile = read_performance_profile(_read(args.profile))
+    plan = read_plan(_read(args.schedule))
+    cost = estimate_plan_cost(plan, profile, **_cost_size(args))
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.plan-cost/v2",
+            "model": "synchronous-alpha-beta",
+            **asdict(cost),
+        },
+    )
+
+
+def _select_plan(args):
+    if (*args.schedules, args.profile).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    profile = read_performance_profile(_read(args.profile))
+    plans = (read_plan(_read(path)) for path in args.schedules)
+    selection = select_plan_by_cost(plans, profile, **_cost_size(args))
+    if args.format == "schedule":
+        if selection.plan is None:
+            raise ValueError("no candidate plan is aligned to the call count")
+        document = plan_document(selection.plan)
+    else:
+        document = {
+            "format": "msccl.cost-selection/v2",
+            "model": "synchronous-alpha-beta",
+            "selected_index": selection.selected_index,
+            "candidates": [
+                {"source": source, **asdict(candidate)}
+                for source, candidate in zip(
+                    args.schedules, selection.candidates, strict=True
+                )
+            ],
+        }
+    _write_json(args.output, document)
+
+
 def _check(args):
     plan = read_plan(_read(args.schedule))
     report = asdict(validate(plan))
@@ -381,6 +436,7 @@ def _catalog_query(args):
         inplace=args.inplace,
         request=request,
         topology=topology,
+        protocol=args.protocol,
     )
 
 
@@ -429,6 +485,8 @@ def _xml_content(plan, args):
         options["channels"] = args.channels
     if args.max_bytes is not None:
         options["max_bytes"] = args.max_bytes
+    if args.protocol is not None:
+        options["protocol"] = args.protocol
     if args.compact:
         options["compact"] = True
     if args.reuse_scratch:
@@ -449,6 +507,8 @@ def _check_xml_options(args):
         raise ValueError(
             "--channels, --max-bytes, and --compact require msccl-xml format"
         )
+    if args.protocol is not None:
+        raise ValueError("--protocol requires msccl-xml format")
 
 
 def _compile(args):
@@ -547,6 +607,11 @@ def _output_argument(parser):
 
 def _xml_arguments(parser):
     parser.add_argument(
+        "--protocol",
+        choices=tuple(RuntimeProtocol),
+        help="XML protocol (default: Simple)",
+    )
+    parser.add_argument(
         "--compact",
         action="store_true",
         help="try zero-scratch fusion for one-channel schedules",
@@ -597,6 +662,11 @@ def _runtime_query_arguments(parser):
     parser.add_argument("--count", type=int, required=True, help="call element count")
     parser.add_argument("--element-bytes", type=int, required=True)
     parser.add_argument("--inplace", action="store_true")
+    parser.add_argument(
+        "--protocol",
+        choices=tuple(RuntimeProtocol),
+        help="require the selected XML protocol",
+    )
     parser.add_argument("--spec", help="v2 custom collective specification")
     parser.add_argument("--topology", help="check required directed links")
 
@@ -609,6 +679,22 @@ def _analysis_arguments(parser):
     parser.add_argument("--chunks", type=int, help="chunks per collective lane")
     parser.add_argument("--root", type=int, help="rank for a single-root collective")
     parser.add_argument("--roots", type=int, nargs="+", help="ordered multiroot lanes")
+
+
+def _cost_arguments(parser):
+    volume = parser.add_mutually_exclusive_group(required=True)
+    volume.add_argument(
+        "--count", type=int, help="collective call count for built-in requests"
+    )
+    volume.add_argument(
+        "--elements-per-chunk", type=int, help="scalar count per custom chunk"
+    )
+    parser.add_argument("--element-bytes", type=int, required=True)
+    parser.add_argument(
+        "--profile", required=True, help="topology-bound performance profile JSON"
+    )
+    parser.add_argument("--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS)
+    _output_argument(parser)
 
 
 def _parser():
@@ -790,6 +876,23 @@ def _parser():
     frontier.add_argument("--timeout-ms", type=int, required=True)
     frontier.set_defaults(handler=_frontier)
 
+    estimate = subcommands.add_parser(
+        "estimate-cost", help="estimate schedule duration for a message size"
+    )
+    estimate.add_argument("schedule")
+    _cost_arguments(estimate)
+    estimate.set_defaults(handler=_estimate_cost)
+
+    performance = subcommands.add_parser(
+        "select-plan", help="select a verified plan by estimated message duration"
+    )
+    performance.add_argument("schedules", nargs="+")
+    performance.add_argument(
+        "--format", choices=("report", "schedule"), default="report"
+    )
+    _cost_arguments(performance)
+    performance.set_defaults(handler=_select_plan)
+
     authored = subcommands.add_parser(
         "compile", help="compile an explicitly authored schedule program"
     )
@@ -858,11 +961,9 @@ def _parser():
     composition.set_defaults(handler=_compose)
     _output_argument(composition)
 
-    check_xml = subcommands.add_parser(
-        "check-xml", help="verify a Simple MSCCL XML program"
-    )
+    check_xml = subcommands.add_parser("check-xml", help="verify an MSCCL XML program")
     simulate_xml = subcommands.add_parser(
-        "simulate-xml", help="replay one Simple MSCCL XML iteration on a CPU"
+        "simulate-xml", help="replay one MSCCL XML iteration on a CPU"
     )
     for command in (check_xml, simulate_xml):
         command.add_argument("xml", help="MSCCL runtime XML file or - for stdin")
@@ -882,7 +983,7 @@ def _parser():
 
     message = subcommands.add_parser(
         "simulate-message",
-        help="replay aligned per-rank scalar buffers in a Simple program",
+        help="replay aligned per-rank scalar buffers in an MSCCL program",
     )
     _runtime_query_arguments(message)
     source = message.add_mutually_exclusive_group(required=True)

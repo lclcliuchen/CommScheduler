@@ -1,0 +1,23 @@
+{
+  "format": "msccl.performance-profile/v2",
+  "topology": {
+    "format": "msccl.topology/v2",
+    "ranks": 3,
+    "links": [
+      {"source": 0, "target": 1, "capacity": 4},
+      {"source": 0, "target": 2, "capacity": 1, "cost": 4},
+      {"source": 1, "target": 2, "capacity": 4}
+    ],
+    "capacity_groups": [
+      {"name": "root-out", "capacity": 3, "links": [[0, 1], [0, 2]]}
+    ]
+  },
+  "links": [
+    {"source": 0, "target": 1, "startup_ns": 1000, "bytes_per_second": 4000000000},
+    {"source": 0, "target": 2, "startup_ns": 1000, "bytes_per_second": 1000000000},
+    {"source": 1, "target": 2, "startup_ns": 1000, "bytes_per_second": 4000000000}
+  ],
+  "groups": [
+    {"name": "root-out", "startup_ns": 1000, "bytes_per_second": 3000000000}
+  ]
+}
