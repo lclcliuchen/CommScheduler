@@ -80,6 +80,13 @@ def _local_plan(topology, request, layout):
     return plan
 
 
+def _publication_limit(topology, payloads):
+    """Bound nonempty rounds by possible first publications after input setup."""
+    return topology.ranks * len(payloads) - sum(
+        len(payload) == 1 for payload in payloads
+    )
+
+
 def _round_bounds(topology, goals, *, deadline):
     outgoing = [[] for _ in range(topology.ranks)]
     for link in topology.links:
@@ -315,19 +322,14 @@ class _Encoding:
         self.reductions.append(tuple(reductions))
         self.available.append(tuple(after))
 
-    def witness(self, rounds, *, max_transfers=None):
+    def _goals_at(self, rounds):
         while len(self.sends) < rounds:
             self._append_round()
-        goals = [self.available[rounds][origin][rank] for origin, rank in self.goals]
-        if max_transfers is not None:
-            self._remaining_ms()
-            moves = [
-                flag for step in self.sends[:rounds] for edge in step for flag in edge
-            ]
-            if len(moves) > max_transfers:
-                goals.append(self.z3.AtMost(*moves, max_transfers))
+        return [self.available[rounds][origin][rank] for origin, rank in self.goals]
+
+    def _query(self, conditions, description):
         self.solver.set(timeout=self._remaining_ms())
-        status = self.solver.check(*goals)
+        status = self.solver.check(*conditions)
         if status == self.z3.sat:
             return self.solver.model()
         if status == self.z3.unsat:
@@ -340,8 +342,19 @@ class _Encoding:
         )
         raise _ExactUnproved(
             kind,
-            f"exact planning stopped at {rounds} rounds ({reason}); minimum remains unproved",
+            f"exact planning stopped at {description} ({reason}); minimum remains unproved",
         )
+
+    def witness(self, rounds, *, max_transfers=None):
+        goals = self._goals_at(rounds)
+        if max_transfers is not None:
+            self._remaining_ms()
+            moves = [
+                flag for step in self.sends[:rounds] for edge in step for flag in edge
+            ]
+            if len(moves) > max_transfers:
+                goals.append(self.z3.AtMost(*moves, max_transfers))
+        return self._query(goals, f"{rounds} rounds")
 
     def _needed_publications(self, model, rounds):
         def is_chosen(flag):

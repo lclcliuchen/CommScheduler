@@ -205,6 +205,36 @@ class PerformanceTests(unittest.TestCase):
                 (shortcut, relay), profile, count=3, element_bytes=4, max_work_items=1
             )
 
+    def test_profile_schema_and_analysis_inputs_are_checked_at_the_api_boundary(self):
+        profile, shortcut, _ = _fixture()
+        document = _json(_PROFILE)
+        with self.assertRaisesRegex(ValueError, "expected performance profile format"):
+            read_performance_profile(document | {"format": "unknown/v1"})
+        with self.assertRaisesRegex(ValueError, "capacity-group name"):
+            read_performance_profile(
+                document | {"groups": [document["groups"][0] | {"name": ""}]}
+            )
+        with self.assertRaisesRegex(ValueError, "signed 64-bit range"):
+            LinkPerformance(0, 1, 0, 1 << 63)
+        with self.assertRaisesRegex(TypeError, "profile requires a Topology"):
+            PerformanceProfile(None, ())
+        with self.assertRaisesRegex(TypeError, "LinkPerformance and GroupPerformance"):
+            replace(profile, links=(None,))
+        with self.assertRaisesRegex(TypeError, "profile reduction must be"):
+            replace(profile, reduction=profile.links[0])
+        reduction = read_performance_profile(
+            document | {"reduction": {"startup_ns": 12, "additions_per_second": 500}}
+        )
+        self.assertEqual(reduction.reduction, ReductionPerformance(12, 500))
+        with self.assertRaisesRegex(ValueError, "requires a call count"):
+            estimate_plan_cost(shortcut, profile, elements_per_chunk=1, element_bytes=4)
+        with self.assertRaisesRegex(TypeError, "requires a PerformanceProfile"):
+            estimate_plan_cost(shortcut, None, count=1, element_bytes=4)
+        with self.assertRaisesRegex(TypeError, "analysis requires Plan records"):
+            estimate_plan_cost(None, profile, count=1, element_bytes=4)
+        with self.assertRaisesRegex(TypeError, "selection requires Plan records"):
+            select_plan_by_cost((None,), profile, count=1, element_bytes=4)
+
     def test_cli_estimate_selection_and_atomic_output(self):
         def run(command, *arguments, check=True):
             return subprocess.run(

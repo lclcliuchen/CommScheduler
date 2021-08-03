@@ -3,12 +3,11 @@
 """Replay aligned runtime messages as contiguous host scalar chunks."""
 
 from dataclasses import dataclass
-from itertools import chain
 
 from .catalog import CatalogQuery, RuntimeCatalog
 from .check import _numeric_sum
 from .model import Slot, _integer
-from .runtime_protocol import _single_grid_upper
+from .runtime_protocol import RuntimeProtocol
 from .runtime_reader import (
     RuntimeProgram,
     _check_contract,
@@ -30,6 +29,7 @@ class RuntimeMessageResult:
     message_bytes: int
     program_name: str
     catalog_id: str | None
+    grid_iterations: int | None = None
 
 
 def _check_program_query(program, query):
@@ -46,10 +46,8 @@ def _check_program_query(program, query):
         raise ValueError("in-place alltoall is unavailable in the pinned runtime")
     if not stats.min_bytes <= query.message_bytes < stats.max_bytes:
         raise ValueError("message bytes are outside the runtime XML byte window")
-    if query.message_bytes >= _single_grid_upper(
-        stats.protocol, stats.chunks_per_loop, stats.max_bytes
-    ):
-        raise ValueError("message exceeds the protocol's single-grid payload limit")
+    if query.message_bytes >= stats.supported_max_bytes:
+        raise ValueError("message exceeds the protocol's grid iteration limit")
     width, remainder = divmod(query.total_elements, stats.chunks_per_loop)
     if remainder:
         raise ValueError(
@@ -62,7 +60,11 @@ def _check_program_query(program, query):
             pairs = ", ".join(f"{src}->{dst}" for src, dst in missing)
             raise ValueError(f"required directed links are missing: {pairs}")
     _check_contract(stats, query.request)
-    return width
+    step_bytes = stats.protocol.data_bytes_per_step
+    grid_width = (
+        width if step_bytes is None else min(width, step_bytes // query.element_bytes)
+    )
+    return width, grid_width
 
 
 def _sum_chunks(chunks):
@@ -80,8 +82,9 @@ def simulate_runtime_message(
 
     The query uses the pinned runtime's per-call count and element byte width.
     Scalar input rows are contiguous logical buffers for each rank. Every XML
-    chunk holds the same number of adjacent scalars. In-place programs are
-    replayed with internal aliasing and return fresh results to the caller.
+    chunk holds the same number of adjacent scalars. LL and LL128 replay the
+    interpreter's variable-size terminal slice at the full logical chunk
+    stride. In-place programs are replayed with internal aliasing.
 
     Arithmetic uses finite Python numbers and preserves the runtime reader's
     reduction order. Element byte width affects shape and selection, not
@@ -102,7 +105,7 @@ def simulate_runtime_message(
     else:
         raise ValueError("message replay requires a RuntimeProgram or RuntimeCatalog")
 
-    width = _check_program_query(program, query)
+    width, grid_width = _check_program_query(program, query)
     stats = program.stats
     origin_terms = _verify_output_budget(stats, query.request)
     work = width * (
@@ -119,14 +122,26 @@ def simulate_runtime_message(
     scalar_rows = _input_rows(
         inputs, tuple(count * width for count in stats.input_chunks)
     )
-    chunk_rows = tuple(
-        tuple(row[index : index + width] for index in range(0, len(row), width))
-        for row in scalar_rows
-    )
-    chunk_values, chunk_origins = _execute_chunks(
-        program, chunk_rows, query.request, _sum_chunks
-    )
-    values = tuple(tuple(chain.from_iterable(row)) for row in chunk_values)
+    output_rows = [[None] * (count * width) for count in stats.output_chunks]
+    for offset in range(0, width, grid_width):
+        extent = min(grid_width, width - offset)
+        # Each primitive accesses offset + chunk_index * width. The same
+        # verified peer order applies in every iteration because both
+        # endpoints process the same number of lanes for each unit step.
+        chunk_rows = tuple(
+            tuple(
+                row[start : start + extent] for start in range(offset, len(row), width)
+            )
+            for row in scalar_rows
+        )
+        chunk_values, chunk_origins = _execute_chunks(
+            program, chunk_rows, query.request, _sum_chunks
+        )
+        for output, chunks in zip(output_rows, chunk_values, strict=True):
+            for index, chunk in enumerate(chunks):
+                start = index * width + offset
+                output[start : start + extent] = chunk
+    values = tuple(tuple(row) for row in output_rows)
     origins = tuple(
         tuple(
             tuple(Slot(source.rank, source.index * width + lane) for source in chunk)
@@ -136,5 +151,13 @@ def simulate_runtime_message(
         for row in chunk_origins
     )
     return RuntimeMessageResult(
-        values, origins, width, query.message_bytes, stats.name, catalog_id
+        values,
+        origins,
+        width,
+        query.message_bytes,
+        stats.name,
+        catalog_id,
+        None
+        if stats.protocol is RuntimeProtocol.SIMPLE
+        else (width + grid_width - 1) // grid_width,
     )

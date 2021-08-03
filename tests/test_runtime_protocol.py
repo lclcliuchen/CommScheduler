@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import patch
 from xml.etree import ElementTree as XML
 
 from test_runtime_reader import _block, _document, _simple, _step
@@ -25,6 +26,7 @@ from msccl import (
     validate_runtime_program,
 )
 from msccl.io import plan_document
+from msccl.runtime_reader import _execute_chunks
 
 
 def _send_first_exchange(protocol, chunks):
@@ -85,6 +87,7 @@ class RuntimeProtocolTests(unittest.TestCase):
                 low = read_msccl_xml(document)
                 self.assertIs(low.stats.protocol, protocol)
                 self.assertEqual(low.stats.max_bytes, 3 * data + 1)
+                self.assertEqual(low.stats.protocol.data_bytes_per_step, data)
                 self.assertTrue(
                     all(
                         step.get("cnt") in ("0", "1")
@@ -98,9 +101,11 @@ class RuntimeProtocolTests(unittest.TestCase):
                     (result.elements_per_chunk, result.values, result.origins),
                     (5, expected, origins),
                 )
+                self.assertEqual(result.grid_iterations, 1)
                 simple = simulate_runtime_message(
                     plain, CatalogQuery("allreduce", 3, 15, 4), inputs
                 )
+                self.assertIsNone(simple.grid_iterations)
                 self.assertEqual(
                     (result.values, result.origins), (simple.values, simple.origins)
                 )
@@ -124,20 +129,21 @@ class RuntimeProtocolTests(unittest.TestCase):
 
     def test_protocol_profile_has_half_open_window_and_whole_scalar_alignment(self):
         plan = _program()
-        plain = export_msccl_xml(plan)
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
                 compact_window = export_msccl_xml(plan, protocol=protocol, max_bytes=81)
                 self.assertEqual(read_msccl_xml(compact_window).stats.max_bytes, 81)
-                # Imported low-latency programs can advertise larger windows.
-                # The call still has to fit one interpreter grid iteration.
-                baseline = export_msccl_xml(plan, protocol=protocol)
+                size = 3 * protocol.data_bytes_per_step * 65_536
+                baseline = export_msccl_xml(
+                    plan, protocol=protocol, max_bytes=size + 100
+                )
+                self.assertEqual(read_msccl_xml(baseline).stats.max_bytes, size + 1)
                 wide_xml = baseline.replace(
-                    f'maxBytes="{3 * protocol.data_bytes_per_step + 1}"',
-                    'maxBytes="134217728"',
+                    f'maxBytes="{size + 1}"',
+                    f'maxBytes="{size + 100}"',
                 )
                 program = read_msccl_xml(wide_xml)
-                size = program.stats.chunks_per_loop * protocol.data_bytes_per_step
+                self.assertEqual(program.stats.supported_max_bytes, size + 1)
                 entry = _entry(
                     baseline, f"low-{protocol.value.lower()}", min_bytes=size
                 )
@@ -148,16 +154,18 @@ class RuntimeProtocolTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "exceeds the budget"):
                     simulate_runtime_message(program, query, [], max_work_items=1)
                 beyond = CatalogQuery("allreduce", 3, size // 8 + 3, 8)
-                with self.assertRaisesRegex(ValueError, "single-grid payload limit"):
+                with self.assertRaisesRegex(ValueError, "grid iteration limit"):
                     simulate_runtime_message(program, beyond, [])
 
+                plain = export_msccl_xml(plan, max_bytes=size + 100)
                 simple = _entry(plain, "simple", min_bytes=size + 1)
                 low = _entry(wide_xml, "low")
                 catalog = RuntimeCatalog((simple, low))
                 self.assertEqual(catalog.select(query), low)
                 self.assertEqual(catalog.select(beyond), simple)
                 self.assertIn(
-                    "single-grid payload limit", catalog.inspect(beyond)[0].reasons[0]
+                    "message exceeds the protocol's grid iteration limit",
+                    catalog.inspect(beyond)[0].reasons,
                 )
                 bad_alignment = CatalogQuery("allreduce", 3, size // 8 - 1, 8)
                 self.assertIn(
@@ -172,6 +180,59 @@ class RuntimeProtocolTests(unittest.TestCase):
                     "runtime protocol differs",
                     catalog.inspect(wrong_protocol)[0].reasons,
                 )
+
+    def test_multiple_grids_use_full_chunk_strides_and_preserve_input_origins(self):
+        plan = compile_plan(Topology.preset("complete", 2), Request("alltoall", 1))
+        protocol = RuntimeProtocol.LL
+        step = 4096
+        document = export_msccl_xml(plan, protocol=protocol, max_bytes=256 * 1024)
+        catalog = RuntimeCatalog((_entry(document, "multi"),))
+        for width, slices in (
+            (step - 1, (step - 1,)),
+            (step, (step,)),
+            (step + 1, (step, 1)),
+            (2 * step + 7, (step, step, 7)),
+        ):
+            with self.subTest(width=width):
+                values = [
+                    list(range(2 * width)),
+                    list(range(100_000, 100_000 + 2 * width)),
+                ]
+                query = CatalogQuery("alltoall", 2, width, 8, protocol=protocol)
+                with patch(
+                    "msccl.message._execute_chunks", wraps=_execute_chunks
+                ) as replay:
+                    result = simulate_runtime_message(catalog, query, values)
+                self.assertEqual(result.grid_iterations, len(slices))
+                self.assertEqual(result.catalog_id, "multi")
+                self.assertEqual(
+                    tuple(len(call.args[1][0][0]) for call in replay.call_args_list),
+                    slices,
+                )
+                for rank, row in enumerate(result.values):
+                    self.assertEqual(
+                        row,
+                        tuple(
+                            scalar
+                            for other in values
+                            for scalar in other[rank * width : (rank + 1) * width]
+                        ),
+                    )
+                    self.assertTrue(
+                        all(
+                            origins == (Slot(sender, rank * width + lane),)
+                            for index, origins in enumerate(result.origins[rank])
+                            for sender, lane in (divmod(index, width),)
+                        )
+                    )
+
+        old_window = _entry(
+            export_msccl_xml(plan, protocol=protocol, max_bytes=2 * 32768 + 1), "old"
+        )
+        past = CatalogQuery("alltoall", 2, step + 1, 8)
+        self.assertIsNone(RuntimeCatalog((old_window,)).select(past))
+        with self.assertRaisesRegex(ValueError, "outside the runtime XML byte window"):
+            simulate_runtime_message(old_window.program, past, [])
 
     def test_low_latency_certificate_rejects_aliases_batch_and_stale_dependencies(self):
         xml = export_msccl_xml(_program(), protocol="LL")
@@ -197,6 +258,105 @@ class RuntimeProtocolTests(unittest.TestCase):
         self.assertIs(
             validate_runtime_program(read_msccl_xml(xml)).protocol, RuntimeProtocol.LL
         )
+
+    def test_rejects_malformed_protocol_and_native_layout_declarations(self):
+        baseline = _send_first_exchange(RuntimeProtocol.LL128, 2)
+        parsed = XML.fromstring(baseline)
+        cases = (
+            (None, "UTF-8 text or bytes"),
+            (baseline.replace("<gpu", "extra<gpu", 1), "unexpected text"),
+            (baseline.replace('proto="LL128"', 'proto="ll128"'), "protocol must be"),
+            (baseline.replace('name="fixture"', 'name=" "'), "algorithm name"),
+            (
+                baseline.replace('nchunksperloop="4"', 'nchunksperloop="3"'),
+                "divide evenly across ranks",
+            ),
+            (baseline.replace('ngpus="2"', 'ngpus="3"'), "GPU count does not match"),
+            (baseline.replace('<gpu id="1"', '<gpu id="0"'), "repeats GPU"),
+            (baseline.replace('i_chunks="4"', 'i_chunks="3"', 1), "disagrees with"),
+            (
+                baseline.replace('coll="alltoall" i', 'coll="custom" i').replace(
+                    'i_chunks="4"', 'i_chunks="3"', 1
+                ),
+                "custom runtime XML buffers",
+            ),
+            (
+                baseline.replace('srcbuf="i"', 'srcbuf="q"', 1),
+                "unknown runtime XML buffer",
+            ),
+            (
+                baseline.replace('<step s="0"', '<step s="3"', 1),
+                "consecutive leaf elements",
+            ),
+            (
+                baseline.replace('send="1"', 'send="0"', 1),
+                "peer cannot be its own rank",
+            ),
+            (
+                baseline.replace('send="1"', 'send="-1"', 1),
+                "no matching peer declaration",
+            ),
+            (
+                baseline.replace('s_chunks="0"', 's_chunks="-1"', 1),
+                "s_chunks must be between",
+            ),
+        )
+        for document, issue in cases:
+            with self.subTest(issue=issue), self.assertRaisesRegex(ValueError, issue):
+                read_msccl_xml(document)
+
+        parsed[0][1].set("id", "0")
+        with self.assertRaisesRegex(ValueError, "repeats rank 0 threadblock"):
+            read_msccl_xml(_document(parsed))
+        parsed[0][1].set("id", "1")
+        del parsed[0][1][:]
+        with self.assertRaisesRegex(ValueError, "must contain 1 to 256 steps"):
+            read_msccl_xml(_document(parsed))
+        parsed = XML.fromstring(baseline)
+        parsed.set("maxBytes", str((1 << 63) - 1))
+        parsed[0].set("s_chunks", "3")
+        with self.assertRaisesRegex(
+            ValueError, "scratch allocation exceeds native size range"
+        ):
+            read_msccl_xml(_document(parsed))
+
+    def test_ll_dependency_budget_and_unmatched_credit_sequences(self):
+        def many_waits(nops):
+            root = _simple("allreduce", 1, [(1, 1, 1), (1, 1, 1)])
+            root.set("proto", "LL")
+            writer = _block(root[0])
+            _step(writer, "cpy", source=("i", 0), target=("s", 0), publish=1)
+            reader = _block(root[0])
+            for _ in range(nops):
+                _step(reader, "nop", count=0, wait=(0, 0))
+            _step(reader, "cpy", source=("s", 0), target=("o", 0), wait=(0, 0))
+            return root
+
+        read_msccl_xml(_document(many_waits(63)))
+        with self.assertRaisesRegex(ValueError, "bounded dependency list"):
+            read_msccl_xml(_document(many_waits(64)))
+        root = many_waits(1)
+        root[0][1][0].set("hasdep", "1")
+        with self.assertRaisesRegex(ValueError, "nop must wait without publishing"):
+            read_msccl_xml(_document(root))
+
+        exchange = _send_first_exchange(RuntimeProtocol.LL128, 2)
+        root = XML.fromstring(exchange)
+        root[1][0].remove(root[1][0][-1])
+        with self.assertRaisesRegex(ValueError, "FIFO instruction counts do not pair"):
+            read_msccl_xml(_document(root))
+        for path, value, reason in (
+            ("_MAX_BLOCKS", 1, "per-rank threadblock limit"),
+            ("_MAX_PEERS", 0, "channel peer limit"),
+            ("_MAX_VALUES", 3, "layout exceeds the value limit"),
+            ("_MAX_EVENTS", 3, "CPU event limit"),
+        ):
+            with (
+                self.subTest(path=path),
+                patch(f"msccl.runtime_reader.{path}", value),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                read_msccl_xml(exchange)
 
     def test_cli_round_trips_verified_protocol_selection(self):
         root = Path(__file__).resolve().parents[1]

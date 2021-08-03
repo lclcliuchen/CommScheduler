@@ -12,7 +12,7 @@ from types import MappingProxyType
 
 from .io import _array, _record, read_custom_collective
 from .model import CustomRequest, Topology, _integer
-from .runtime_protocol import RuntimeProtocol, _runtime_protocol, _single_grid_upper
+from .runtime_protocol import RuntimeProtocol, _runtime_protocol
 from .runtime_reader import (
     MAX_XML_BYTES,
     RuntimeProgram,
@@ -164,9 +164,7 @@ class CatalogEntry:
         _scalar_width(element_bytes)
         stats = self.program.stats
         stride = lcm(_multiplier(stats.collective, stats.ranks), stats.chunks_per_loop)
-        upper = _single_grid_upper(
-            stats.protocol, stats.chunks_per_loop, self.max_bytes
-        )
+        upper = min(self.max_bytes, stats.supported_max_bytes)
         return _first_multiple(self.min_bytes, upper, stride * element_bytes)
 
 
@@ -200,12 +198,10 @@ def _check_conflicts(entries):
             first = _first_multiple(
                 max(entry.min_bytes, peer.min_bytes),
                 min(
-                    _single_grid_upper(
-                        here.protocol, here.chunks_per_loop, entry.max_bytes
-                    ),
-                    _single_grid_upper(
-                        there.protocol, there.chunks_per_loop, peer.max_bytes
-                    ),
+                    entry.max_bytes,
+                    peer.max_bytes,
+                    here.supported_max_bytes,
+                    there.supported_max_bytes,
                 ),
                 every,
             )
@@ -232,10 +228,8 @@ def _incompatibilities(entry, query):
         reasons.append("custom provenance contract differs")
     if not entry.min_bytes <= query.message_bytes < entry.max_bytes:
         reasons.append("message bytes are outside the half-open window")
-    elif query.message_bytes >= _single_grid_upper(
-        program.protocol, program.chunks_per_loop, entry.max_bytes
-    ):
-        reasons.append("message exceeds the protocol's single-grid payload limit")
+    elif query.message_bytes >= program.supported_max_bytes:
+        reasons.append("message exceeds the protocol's grid iteration limit")
     if query.total_elements % program.chunks_per_loop:
         reasons.append("total elements do not divide evenly into loop chunks")
     if query.topology is not None:

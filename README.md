@@ -170,6 +170,18 @@ The performance profile binds startup times in integer nanoseconds and rates in 
 
 `estimate-cost` reports elapsed time and resource work by round for one schedule. `select-plan` validates every candidate against the same topology and collective contract, reports misaligned chunkings, and selects the lowest duration estimate. Ties follow candidate order. `--format schedule` writes the selected plan. Built-in requests use `--count`, with per-peer counts for AllToAll and per-rank receive counts for ReduceScatter. Custom requests use `--elements-per-chunk` and compare matching provenance contracts. `--element-bytes` supplies the scalar width. The Python functions `read_performance_profile`, `estimate_plan_cost`, and `select_plan_by_cost` expose the same analysis and work budget.
 
+### Synthesize for a call size
+
+```sh
+msccl solve-cost --collective broadcast --root 0 --chunks 1 2 3 \
+  --profile examples/performance-broadcast-profile.json --count 1200 --element-bytes 4 \
+  --max-rounds 2 --timeout-ms 2000
+```
+
+The solver chooses transfer routes, reduction operands, and their rounds together. It proves a minimum modeled duration within the requested round cap for each aligned chunk count. The 4,800-byte broadcast finishes in an estimated 4,400 ns by sending one chunk on the shortcut and relaying two others. At 384 bytes the single-round shortcut remains optimal. An independent cost pass checks each returned schedule's timing, provenance, and capacity usage.
+
+`--chunks` defines the finite chunk-count search for built-in requests. A custom `--spec` defines its chunk layout, and its `--elements-per-chunk` sets the scalar count in each chunk. The report lists each chunking's proven time interval or the reason its search stopped. Time and work budgets apply across all chunkings. An incomplete result can include a verified incumbent. `--format schedule` writes a plan when the minimum is proved. Python exposes the same search through `synthesize_plan_by_cost(request, profile, ...)`.
+
 ## Collectives and chunk order
 
 | Collective | Inputs per rank | Outputs per rank |
@@ -362,26 +374,29 @@ The legacy MSCCL/NCCL XML exporter defaults to `Simple` and uses separate input 
 
 The exporter verifies the plan before assigning input, output, and scratch offsets. It pairs each transfer on a directed peer channel, combines contiguous transfers into bounded runs, and emits waits for values published by other threadblocks. Sender and receiver steps use the same chunk count. Local sums accumulate with copy and reduction steps. Copies initialize any outputs that use local input slots or repeat a logical result. The Python entry point is `export_msccl_xml(plan, channels=1, max_bytes=134217728)`.
 
-The caller's message must divide evenly into the declared loop chunks. The exclusive `--max-bytes` limit defaults to 128 MiB and determines how much scratch the legacy runtime reserves. The exporter checks the pinned runtime's offset, peer, threadblock, and step limits. CPU replay verifies FIFO pairing, cross-block dependencies, and buffer results. The XML retains data dependencies and per-peer order. Device execution can overlap independent ranks, so physical timing and hardware bandwidth require a GPU run. [Pinned runtime XML parser](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc)
+The caller's message must divide evenly into the declared loop chunks. The exclusive `--max-bytes` limit determines how much scratch the legacy runtime reserves and defaults to 128 MiB for `Simple`. The exporter checks the pinned runtime's offset, peer, threadblock, and step limits. CPU replay verifies FIFO pairing, cross-block dependencies, and buffer results. The XML retains data dependencies and per-peer order. Device execution can overlap independent ranks, so physical timing and hardware bandwidth require a GPU run. [Pinned runtime XML parser](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc)
 
 ### Export a low-latency XML program
 
 ```sh
-msccl export schedule.json --format msccl-xml --protocol LL128 -o schedule-ll128.xml
+msccl export schedule.json --format msccl-xml --protocol LL128 --max-bytes 16777216 -o schedule-ll128.xml
 msccl check-xml schedule-ll128.xml
 ```
 
 `LL` and `LL128` support out-of-place multi-rank XML with one chunk per
 instruction. Export splits contiguous transfers into unit instructions.
 The checker uses eight step credits per directed peer FIFO for these
-protocols. The pinned default buffers carry at most 32,768 bytes
-per chunk in one `LL` iteration or 576,000 bytes in one `LL128` iteration.
-The exporter caps its exclusive byte limit at that per-chunk payload times
-the XML loop chunk count, plus one. Whole-message replay enforces the same
-limit for imported programs. Use `protocol=RuntimeProtocol.LL128` in Python.
+protocols. The pinned default buffers carry up to 32,768 bytes per chunk
+in an `LL` grid iteration and 576,000 bytes in an `LL128` grid iteration.
+Longer aligned chunks keep their full buffer stride across successive grid
+offsets, including the shorter final slice. The default export window
+covers one grid. Set `--max-bytes` to allow larger messages. Export and
+whole-message replay enforce the 65,536-iteration space in the pinned
+dependency flags. Imported XML byte windows still apply. Use
+`protocol=RuntimeProtocol.LL128` and `max_bytes=16777216` in Python.
 Compact export uses `Simple`. CPU replay checks buffer order, numeric values,
 and contributors. Device timing and selecting protocols on a GPU depend on
-the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153)
+the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
 
 ### Fuse a one-channel program
 
@@ -470,7 +485,7 @@ because nine elements cannot divide into `wide`'s two loop chunks.
 
 Use `--protocol` to require a protocol and `--topology` to check the program's
 required directed links. Low-latency entries also check the pinned
-single-iteration message limit. For a custom
+grid iteration limit. For a custom
 program, also provide the request with `--spec`. In Python,
 `load_runtime_catalog(path).select(CatalogQuery(...))` returns a verified
 entry, and `.inspect(query)` provides diagnostics for every entry.
@@ -480,7 +495,8 @@ entry, and `.inspect(query)` provides diagnostics for every entry.
 Supply one flat scalar input buffer per rank. The per-call element count
 and byte width select the program and determine how many adjacent scalars
 each XML chunk contains. The result includes scalar values and their input
-rank and offset origins. Select a catalog entry automatically or supply one
+rank and offset origins. It also reports how many grid iterations the
+low-latency protocol uses. Select a catalog entry automatically or supply one
 program directly with `--xml`.
 
 ```sh

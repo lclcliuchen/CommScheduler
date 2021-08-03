@@ -208,6 +208,23 @@ class FrontierProofTests(unittest.TestCase):
         self.assertEqual(_metrics(result), [(2, 2)])
         self.assertEqual(simulate(result.points[0].plan, ((8,), (-2,))), ((6,), (6,)))
 
+    def test_optional_cut_budget_preserves_the_same_frontier(self):
+        topology, request = _tradeoff()
+        with patch("msccl.exact._CUT_WORK_ITEMS", 1):
+            result = compile_pareto_frontier(
+                topology, request, max_rounds=5, timeout_ms=1000
+            )
+        self.assertTrue(result.complete)
+        self.assertEqual(_metrics(result), [(2, 4), (3, 3)])
+
+    def test_rejects_a_witness_that_contradicts_the_transfer_floor(self):
+        topology, request = _tradeoff()
+        with (
+            patch("msccl.frontier._transfer_floor", return_value=99),
+            self.assertRaisesRegex(RuntimeError, "contradicted the proven bounds"),
+        ):
+            compile_pareto_frontier(topology, request, max_rounds=5, timeout_ms=1000)
+
     def test_improves_a_feasible_seed_at_the_same_round_horizon(self):
         topology, request = _tradeoff()
         edges = (*topology.links[:-1], replace(topology.links[-1], source=1))

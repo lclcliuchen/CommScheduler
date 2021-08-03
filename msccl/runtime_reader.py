@@ -11,7 +11,7 @@ from xml.etree import ElementTree as XML
 
 from .check import _finite_number, _numeric_sum
 from .model import CustomRequest, Request, Slot
-from .runtime_protocol import RuntimeProtocol, _runtime_protocol
+from .runtime_protocol import RuntimeProtocol, _grid_window_upper, _runtime_protocol
 
 MAX_XML_BYTES = 2 * 1024 * 1024
 _MAX_NODES = 16_384
@@ -81,6 +81,11 @@ class RuntimeStats:
     instructions: tuple[int, ...]
     traffic: tuple[tuple[int, int, int, int], ...]
     protocol: RuntimeProtocol = RuntimeProtocol.SIMPLE
+
+    @property
+    def supported_max_bytes(self) -> int:
+        """Exclusive XML message bound including the protocol's grid limit."""
+        return _grid_window_upper(self.protocol, self.chunks_per_loop, self.max_bytes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -525,11 +530,19 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
     lower = _number(attrs, "minBytes", 0, (1 << 63) - 1, "0")
     upper = _number(attrs, "maxBytes", lower + 1, (1 << 63) - 1, str(128 * 1024 * 1024))
     gpu_layouts = _layouts(root, collective, loop_chunks, ranks, inplace)
+    layout = tuple(entry[1] for entry in gpu_layouts)
+    scratch_chunks = tuple(entry.declared["s"] for entry in layout)
+    if (
+        protocol is not RuntimeProtocol.SIMPLE
+        and upper * max(scratch_chunks) >= 1 << 64
+    ):
+        raise ValueError(
+            "runtime XML low-latency scratch allocation exceeds native size range"
+        )
     blocks = tuple(
         _read_blocks(gpu, layout, ranks, channels, protocol)
         for gpu, layout, _, _ in gpu_layouts
     )
-    layout = tuple(entry[1] for entry in gpu_layouts)
     actions, dependencies, order, traffic = _actions_for(
         (block for group in blocks for block in group), protocol.fifo_chunks
     )
@@ -544,7 +557,7 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         upper,
         tuple(entry[2] for entry in gpu_layouts),
         tuple(entry[3] for entry in gpu_layouts),
-        tuple(entry.declared["s"] for entry in layout),
+        scratch_chunks,
         tuple(map(len, blocks)),
         tuple(sum(len(block.instructions) for block in group) for group in blocks),
         traffic,

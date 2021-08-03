@@ -10,7 +10,7 @@ from xml.etree import ElementTree as XML
 
 from .check import validate
 from .model import Collective, CustomRequest, Plan, Reduce, Slot, Transfer
-from .runtime_protocol import RuntimeProtocol, _runtime_protocol, _single_grid_upper
+from .runtime_protocol import RuntimeProtocol, _grid_window_upper, _runtime_protocol
 from .runtime_reader import read_msccl_xml, validate_runtime_program
 
 DEFAULT_XML_MAX_BYTES = 128 * 1024 * 1024
@@ -681,7 +681,7 @@ def export_msccl_xml(
     plan: Plan,
     *,
     channels: int = 1,
-    max_bytes: int = DEFAULT_XML_MAX_BYTES,
+    max_bytes: int | None = None,
     protocol: RuntimeProtocol | str = RuntimeProtocol.SIMPLE,
     compact: bool = False,
     reuse_scratch: bool = False,
@@ -691,14 +691,17 @@ def export_msccl_xml(
 
     Reuse scratch only where the existing whole-instruction order separates
     lifetimes. The scratch limit, if supplied, applies to each rank separately.
-    LL and LL128 use unit instructions and a default-buffer single-grid window.
+    LL and LL128 use unit instructions. Supply max_bytes to widen their
+    default one-grid window up to the grid flag limit.
     """
     protocol = _runtime_protocol(protocol)
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
         raise ValueError(
             f"MSCCL XML channels must be an integer from 1 to {_MAX_CHANNELS}"
         )
-    if type(max_bytes) is not int or not 0 < max_bytes < 1 << 63:
+    if max_bytes is not None and (
+        type(max_bytes) is not int or not 0 < max_bytes < 1 << 63
+    ):
         raise ValueError("MSCCL XML max_bytes must be a positive signed 64-bit integer")
     if type(compact) is not bool:
         raise ValueError("MSCCL XML compact must be a boolean")
@@ -719,7 +722,12 @@ def export_msccl_xml(
             "low-latency XML export requires multiple ranks and ordinary lowering"
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
-    max_bytes = _single_grid_upper(protocol, chunks, max_bytes)
+    if max_bytes is None:
+        max_bytes = DEFAULT_XML_MAX_BYTES
+        step_bytes = protocol.data_bytes_per_step
+        if step_bytes is not None:
+            max_bytes = min(max_bytes, step_bytes * chunks + 1)
+    max_bytes = _grid_window_upper(protocol, chunks, max_bytes)
     if max_bytes <= chunks:
         raise ValueError(
             "MSCCL XML max_bytes must exceed the loop chunk count to permit a nonempty message"

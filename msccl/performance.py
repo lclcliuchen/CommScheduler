@@ -194,6 +194,10 @@ class CostSelection:
     candidates: tuple[CostCandidate, ...]
 
 
+class _CostWorkLimit(ValueError):
+    pass
+
+
 class _Budget:
     def __init__(self, maximum):
         _integer(maximum, "cost work item budget", 1)
@@ -203,7 +207,7 @@ class _Budget:
     def use(self, count):
         self.remaining -= count
         if self.remaining < 0:
-            raise ValueError(
+            raise _CostWorkLimit(
                 f"cost analysis exceeds the budget of {self.maximum} work items"
             )
 
@@ -238,9 +242,8 @@ def _collective_key(request):
     )
 
 
-def _plan_counts(plan, groups_by_link, profile, budget):
-    request, ranks = plan.request, plan.topology.ranks
-    budget.use(ranks + len(plan.rounds))
+def _layout_counts(request, ranks, budget):
+    budget.use(ranks)
     inputs = tuple(request.input_count(ranks, rank) for rank in range(ranks))
     if isinstance(request, CustomRequest):
         outputs = tuple(map(len, request.output_sources))
@@ -252,8 +255,13 @@ def _plan_counts(plan, groups_by_link, profile, budget):
             Collective.REDUCE_SCATTER,
         )
         origins = sum(outputs) * (ranks if combining else 1)
-    initial = sum(inputs)
-    budget.use(initial + sum(outputs) + origins)
+    budget.use(sum(inputs) + sum(outputs) + origins)
+    return inputs, outputs
+
+
+def _plan_counts(plan, groups_by_link, profile, budget):
+    inputs, outputs = _layout_counts(plan.request, plan.topology.ranks, budget)
+    budget.use(len(plan.rounds))
     work = 0
     reductions = False
     for operations in plan.rounds:
@@ -268,7 +276,7 @@ def _plan_counts(plan, groups_by_link, profile, budget):
                 work += len(operation.sources)
     # The independent validator propagates contributor counts, whose vectors
     # may grow on an intermediate sum even if final outputs contain fewer.
-    budget.use(work * (initial if reductions else 1))
+    budget.use(work * (sum(inputs) if reductions else 1))
     if reductions and profile.reduction is None:
         raise ValueError(
             "plans with reductions require a reduction performance profile"

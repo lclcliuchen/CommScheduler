@@ -139,9 +139,7 @@ def compile_pareto_frontier(
         payloads, terms = exact._payloads_and_terms(topology, goals, deadline=deadline)
         # A useful provenance value is published at most once per rank.
         # All inputs start present, and unused rounds can be removed.
-        publications = topology.ranks * len(payloads) - sum(
-            len(payload) == 1 for payload in payloads
-        )
+        publications = exact._publication_limit(topology, payloads)
         horizon = min(max_rounds, publications)
         limit = min(horizon, exact._MAX_MODEL_TERMS // terms)
         if lower <= limit:

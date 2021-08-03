@@ -45,6 +45,7 @@ from . import (
     simulate_runtime_message,
     simulate_runtime_program,
     stock_request,
+    synthesize_plan_by_cost,
     transplant_plan,
     validate,
     validate_runtime_program,
@@ -175,8 +176,9 @@ def _replan_topology(args):
     _write_json(args.output, document)
 
 
-def _named_request(args, topology):
-    chunks = 1 if args.chunks is None else args.chunks
+def _named_request(args, topology, *, chunks=None):
+    if chunks is None:
+        chunks = 1 if args.chunks is None else args.chunks
     if args.collective in _STOCK_NAMES:
         return stock_request(
             args.collective, topology.ranks, chunks, root=args.root, roots=args.roots
@@ -357,6 +359,53 @@ def _select_plan(args):
                     args.schedules, selection.candidates, strict=True
                 )
             ],
+        }
+    _write_json(args.output, document)
+
+
+def _solve_cost(args):
+    if args.profile == args.spec == "-":
+        raise ValueError("only one input document can come from standard input")
+    profile = read_performance_profile(_read(args.profile))
+    chunks = args.chunks
+    if args.spec is None:
+        request = _named_request(
+            args, profile.topology, chunks=chunks[0] if chunks else 1
+        )
+        if isinstance(request, CustomRequest):
+            if chunks and len(chunks) > 1:
+                raise ValueError(
+                    "multiple chunk counts apply to built-in request layouts"
+                )
+            chunks = None
+    else:
+        if chunks is not None or args.root is not None or args.roots is not None:
+            raise ValueError("--spec supplies the entire collective layout")
+        request = read_custom_collective(_read(args.spec))
+    result = synthesize_plan_by_cost(
+        request,
+        profile,
+        max_rounds=args.max_rounds,
+        timeout_ms=args.timeout_ms,
+        chunk_counts=chunks,
+        **_cost_size(args),
+    )
+    if args.format == "schedule":
+        if result.status != "optimal":
+            raise ValueError(
+                f"cost synthesis is {result.status}; use report format for proof details"
+            )
+        document = plan_document(result.plan)
+    else:
+        document = {
+            "format": "msccl.cost-synthesis/v2",
+            "model": "synchronous-alpha-beta",
+            "status": result.status,
+            "max_rounds": result.max_rounds,
+            "lower_bound_ns": result.lower_bound_ns,
+            "plan": plan_document(result.plan) if result.plan is not None else None,
+            "cost": asdict(result.cost) if result.cost is not None else None,
+            "proofs": [asdict(proof) for proof in result.proofs],
         }
     _write_json(args.output, document)
 
@@ -892,6 +941,32 @@ def _parser():
     )
     _cost_arguments(performance)
     performance.set_defaults(handler=_select_plan)
+
+    solve_cost = subcommands.add_parser(
+        "solve-cost", help="synthesize a minimum-duration plan for a message size"
+    )
+    request = solve_cost.add_mutually_exclusive_group(required=True)
+    request.add_argument("--collective", choices=_PLAN_NAMES)
+    request.add_argument("--spec", help="v2 custom collective specification")
+    solve_cost.add_argument(
+        "--chunks",
+        type=int,
+        nargs="+",
+        help="finite chunk counts to search (default: 1)",
+    )
+    solve_cost.add_argument(
+        "--root", type=int, help="rank for a single-root collective"
+    )
+    solve_cost.add_argument(
+        "--roots", type=int, nargs="+", help="ordered multiroot lanes"
+    )
+    solve_cost.add_argument("--max-rounds", type=int, required=True)
+    solve_cost.add_argument("--timeout-ms", type=int, required=True)
+    solve_cost.add_argument(
+        "--format", choices=("report", "schedule"), default="report"
+    )
+    _cost_arguments(solve_cost)
+    solve_cost.set_defaults(handler=_solve_cost)
 
     authored = subcommands.add_parser(
         "compile", help="compile an explicitly authored schedule program"

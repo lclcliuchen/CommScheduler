@@ -80,6 +80,7 @@ from .performance import (
     read_performance_profile,
     select_plan_by_cost,
 )
+from .performance_exact import CostProof, CostSynthesis, synthesize_plan_by_cost
 from .planner import compile_plan
 from .replan import ReplanConflict, ReplanFailure, ReplanResult, replan_collective
 from .replication import expand_plan_instances
@@ -102,7 +103,9 @@ __all__ = (
     "CatalogQuery",
     "Collective",
     "CollectiveBounds",
+    "CostProof",
     "CostSelection",
+    "CostSynthesis",
     "CustomRequest",
     "CutBound",
     "DType",
@@ -176,6 +179,7 @@ __all__ = (
     "simulate_runtime_message",
     "simulate_runtime_program",
     "stock_request",
+    "synthesize_plan_by_cost",
     "transplant_plan",
     "unpack_padded_outputs",
     "validate",

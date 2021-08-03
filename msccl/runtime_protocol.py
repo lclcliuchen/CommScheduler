@@ -4,6 +4,9 @@
 
 from enum import StrEnum
 
+# The interpreter packs the grid iteration into the dependency flag.
+_MAX_LOW_LATENCY_GRIDS = 65_536
+
 
 class RuntimeProtocol(StrEnum):
     """Protocol names read from the MSCCL XML `proto` field."""
@@ -38,6 +41,8 @@ def _runtime_protocol(value: RuntimeProtocol | str) -> RuntimeProtocol:
         raise ValueError("runtime protocol must be Simple, LL, or LL128") from error
 
 
-def _single_grid_upper(protocol, loop_chunks, upper):
+def _grid_window_upper(protocol, loop_chunks, upper):
     step = protocol.data_bytes_per_step
-    return upper if step is None else min(upper, step * loop_chunks + 1)
+    if step is None:
+        return upper
+    return min(upper, step * loop_chunks * _MAX_LOW_LATENCY_GRIDS + 1)
