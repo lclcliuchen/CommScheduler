@@ -5,7 +5,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from graphlib import CycleError, TopologicalSorter
-from itertools import groupby
+from itertools import chain, groupby
 from xml.etree import ElementTree as XML
 
 from .check import validate
@@ -19,7 +19,6 @@ _MAX_CHANNELS = 32
 _PEERS_PER_DIRECTION = 31
 _MAX_BLOCKS = 128  # A signed byte stores the dependency's block index.
 _MAX_STEPS = 256
-_MAX_STEP_DEPENDENCIES = 96  # Minimum Simple worker threads, including its sync warp.
 _MAX_RANKS = 1024  # GPU entries under the <algo> node.
 _MAX_XML_NODES = 4096
 _MAX_BUFFER_CHUNKS = 1 << 15  # A signed 16-bit offset indexes a buffer.
@@ -146,9 +145,13 @@ def _contiguous_batches(records, max_count=_MAX_TRANSFER_CHUNKS):
 
 
 class _Lowering:
-    def __init__(self, plan, input_counts, channels, max_count):
+    def __init__(self, plan, input_counts, channels, protocol, inplace):
         self.plan = plan
-        self.max_count = max_count
+        self.inplace = inplace
+        self.max_count = (
+            _MAX_TRANSFER_CHUNKS if protocol is RuntimeProtocol.SIMPLE else 1
+        )
+        self.max_dependencies = protocol.max_step_dependencies
         self.blocks: dict[_Block, list[_Step]] = defaultdict(list)
         self.writers: dict[Slot, _Reference] = {}
         self.scratch = [0] * plan.topology.ranks
@@ -161,9 +164,10 @@ class _Lowering:
 
         # A produced slot may live directly in its first output position.
         outputs = {}
-        for rank, indices in enumerate(plan.outputs):
-            for offset, index in enumerate(indices):
-                outputs.setdefault(Slot(rank, index), _Address("o", offset))
+        if not inplace:
+            for rank, indices in enumerate(plan.outputs):
+                for offset, index in enumerate(indices):
+                    outputs.setdefault(Slot(rank, index), _Address("o", offset))
         edges = set()
         for round_ in plan.rounds:
             for operation in round_:
@@ -182,17 +186,28 @@ class _Lowering:
         self.scratch[rank] += 1
         return _Address("s", offset)
 
-    def _emit(self, block, kind, source=None, target=None, *, count=1, sources=()):
+    def _emit(
+        self,
+        block,
+        kind,
+        source=None,
+        target=None,
+        *,
+        count=1,
+        sources=(),
+        predecessors=(),
+    ):
         waits = {}
-        for slot in sources:
-            producer = self.writers.get(slot)
+        for producer in chain(
+            predecessors, (self.writers.get(slot) for slot in sources)
+        ):
             if producer is not None and producer.block != block:
                 # A wait for the latest step covers earlier writers in that block.
                 waits[producer.block] = max(
                     producer, waits.get(producer.block, producer)
                 )
         dependencies = sorted(waits.values())
-        if len(dependencies) > _MAX_STEP_DEPENDENCIES:
+        if len(dependencies) > self.max_dependencies:
             raise ValueError(
                 f"rank {block.rank} exceeds the legacy MSCCL per-step dependency limit"
             )
@@ -274,6 +289,13 @@ class _Lowering:
                 pending[operation.target] = self._reduce(operation)
             self.writers.update(pending)
 
+        finishes = defaultdict(list)
+        if self.inplace:
+            # Each rank writes its aliased result only after all of its
+            # existing peer blocks have finished accessing inputs.
+            for block, steps in self.blocks.items():
+                if block != _Block(block.rank):
+                    finishes[block.rank].append(_Reference(block, len(steps) - 1))
         for rank, output in enumerate(self.plan.outputs):
             copies = []
             for offset, index in enumerate(output):
@@ -281,6 +303,7 @@ class _Lowering:
                 source, target = self.addresses[slot], _Address("o", offset)
                 if source != target:
                     copies.append((source, target, slot))
+            predecessors = finishes.get(rank, ())
             for batch in _contiguous_batches(copies, self.max_count):
                 source, target, _ = batch[0]
                 self._emit(
@@ -290,7 +313,9 @@ class _Lowering:
                     target,
                     count=len(batch),
                     sources=(slot for _, _, slot in batch),
+                    predecessors=predecessors,
                 )
+                predecessors = ()
 
 
 def _fuse_receive(transfer, users, initial, outputs):
@@ -577,6 +602,7 @@ def _render(
     output_counts,
     max_bytes,
     protocol,
+    inplace,
 ):
     ranks = len(input_counts)
     by_rank = defaultdict(list)
@@ -598,8 +624,8 @@ def _render(
             "ngpus": str(ranks),
             "nchunksperloop": str(chunks),
             "coll": kind,
-            "inplace": "0",
-            "outofplace": "1",
+            "inplace": str(int(inplace)),
+            "outofplace": str(int(not inplace)),
             "minBytes": "0",
             "maxBytes": str(max_bytes),
         },
@@ -683,16 +709,18 @@ def export_msccl_xml(
     channels: int = 1,
     max_bytes: int | None = None,
     protocol: RuntimeProtocol | str = RuntimeProtocol.SIMPLE,
+    inplace: bool = False,
     compact: bool = False,
     reuse_scratch: bool = False,
     max_scratch_slots: int | None = None,
 ) -> str:
-    """Export an out-of-place program for the legacy MSCCL runtime.
+    """Export a program for the legacy MSCCL runtime.
 
     Reuse scratch only where the existing whole-instruction order separates
     lifetimes. The scratch limit, if supplied, applies to each rank separately.
     LL and LL128 use unit instructions. Supply max_bytes to widen their
     default one-grid window up to the grid flag limit.
+    In-place LL and LL128 AllReduce publishes results after local input reads.
     """
     protocol = _runtime_protocol(protocol)
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
@@ -705,6 +733,8 @@ def export_msccl_xml(
         raise ValueError("MSCCL XML max_bytes must be a positive signed 64-bit integer")
     if type(compact) is not bool:
         raise ValueError("MSCCL XML compact must be a boolean")
+    if type(inplace) is not bool:
+        raise ValueError("MSCCL XML inplace must be a boolean")
     if type(reuse_scratch) is not bool:
         raise ValueError("MSCCL XML reuse_scratch must be a boolean")
     if max_scratch_slots is not None and (
@@ -722,6 +752,8 @@ def export_msccl_xml(
             "low-latency XML export requires multiple ranks and ordinary lowering"
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
+    if inplace and (not low_latency or kind != "allreduce"):
+        raise ValueError("in-place XML export requires LL or LL128 allreduce")
     if max_bytes is None:
         max_bytes = DEFAULT_XML_MAX_BYTES
         step_bytes = protocol.data_bytes_per_step
@@ -737,9 +769,7 @@ def export_msccl_xml(
     if blocks is not None:
         scratch = (0,) * len(inputs)
     else:
-        lowered = _Lowering(
-            plan, inputs, channels, 1 if low_latency else _MAX_TRANSFER_CHUNKS
-        )
+        lowered = _Lowering(plan, inputs, channels, protocol, inplace)
         lowered.lower()
         blocks, scratch = lowered.blocks, lowered.scratch
         if reuse_scratch:
@@ -751,7 +781,7 @@ def export_msccl_xml(
                     f"rank {rank} needs {count} MSCCL XML scratch slots, exceeding the budget of {max_scratch_slots}"
                 )
     document = _render(
-        blocks, scratch, kind, chunks, inputs, outputs, max_bytes, protocol
+        blocks, scratch, kind, chunks, inputs, outputs, max_bytes, protocol, inplace
     )
     if reuse_scratch or low_latency:
         request = plan.request if isinstance(plan.request, CustomRequest) else None

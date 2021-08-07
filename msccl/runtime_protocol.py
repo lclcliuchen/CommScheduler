@@ -23,6 +23,13 @@ class RuntimeProtocol(StrEnum):
         return 2 if self is RuntimeProtocol.SIMPLE else 8
 
     @property
+    def max_step_dependencies(self) -> int:
+        """Dependences within the minimum worker count of the supported profiles."""
+        # LL has at least two 32-thread warps. Simple adds a sync warp;
+        # the existing 96-dependency bound is also within LL128's minimum.
+        return 64 if self is RuntimeProtocol.LL else 96
+
+    @property
     def data_bytes_per_step(self) -> int | None:
         """Default low-latency payload size after excluding flag bytes."""
         # init.cc sizes buffers from the maximum workers and line counts.

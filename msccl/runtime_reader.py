@@ -22,7 +22,6 @@ _MAX_CHUNKS = 32_768
 _MAX_RANKS = 1024
 _MAX_BLOCKS = 128
 _MAX_STEPS = 256
-_MAX_DEPENDENCIES = 96
 _MAX_REDUCTIONS = 16
 _MAX_CHANNELS = 32
 _MAX_PEERS = 31
@@ -156,6 +155,7 @@ class RuntimeProgram:
     _actions: tuple[_Action, ...]
     _dependencies: tuple[tuple[int, ...], ...]
     _order: tuple[int, ...]
+    _alias_dependencies: tuple[tuple[int, ...], ...] | None = None
 
 
 class _BoundedTree(XML.TreeBuilder):
@@ -341,7 +341,7 @@ def _read_step(step, index, layout, protocol):
 
 
 def _check_block(block, protocol):
-    max_dependencies = 64 if protocol is RuntimeProtocol.LL else _MAX_DEPENDENCIES
+    max_dependencies = protocol.max_step_dependencies
     nops = reductions = 0
     previous = None
     for step in block.instructions:
@@ -426,7 +426,7 @@ def _at_offset(address, offset):
     return replace(address, offset=address.offset + offset)
 
 
-def _actions_for(blocks, fifo_chunks):
+def _actions_for(blocks, fifo_chunks, *, local_alias):
     actions, parents, barriers = [], [], []
     publish = {}
     queues = defaultdict(list)
@@ -473,6 +473,7 @@ def _actions_for(blocks, fifo_chunks):
                 "runtime XML wait must reference a publishing step in another threadblock on the same rank"
             )
         parents[action].append(publish[dependency])
+    alias_dependencies = tuple(map(tuple, parents)) if local_alias else None
     traffic = []
     for edge in sorted({edge for edge, _ in queues}):
         sends = queues[edge, "send"]
@@ -496,7 +497,13 @@ def _actions_for(blocks, fifo_chunks):
         order = tuple(TopologicalSorter(dict(enumerate(parents))).static_order())
     except CycleError as error:
         raise ValueError("runtime XML dependency or bounded peer FIFO cycle") from error
-    return tuple(actions), tuple(map(tuple, parents)), order, tuple(traffic)
+    return (
+        tuple(actions),
+        tuple(map(tuple, parents)),
+        order,
+        tuple(traffic),
+        alias_dependencies,
+    )
 
 
 def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
@@ -517,10 +524,11 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
     channels = _number(attrs, "nchannels", 1, _MAX_CHANNELS)
     loop_chunks = _number(attrs, "nchunksperloop", 1, _MAX_CHUNKS)
     inplace = bool(_number(attrs, "inplace", 0, 1))
-    if protocol is not RuntimeProtocol.SIMPLE and (inplace or ranks == 1):
-        raise ValueError(
-            "low-latency runtime XML requires an out-of-place multi-rank program"
-        )
+    low_latency = protocol is not RuntimeProtocol.SIMPLE
+    if low_latency and ranks == 1:
+        raise ValueError("low-latency runtime XML requires multiple ranks")
+    if low_latency and inplace and collective != "allreduce":
+        raise ValueError("low-latency in-place runtime XML requires allreduce")
     if "outofplace" in attrs and _number(attrs, "outofplace", 0, 1) == inplace:
         raise ValueError("runtime XML in-place and out-of-place flags are ambiguous")
     if inplace and collective == "custom":
@@ -532,10 +540,7 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
     gpu_layouts = _layouts(root, collective, loop_chunks, ranks, inplace)
     layout = tuple(entry[1] for entry in gpu_layouts)
     scratch_chunks = tuple(entry.declared["s"] for entry in layout)
-    if (
-        protocol is not RuntimeProtocol.SIMPLE
-        and upper * max(scratch_chunks) >= 1 << 64
-    ):
+    if low_latency and upper * max(scratch_chunks) >= 1 << 64:
         raise ValueError(
             "runtime XML low-latency scratch allocation exceeds native size range"
         )
@@ -543,8 +548,10 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         _read_blocks(gpu, layout, ranks, channels, protocol)
         for gpu, layout, _, _ in gpu_layouts
     )
-    actions, dependencies, order, traffic = _actions_for(
-        (block for group in blocks for block in group), protocol.fifo_chunks
+    actions, dependencies, order, traffic, alias_dependencies = _actions_for(
+        (block for group in blocks for block in group),
+        protocol.fifo_chunks,
+        local_alias=low_latency and inplace,
     )
     stats = RuntimeStats(
         name,
@@ -563,7 +570,9 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         traffic,
         protocol,
     )
-    return RuntimeProgram(stats, layout, actions, dependencies, order)
+    return RuntimeProgram(
+        stats, layout, actions, dependencies, order, alias_dependencies
+    )
 
 
 def _check_contract(stats, request):
@@ -654,19 +663,31 @@ def _execute_chunks(program, rows, request, combine):
     payloads = {}
     action_bits = [1 << index for index in range(len(program._actions))]
     ancestors = [0] * len(program._actions)
+    alias_ancestors = (
+        [0] * len(program._actions) if program._alias_dependencies is not None else None
+    )
     for index in program._order:
         action = program._actions[index]
         after = 0
         for parent in program._dependencies[index]:
             after |= ancestors[parent] | action_bits[parent]
         ancestors[index] = after
+        after_alias = after
+        if alias_ancestors is not None:
+            # Ordering an aliased host buffer access must follow a local
+            # block or dependency flag, independent of remote FIFO progress.
+            after_alias = 0
+            for parent in program._alias_dependencies[index]:
+                after_alias |= alias_ancestors[parent] | action_bits[parent]
+            alias_ancestors[index] = after_alias
         here = action_bits[index]
         location = f"rank {action.location[0]} block {action.location[1]} step {action.location[2]}"
 
         def read(address):
             if address not in memory:
                 raise ValueError(f"{location} reads an uninitialized buffer chunk")
-            if writers.get(address, 0) & ~after:
+            preceding = after_alias if address.buffer == "alias" else after
+            if writers.get(address, 0) & ~preceding:
                 raise ValueError(
                     f"{location} reads a buffer chunk without ordering its writer"
                 )
@@ -693,7 +714,8 @@ def _execute_chunks(program, rows, request, combine):
             payloads[index] = result
         if action.target is not None:
             target = action.target
-            if (writers.get(target, 0) | readers[target]) & ~(after | here):
+            preceding = after_alias if target.buffer == "alias" else after
+            if (writers.get(target, 0) | readers[target]) & ~(preceding | here):
                 raise ValueError(
                     f"{location} writes a buffer chunk without ordering its prior accesses"
                 )

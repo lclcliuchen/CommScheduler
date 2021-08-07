@@ -236,10 +236,12 @@ class RuntimeProtocolTests(unittest.TestCase):
 
     def test_low_latency_certificate_rejects_aliases_batch_and_stale_dependencies(self):
         xml = export_msccl_xml(_program(), protocol="LL")
-        inplace = xml.replace('inplace="0"', 'inplace="1"').replace(
-            'outofplace="1"', 'outofplace="0"'
+        inplace = _send_first_exchange(RuntimeProtocol.LL, 2).replace(
+            'inplace="0"', 'inplace="1"'
         )
-        with self.assertRaisesRegex(ValueError, "out-of-place multi-rank"):
+        with self.assertRaisesRegex(
+            ValueError, "in-place runtime XML requires allreduce"
+        ):
             read_msccl_xml(inplace)
         root = XML.fromstring(xml)
         root.find(".//step[@type='s']").set("cnt", "2")

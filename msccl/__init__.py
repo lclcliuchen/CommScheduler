@@ -30,6 +30,17 @@ from .catalog import (
 from .check import PlanStats, simulate, validate
 from .collectives import StockCollective, stock_request
 from .composition import compose_plans
+from .cost_portfolio import (
+    CostPortfolio,
+    CostPortfolioPoint,
+    CostPortfolioVerification,
+    cost_portfolio_document,
+    read_cost_portfolio,
+    select_portfolio_plan,
+    synthesize_cost_portfolio,
+    validate_cost_portfolio,
+    verify_cost_portfolio,
+)
 from .distributed import (
     DistributedAlltoall,
     DistributedRoute,
@@ -77,11 +88,13 @@ from .performance import (
     PlanCost,
     ReductionPerformance,
     estimate_plan_cost,
+    performance_profile_document,
     read_performance_profile,
     select_plan_by_cost,
 )
 from .performance_exact import CostProof, CostSynthesis, synthesize_plan_by_cost
 from .planner import compile_plan
+from .portfolio_catalog import export_cost_portfolio_catalog
 from .replan import ReplanConflict, ReplanFailure, ReplanResult, replan_collective
 from .replication import expand_plan_instances
 from .runtime_protocol import RuntimeProtocol
@@ -103,6 +116,9 @@ __all__ = (
     "CatalogQuery",
     "Collective",
     "CollectiveBounds",
+    "CostPortfolio",
+    "CostPortfolioPoint",
+    "CostPortfolioVerification",
     "CostProof",
     "CostSelection",
     "CostSynthesis",
@@ -154,9 +170,11 @@ __all__ = (
     "compile_plan",
     "compile_program",
     "compose_plans",
+    "cost_portfolio_document",
     "distributed_alltoall_document",
     "estimate_plan_cost",
     "expand_plan_instances",
+    "export_cost_portfolio_catalog",
     "export_msccl_xml",
     "find_topology_isomorphism",
     "load_runtime_catalog",
@@ -164,7 +182,9 @@ __all__ = (
     "pad_custom_plan",
     "padded_layout_document",
     "parse_nvidia_smi_topology",
+    "performance_profile_document",
     "program_document",
+    "read_cost_portfolio",
     "read_distributed_alltoall",
     "read_hierarchy",
     "read_msccl_xml",
@@ -174,16 +194,20 @@ __all__ = (
     "relabel_topology",
     "replan_collective",
     "select_plan_by_cost",
+    "select_portfolio_plan",
     "simulate",
     "simulate_padded_message",
     "simulate_runtime_message",
     "simulate_runtime_program",
     "stock_request",
+    "synthesize_cost_portfolio",
     "synthesize_plan_by_cost",
     "transplant_plan",
     "unpack_padded_outputs",
     "validate",
     "validate_bounds",
+    "validate_cost_portfolio",
     "validate_distributed_alltoall",
     "validate_runtime_program",
+    "verify_cost_portfolio",
 )

@@ -132,12 +132,15 @@ def _materialize(encoding, problem, model, horizon, analysis, size):
     return plan, analysis.measure(plan, **size)
 
 
-def _minimize_cost(encoding, goals, elapsed, horizon, problem, analysis, size, chunks):
+def _minimize_cost(
+    encoding, goals, elapsed, horizon, problem, analysis, size, chunks, checkpoint
+):
     lower = 0
     model = None
     upper = None
     error = None
     try:
+        checkpoint()
         model = encoding._query(goals, f"the {horizon}-round cost horizon")
         if model is None:
             return (
@@ -149,6 +152,7 @@ def _minimize_cost(encoding, goals, elapsed, horizon, problem, analysis, size, c
             )
         upper = model.eval(elapsed).as_long()
         while lower < upper:
+            checkpoint()
             probe = (lower + upper) // 2
             candidate = encoding._query(
                 (*goals, elapsed <= probe), f"a {probe} ns cost cap"
@@ -187,19 +191,22 @@ def _minimize_cost(encoding, goals, elapsed, horizon, problem, analysis, size, c
     return proof, plan, cost
 
 
-def _partition(request, analysis, size, max_rounds, deadline, chunks):
+@dataclass(slots=True)
+class _Prepared:
+    layout: tuple
+    horizon: int = 0
+    timing_terms: int = 0
+    encoding: exact._Encoding | None = None
+    flags: tuple = ()
+    terminal: CostProof | None = None
+
+
+def _prepare_partition(request, analysis, max_rounds, deadline, chunks):
     topology = analysis.profile.topology
-    exact._budget_ms(deadline)
-    width = _width(request, **size)
-    chunk_bytes = width * size["element_bytes"]
-    inputs, outputs = _layout_counts(request, topology.ranks, analysis.budget)
-    _data_bytes(inputs, outputs, chunk_bytes)
     layout = exact._output_origins(topology, request)
     goals = exact._remote_goals(layout)
     if not goals:
-        plan = exact._local_plan(topology, request, layout)
-        cost = analysis.measure(plan, **size)
-        return CostProof(chunks, "optimal", 0, 0), plan, cost
+        return _Prepared(layout)
     if (
         any(len(payload) > 1 for payload in goals)
         and analysis.profile.reduction is None
@@ -207,42 +214,185 @@ def _partition(request, analysis, size, max_rounds, deadline, chunks):
         raise ValueError(
             "collectives with reductions require a reduction performance profile"
         )
-    path, _, cut = exact._bounds_for_search(topology, goals, layout, deadline)
+    try:
+        path, _, cut = exact._bounds_for_search(topology, goals, layout, deadline)
+    except exact._UnreachableOutput as error:
+        return _Prepared(
+            layout, terminal=CostProof(chunks, "unreachable", detail=str(error))
+        )
     lower_rounds = max(path, cut.rounds if cut is not None else 0)
     if lower_rounds > max_rounds:
-        return (
-            CostProof(
+        return _Prepared(
+            layout,
+            terminal=CostProof(
                 chunks,
                 "infeasible",
                 detail=f"paths and capacities require at least {lower_rounds} rounds",
             ),
-            None,
-            None,
         )
     payloads, terms = exact._payloads_and_terms(topology, goals, deadline=deadline)
     horizon = min(max_rounds, exact._publication_limit(topology, payloads))
-    cost_terms = (
-        2 * terms + len(analysis.links) + len(analysis.groups) + topology.ranks + 1
+    timing_terms = (
+        terms + len(analysis.links) + len(analysis.groups) + topology.ranks + 1
     )
-    if horizon * cost_terms > exact._MAX_MODEL_TERMS:
+    if horizon * (terms + timing_terms) > exact._MAX_MODEL_TERMS:
         raise exact._ExactUnproved(
             "model-limit",
             "cost model exceeds its term budget for the requested round horizon",
         )
-    analysis.budget.use(horizon * cost_terms)
+    analysis.budget.use(horizon * terms)
     encoding = exact._Encoding(topology, goals, payloads, deadline)
-    flags = encoding._goals_at(horizon)
-    elapsed = _timed_objective(encoding, analysis, width, chunk_bytes)
-    return _minimize_cost(
-        encoding,
-        flags,
-        elapsed,
+    return _Prepared(
+        layout,
         horizon,
-        (topology, request, layout),
-        analysis,
-        size,
-        chunks,
+        horizon * timing_terms,
+        encoding,
+        tuple(encoding._goals_at(horizon)),
     )
+
+
+class _CostSession:
+    """Share size-independent provenance and capacity constraints across calls."""
+
+    def __init__(
+        self,
+        request,
+        profile,
+        max_rounds,
+        timeout_ms,
+        chunk_counts,
+        max_work_items,
+        cancel=None,
+    ):
+        if not isinstance(request, (Request, CustomRequest)):
+            raise TypeError("cost synthesis requires a collective request")
+        _integer(max_rounds, "max_rounds", 0)
+        if cancel is not None and not callable(cancel):
+            raise TypeError("cost cancellation must be callable")
+        self.deadline = exact._exact_deadline(timeout_ms)
+        self.analysis = _Analysis(profile, max_work_items)
+        request.check_ranks(profile.topology.ranks)
+        self.request = request
+        self.max_rounds = max_rounds
+        self.cancel = cancel
+        self.options = _chunk_options(request, chunk_counts, self.analysis.budget)
+        self.counts = {}
+        self.prepared = {}
+
+    def checkpoint(self):
+        if self.cancel is not None and self.cancel():
+            raise exact._ExactUnproved("cancelled", "cost synthesis was cancelled")
+        exact._budget_ms(self.deadline)
+
+    def _solve_variant(self, variant, chunks, size):
+        width = _width(variant, **size)
+        topology = self.analysis.profile.topology
+        chunk_bytes = width * size["element_bytes"]
+        self.checkpoint()
+        if chunks not in self.counts:
+            self.counts[chunks] = _layout_counts(
+                variant, topology.ranks, self.analysis.budget
+            )
+        inputs, outputs = self.counts[chunks]
+        _data_bytes(inputs, outputs, chunk_bytes)
+        if chunks not in self.prepared:
+            self.prepared[chunks] = _prepare_partition(
+                variant, self.analysis, self.max_rounds, self.deadline, chunks
+            )
+        former = self.prepared[chunks]
+        if former.terminal is not None:
+            return former.terminal, None, None
+        if former.encoding is None:
+            plan = exact._local_plan(topology, variant, former.layout)
+            cost = self.analysis.measure(plan, **size)
+            return CostProof(chunks, "optimal", 0, 0), plan, cost
+        self.analysis.budget.use(former.timing_terms)
+        encoding = former.encoding
+        # Only byte-dependent constraints are scoped to the current size.
+        encoding.solver.push()
+        try:
+            elapsed = _timed_objective(encoding, self.analysis, width, chunk_bytes)
+            return _minimize_cost(
+                encoding,
+                former.flags,
+                elapsed,
+                former.horizon,
+                (topology, variant, former.layout),
+                self.analysis,
+                size,
+                chunks,
+                self.checkpoint,
+            )
+        finally:
+            encoding.solver.pop()
+
+    def solve(self, *, count, elements_per_chunk, element_bytes, allow_unaligned=False):
+        size = {
+            "count": count,
+            "elements_per_chunk": elements_per_chunk,
+            "element_bytes": element_bytes,
+        }
+        proofs = []
+        best_plan = best_cost = None
+        for chunks in self.options:
+            variant = (
+                self.request if chunks is None else replace(self.request, chunks=chunks)
+            )
+            try:
+                proof, plan, cost = self._solve_variant(variant, chunks, size)
+            except _UnalignedCount as error:
+                proofs.append(CostProof(chunks, "unaligned", detail=str(error)))
+            except exact._ExactUnproved as error:
+                proofs.append(CostProof(chunks, error.reason, 0, detail=str(error)))
+            except _CostWorkLimit as error:
+                proofs.append(CostProof(chunks, "work-limit", 0, detail=str(error)))
+            else:
+                proofs.append(proof)
+                if cost is not None and (
+                    best_cost is None or cost.duration_ns < best_cost.duration_ns
+                ):
+                    best_plan, best_cost = plan, cost
+
+        if all(proof.status == "unaligned" for proof in proofs):
+            if not allow_unaligned:
+                raise ValueError("no requested chunk count divides the call count")
+            return CostSynthesis(
+                "unaligned", self.max_rounds, None, None, None, tuple(proofs)
+            )
+        lower = min(
+            (
+                proof.lower_bound_ns
+                for proof in proofs
+                if proof.lower_bound_ns is not None
+            ),
+            default=None,
+        )
+        if best_cost is not None and best_cost.duration_ns == lower:
+            status = "optimal"
+        else:
+            status = "incomplete" if lower is not None else "infeasible"
+        return CostSynthesis(
+            status, self.max_rounds, lower, best_plan, best_cost, tuple(proofs)
+        )
+
+
+def _chunk_options(request, chunk_counts, budget):
+    if isinstance(request, CustomRequest):
+        if chunk_counts is not None:
+            raise ValueError(
+                "custom cost synthesis uses the request's declared chunk layout"
+            )
+        return (None,)
+    if chunk_counts is None:
+        return (request.chunks,)
+    unique = set()
+    for chunks in chunk_counts:
+        budget.use(1)
+        _integer(chunks, "chunk count", 1)
+        unique.add(chunks)
+    if not unique:
+        raise ValueError("cost synthesis requires at least one chunk count")
+    return tuple(sorted(unique))
 
 
 def synthesize_plan_by_cost(
@@ -258,66 +408,9 @@ def synthesize_plan_by_cost(
     max_work_items: int = DEFAULT_COST_WORK_ITEMS,
 ) -> CostSynthesis:
     """Search aligned chunkings and prove minimum modeled time within a cap."""
-    if not isinstance(request, (Request, CustomRequest)):
-        raise TypeError("cost synthesis requires a collective request")
-    _integer(max_rounds, "max_rounds", 0)
-    deadline = exact._exact_deadline(timeout_ms)
-    analysis = _Analysis(profile, max_work_items)
-    request.check_ranks(profile.topology.ranks)
-    if isinstance(request, CustomRequest):
-        if chunk_counts is not None:
-            raise ValueError(
-                "custom cost synthesis uses the request's declared chunk layout"
-            )
-        options = (None,)
-    elif chunk_counts is None:
-        options = (request.chunks,)
-    else:
-        unique = set()
-        for chunks in chunk_counts:
-            analysis.budget.use(1)
-            _integer(chunks, "chunk count", 1)
-            unique.add(chunks)
-        if not unique:
-            raise ValueError("cost synthesis requires at least one chunk count")
-        options = tuple(sorted(unique))
-
-    size = {
-        "count": count,
-        "elements_per_chunk": elements_per_chunk,
-        "element_bytes": element_bytes,
-    }
-    proofs = []
-    best_plan = best_cost = None
-    for chunks in options:
-        variant = request if chunks is None else replace(request, chunks=chunks)
-        try:
-            proof, plan, cost = _partition(
-                variant, analysis, size, max_rounds, deadline, chunks
-            )
-        except _UnalignedCount as error:
-            proofs.append(CostProof(chunks, "unaligned", detail=str(error)))
-        except exact._UnreachableOutput as error:
-            proofs.append(CostProof(chunks, "unreachable", detail=str(error)))
-        except exact._ExactUnproved as error:
-            proofs.append(CostProof(chunks, error.reason, 0, detail=str(error)))
-        except _CostWorkLimit as error:
-            proofs.append(CostProof(chunks, "work-limit", 0, detail=str(error)))
-        else:
-            proofs.append(proof)
-            if cost is not None and (
-                best_cost is None or cost.duration_ns < best_cost.duration_ns
-            ):
-                best_plan, best_cost = plan, cost
-
-    if all(proof.status == "unaligned" for proof in proofs):
-        raise ValueError("no requested chunk count divides the call count")
-    lower = min(
-        (proof.lower_bound_ns for proof in proofs if proof.lower_bound_ns is not None),
-        default=None,
+    session = _CostSession(
+        request, profile, max_rounds, timeout_ms, chunk_counts, max_work_items
     )
-    if best_cost is not None and best_cost.duration_ns == lower:
-        status = "optimal"
-    else:
-        status = "incomplete" if lower is not None else "infeasible"
-    return CostSynthesis(status, max_rounds, lower, best_plan, best_cost, tuple(proofs))
+    return session.solve(
+        count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
+    )

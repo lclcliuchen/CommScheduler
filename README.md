@@ -182,6 +182,30 @@ The solver chooses transfer routes, reduction operands, and their rounds togethe
 
 `--chunks` defines the finite chunk-count search for built-in requests. A custom `--spec` defines its chunk layout, and its `--elements-per-chunk` sets the scalar count in each chunk. The report lists each chunking's proven time interval or the reason its search stopped. Time and work budgets apply across all chunkings. An incomplete result can include a verified incumbent. `--format schedule` writes a plan when the minimum is proved. Python exposes the same search through `synthesize_plan_by_cost(request, profile, ...)`.
 
+### Synthesize a message-size portfolio
+
+```sh
+msccl solve-portfolio --collective broadcast --root 0 --chunks 1 2 3 \
+  --profile examples/performance-broadcast-profile.json --message-bytes 384 400 2400 4800 \
+  --element-bytes 4 --max-rounds 2 --timeout-ms 2500 -o broadcast-portfolio.json
+msccl check-portfolio broadcast-portfolio.json --reprove-timeout-ms 2500
+msccl select-portfolio broadcast-portfolio.json --message-bytes 4800 -o broadcast-large.json
+```
+
+Message bytes measure the largest per-rank input or output buffer. For AllGather, AllToAll, and ReduceScatter, divide these bytes by both the scalar width and the rank count to obtain the call count. For custom layouts, divide by the scalar width and the largest number of chunks in a rank's input or output. Each size must yield a whole call count or chunk width. A point records which chunkings divide that count. The solver accepts up to 128 distinct sizes and covers those exact sizes.
+
+`solve-portfolio` reuses provenance and capacity constraints for each chunking across the listed sizes. One time limit and one work budget cover the entire search in increasing byte order. Equal-cost chunkings select the smaller chunk count. The JSON includes the profile, collective, round cap, per-layout bounds, and content-addressed plan witnesses. `check-portfolio` verifies the saved plans and recalculates their costs. `--reprove-timeout-ms` runs a fresh solve for claimed minima and proven infeasibility and reports the sizes it could establish. `select-portfolio` requires a proven point. Python exposes `synthesize_cost_portfolio`, `read_cost_portfolio`, `verify_cost_portfolio`, and `select_portfolio_plan`. The synthesis callback `cancel` stops between solver checks and preserves previous results.
+
+```sh
+msccl solve-portfolio --collective allgather --chunks 1 2 \
+  --profile examples/performance-allgather-profile.json --message-bytes 64 128 256 \
+  --element-bytes 4 --max-rounds 2 --timeout-ms 2500 -o allgather-portfolio.json
+msccl export-portfolio-catalog allgather-portfolio.json allgather-runtime
+msccl select-runtime allgather-runtime/catalog.json allgather --ranks 2 --count 16 --element-bytes 4
+```
+
+Catalog export uses exact half-open byte windows, one per listed size, and checks every entry with the runtime reader and selector. Use the portfolio's scalar width in catalog queries. All sizes need a proven plan compatible with the legacy XML exporter. Fixed-root broadcast remains available through `select-portfolio`. The catalog carries schedules based on the configured cost model. Its export and checks run on the CPU.
+
 ## Collectives and chunk order
 
 | Collective | Inputs per rank | Outputs per rank |
@@ -383,8 +407,8 @@ msccl export schedule.json --format msccl-xml --protocol LL128 --max-bytes 16777
 msccl check-xml schedule-ll128.xml
 ```
 
-`LL` and `LL128` support out-of-place multi-rank XML with one chunk per
-instruction. Export splits contiguous transfers into unit instructions.
+`LL` and `LL128` support multi-rank XML with one chunk per instruction.
+Export splits contiguous transfers into unit instructions.
 The checker uses eight step credits per directed peer FIFO for these
 protocols. The pinned default buffers carry up to 32,768 bytes per chunk
 in an `LL` grid iteration and 576,000 bytes in an `LL128` grid iteration.
@@ -397,6 +421,13 @@ dependency flags. Imported XML byte windows still apply. Use
 Compact export uses `Simple`. CPU replay checks buffer order, numeric values,
 and contributors. Device timing and selecting protocols on a GPU depend on
 the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
+
+Add `--inplace` for an `LL` or `LL128` AllReduce export that uses the same
+input and output buffer on each rank. The exporter stages intermediate values
+in scratch and waits for each rank's input readers before overwriting its
+buffer. Verification requires local threadblock order or publishing waits for
+aliased reads and writes. Use `--inplace` when selecting or replaying this
+program. Python export takes `inplace=True`. [Pinned in-place selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L309-L371) · [AllReduce dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_reduce.h#L426-L451)
 
 ### Fuse a one-channel program
 

@@ -24,15 +24,18 @@ from . import (
     compile_plan,
     compile_program,
     compose_plans,
+    cost_portfolio_document,
     distributed_alltoall_document,
     estimate_plan_cost,
     expand_plan_instances,
+    export_cost_portfolio_catalog,
     export_msccl_xml,
     find_topology_isomorphism,
     load_runtime_catalog,
     pad_custom_plan,
     padded_layout_document,
     parse_nvidia_smi_topology,
+    read_cost_portfolio,
     read_distributed_alltoall,
     read_hierarchy,
     read_msccl_xml,
@@ -40,15 +43,18 @@ from . import (
     read_performance_profile,
     read_program,
     select_plan_by_cost,
+    select_portfolio_plan,
     simulate,
     simulate_padded_message,
     simulate_runtime_message,
     simulate_runtime_program,
     stock_request,
+    synthesize_cost_portfolio,
     synthesize_plan_by_cost,
     transplant_plan,
     validate,
     validate_runtime_program,
+    verify_cost_portfolio,
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
@@ -363,7 +369,7 @@ def _select_plan(args):
     _write_json(args.output, document)
 
 
-def _solve_cost(args):
+def _cost_request(args):
     if args.profile == args.spec == "-":
         raise ValueError("only one input document can come from standard input")
     profile = read_performance_profile(_read(args.profile))
@@ -382,6 +388,11 @@ def _solve_cost(args):
         if chunks is not None or args.root is not None or args.roots is not None:
             raise ValueError("--spec supplies the entire collective layout")
         request = read_custom_collective(_read(args.spec))
+    return request, profile, chunks
+
+
+def _solve_cost(args):
+    request, profile, chunks = _cost_request(args)
     result = synthesize_plan_by_cost(
         request,
         profile,
@@ -408,6 +419,81 @@ def _solve_cost(args):
             "proofs": [asdict(proof) for proof in result.proofs],
         }
     _write_json(args.output, document)
+
+
+def _solve_portfolio(args):
+    request, profile, chunks = _cost_request(args)
+    portfolio = synthesize_cost_portfolio(
+        request,
+        profile,
+        message_bytes=args.message_bytes,
+        element_bytes=args.element_bytes,
+        max_rounds=args.max_rounds,
+        timeout_ms=args.timeout_ms,
+        chunk_counts=chunks,
+        max_work_items=args.max_work_items,
+    )
+    _write_json(args.output, cost_portfolio_document(portfolio))
+
+
+def _check_portfolio(args):
+    portfolio = read_cost_portfolio(
+        _read(args.portfolio), max_work_items=args.max_work_items
+    )
+    proof = None
+    if args.reprove_timeout_ms is not None:
+        proof = asdict(
+            verify_cost_portfolio(
+                portfolio,
+                timeout_ms=args.reprove_timeout_ms,
+                max_work_items=args.max_work_items,
+            )
+        )
+    _write_json(
+        args.output,
+        {
+            "points": [
+                {"message_bytes": point.message_bytes, "status": point.status}
+                for point in portfolio.points
+            ],
+            "verified_plans": len(portfolio.plans),
+            "fresh_proof": proof,
+        },
+    )
+
+
+def _select_portfolio(args):
+    portfolio = read_cost_portfolio(
+        _read(args.portfolio), max_work_items=args.max_work_items
+    )
+    plan = select_portfolio_plan(portfolio, args.message_bytes)
+    if plan is None:
+        raise ValueError(f"no proven portfolio plan at {args.message_bytes} bytes")
+    _write_json(args.output, plan_document(plan))
+
+
+def _export_portfolio_catalog(args):
+    portfolio = read_cost_portfolio(
+        _read(args.portfolio), max_work_items=args.max_work_items
+    )
+    manifest, assets = export_cost_portfolio_catalog(
+        portfolio, channels=args.channels, max_work_items=args.max_work_items
+    )
+    output = Path(args.directory)
+    output.mkdir()
+    written = []
+    try:
+        for name, xml in assets.items():
+            path = output / name
+            with path.open("xb") as stream:
+                written.append(path)
+                stream.write(xml)
+        _write_json(output / "catalog.json", manifest)
+    except OSError:
+        for path in written:
+            path.unlink(missing_ok=True)
+        output.rmdir()
+        raise
 
 
 def _check(args):
@@ -536,6 +622,8 @@ def _xml_content(plan, args):
         options["max_bytes"] = args.max_bytes
     if args.protocol is not None:
         options["protocol"] = args.protocol
+    if args.inplace:
+        options["inplace"] = True
     if args.compact:
         options["compact"] = True
     if args.reuse_scratch:
@@ -558,6 +646,8 @@ def _check_xml_options(args):
         )
     if args.protocol is not None:
         raise ValueError("--protocol requires msccl-xml format")
+    if args.inplace:
+        raise ValueError("--inplace requires msccl-xml format")
 
 
 def _compile(args):
@@ -592,7 +682,7 @@ def _export(args):
 def _export_padded(args):
     plan = read_plan(_read(args.schedule))
     if not isinstance(plan.request, CustomRequest):
-        raise ValueError("padding requires a Plan with a CustomRequest")
+        raise TypeError("padding requires a Plan with a CustomRequest")
     padded = pad_custom_plan(plan, max_work_items=args.max_work_items)
     program = (
         {"kind": "host", "plan": plan_document(padded.plan)}
@@ -622,7 +712,7 @@ def _simulate_padded(args):
     layout = read_padded_layout(data["layout"])
     program = data["program"]
     if not isinstance(program, dict):
-        raise ValueError("padded artifact program must be an object")
+        raise TypeError("padded artifact program must be an object")
     if (
         layout.host_only
         and set(program) == {"kind", "plan"}
@@ -654,12 +744,20 @@ def _output_argument(parser):
     )
 
 
-def _xml_arguments(parser):
+def _xml_arguments(parser, *, allow_inplace=False):
     parser.add_argument(
         "--protocol",
         choices=tuple(RuntimeProtocol),
         help="XML protocol (default: Simple)",
     )
+    if allow_inplace:
+        parser.add_argument(
+            "--inplace",
+            action="store_true",
+            help="alias inputs and outputs for LL or LL128 allreduce",
+        )
+    else:
+        parser.set_defaults(inplace=False)
     parser.add_argument(
         "--compact",
         action="store_true",
@@ -730,6 +828,15 @@ def _analysis_arguments(parser):
     parser.add_argument("--roots", type=int, nargs="+", help="ordered multiroot lanes")
 
 
+def _cost_input_arguments(parser):
+    parser.add_argument("--element-bytes", type=int, required=True)
+    parser.add_argument(
+        "--profile", required=True, help="topology-bound performance profile JSON"
+    )
+    parser.add_argument("--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS)
+    _output_argument(parser)
+
+
 def _cost_arguments(parser):
     volume = parser.add_mutually_exclusive_group(required=True)
     volume.add_argument(
@@ -738,12 +845,23 @@ def _cost_arguments(parser):
     volume.add_argument(
         "--elements-per-chunk", type=int, help="scalar count per custom chunk"
     )
-    parser.add_argument("--element-bytes", type=int, required=True)
+    _cost_input_arguments(parser)
+
+
+def _cost_search_arguments(parser):
+    request = parser.add_mutually_exclusive_group(required=True)
+    request.add_argument("--collective", choices=_PLAN_NAMES)
+    request.add_argument("--spec", help="v2 custom collective specification")
     parser.add_argument(
-        "--profile", required=True, help="topology-bound performance profile JSON"
+        "--chunks",
+        type=int,
+        nargs="+",
+        help="finite chunk counts to search (default: 1)",
     )
-    parser.add_argument("--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS)
-    _output_argument(parser)
+    parser.add_argument("--root", type=int, help="rank for a single-root collective")
+    parser.add_argument("--roots", type=int, nargs="+", help="ordered multiroot lanes")
+    parser.add_argument("--max-rounds", type=int, required=True)
+    parser.add_argument("--timeout-ms", type=int, required=True)
 
 
 def _parser():
@@ -945,28 +1063,56 @@ def _parser():
     solve_cost = subcommands.add_parser(
         "solve-cost", help="synthesize a minimum-duration plan for a message size"
     )
-    request = solve_cost.add_mutually_exclusive_group(required=True)
-    request.add_argument("--collective", choices=_PLAN_NAMES)
-    request.add_argument("--spec", help="v2 custom collective specification")
-    solve_cost.add_argument(
-        "--chunks",
-        type=int,
-        nargs="+",
-        help="finite chunk counts to search (default: 1)",
-    )
-    solve_cost.add_argument(
-        "--root", type=int, help="rank for a single-root collective"
-    )
-    solve_cost.add_argument(
-        "--roots", type=int, nargs="+", help="ordered multiroot lanes"
-    )
-    solve_cost.add_argument("--max-rounds", type=int, required=True)
-    solve_cost.add_argument("--timeout-ms", type=int, required=True)
+    _cost_search_arguments(solve_cost)
     solve_cost.add_argument(
         "--format", choices=("report", "schedule"), default="report"
     )
     _cost_arguments(solve_cost)
     solve_cost.set_defaults(handler=_solve_cost)
+
+    portfolio = subcommands.add_parser(
+        "solve-portfolio", help="synthesize plans for a finite set of message sizes"
+    )
+    _cost_search_arguments(portfolio)
+    _cost_input_arguments(portfolio)
+    portfolio.add_argument("--message-bytes", type=int, nargs="+", required=True)
+    portfolio.set_defaults(handler=_solve_portfolio)
+
+    check_portfolio = subcommands.add_parser(
+        "check-portfolio",
+        help="validate saved portfolio plans and optionally reprove minima",
+    )
+    check_portfolio.add_argument("portfolio")
+    check_portfolio.add_argument("--reprove-timeout-ms", type=int)
+    check_portfolio.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS
+    )
+    check_portfolio.set_defaults(handler=_check_portfolio)
+    _output_argument(check_portfolio)
+
+    select_portfolio = subcommands.add_parser(
+        "select-portfolio", help="select a proven plan for a configured byte size"
+    )
+    select_portfolio.add_argument("portfolio")
+    select_portfolio.add_argument("--message-bytes", type=int, required=True)
+    select_portfolio.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS
+    )
+    select_portfolio.set_defaults(handler=_select_portfolio)
+    _output_argument(select_portfolio)
+
+    portfolio_catalog = subcommands.add_parser(
+        "export-portfolio-catalog", help="write a verified exact-size runtime catalog"
+    )
+    portfolio_catalog.add_argument("portfolio")
+    portfolio_catalog.add_argument(
+        "directory", help="new directory for the manifest and XML assets"
+    )
+    portfolio_catalog.add_argument("--channels", type=int, default=1)
+    portfolio_catalog.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS
+    )
+    portfolio_catalog.set_defaults(handler=_export_portfolio_catalog)
 
     authored = subcommands.add_parser(
         "compile", help="compile an explicitly authored schedule program"
@@ -990,7 +1136,7 @@ def _parser():
     authored.add_argument(
         "--timeout-ms", type=int, help="time budget for exact scheduling"
     )
-    _xml_arguments(authored)
+    _xml_arguments(authored, allow_inplace=True)
     authored.set_defaults(handler=_compile)
     _output_argument(authored)
 
@@ -1077,7 +1223,7 @@ def _parser():
     )
     export.add_argument("schedule")
     export.add_argument("--format", required=True, choices=("csv", "dot", "msccl-xml"))
-    _xml_arguments(export)
+    _xml_arguments(export, allow_inplace=True)
     export.set_defaults(handler=_export)
     _output_argument(export)
 
@@ -1111,7 +1257,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         args.handler(args)
-    except (OSError, ValueError) as error:
+    except (OSError, TypeError, ValueError) as error:
         parser.error(str(error))
 
 

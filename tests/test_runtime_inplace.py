@@ -1,0 +1,234 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from xml.etree import ElementTree as XML
+
+from test_runtime_protocol import _entry
+from test_runtime_reader import _block, _document, _simple, _step
+
+from msccl import (
+    CatalogQuery,
+    Request,
+    RuntimeCatalog,
+    RuntimeProtocol,
+    Slot,
+    Topology,
+    compile_plan,
+    export_msccl_xml,
+    read_msccl_xml,
+    simulate_runtime_message,
+    simulate_runtime_program,
+    validate_runtime_program,
+)
+from msccl.io import plan_document
+
+
+def _causal_alias(protocol, *, ordered):
+    root = _simple("allreduce", 1, [(1, 1, 0)] * 2, inplace=True)
+    root.set("proto", protocol.value)
+    _step(_block(root[0], send=1), "s", source=("i", 0), publish=int(ordered))
+    _step(
+        _block(root[0], recv=1),
+        "r",
+        target=("o", 0),
+        wait=(0, 0) if ordered else (-1, -1),
+    )
+    _step(_block(root[1], send=0, recv=0), "rrcs", source=("i", 0), target=("o", 0))
+    return _document(root)
+
+
+class RuntimeInplaceTests(unittest.TestCase):
+    def test_multichannel_export_stages_values_and_orders_all_alias_writes(self):
+        plan = compile_plan(
+            Topology.preset("complete", 3, capacity=2), Request("allreduce", 3)
+        )
+        inputs = [[rank * 80 + chunk for chunk in range(9)] for rank in range(3)]
+        for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
+            with self.subTest(protocol=protocol):
+                document = export_msccl_xml(
+                    plan,
+                    protocol=protocol,
+                    channels=2,
+                    inplace=True,
+                    reuse_scratch=True,
+                )
+                root = XML.fromstring(document)
+                self.assertEqual(
+                    (root.get("inplace"), root.get("outofplace")), ("1", "0")
+                )
+                for gpu in root:
+                    output_copies = [
+                        step
+                        for step in gpu.iter("step")
+                        if step.get("dstoff") != "-1" and step.get("dstbuf") == "o"
+                    ]
+                    self.assertEqual(
+                        [step.get("type") for step in output_copies], ["cpy"] * 3
+                    )
+                    self.assertTrue(
+                        all(step.get("srcbuf") == "s" for step in output_copies)
+                    )
+                    self.assertGreaterEqual(
+                        sum(step.get("type") == "nop" for step in gpu.iter("step")), 2
+                    )
+                query = CatalogQuery(
+                    "allreduce", 3, 9, 4, protocol=protocol, inplace=True
+                )
+                original_inputs = [row.copy() for row in inputs]
+                result = simulate_runtime_message(
+                    read_msccl_xml(document), query, inputs
+                )
+                self.assertEqual(
+                    result.values, (tuple(240 + 3 * index for index in range(9)),) * 3
+                )
+                self.assertEqual(
+                    result.origins,
+                    (
+                        tuple(
+                            tuple(Slot(rank, offset) for rank in range(3))
+                            for offset in range(9)
+                        ),
+                    )
+                    * 3,
+                )
+                self.assertEqual(inputs, original_inputs)
+
+    def test_alias_checks_need_local_order_even_with_a_peer_round_trip(self):
+        for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
+            with self.subTest(protocol=protocol):
+                inputs = [[11], [17]]
+                unsafe = read_msccl_xml(_causal_alias(protocol, ordered=False))
+                self.assertEqual(
+                    simulate_runtime_program(
+                        replace(unsafe, _alias_dependencies=None), inputs
+                    ).values,
+                    ((28,), (28,)),
+                )
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "writes a buffer chunk without ordering its prior accesses",
+                ):
+                    validate_runtime_program(unsafe)
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "writes a buffer chunk without ordering its prior accesses",
+                ):
+                    simulate_runtime_message(
+                        unsafe, CatalogQuery("allreduce", 2, 1, 8, inplace=True), inputs
+                    )
+                good = read_msccl_xml(_causal_alias(protocol, ordered=True))
+                result = simulate_runtime_program(good, inputs)
+                self.assertEqual(result.values, ((28,), (28,)))
+                self.assertEqual(result.origins, (((Slot(0, 0), Slot(1, 0)),),) * 2)
+
+    def test_declared_alias_layout_partitions_catalog_and_multi_grid_replay(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 2))
+        batched = {"protocol": RuntimeProtocol.LL, "max_bytes": 512 * 1024}
+        good = _entry(export_msccl_xml(plan, inplace=True, **batched), "alias")
+        other = _entry(export_msccl_xml(plan, **batched), "separate")
+        catalog = RuntimeCatalog((good, other))
+        chunk = 8199
+        count = 2 * chunk
+        inputs = [list(range(count)), list(range(70_000, 70_000 + count))]
+        alias = CatalogQuery("allreduce", 2, count, 8, inplace=True)
+        separate = CatalogQuery("allreduce", 2, count, 8, inplace=False)
+        self.assertIs(catalog.select(alias), good)
+        self.assertIs(catalog.select(separate), other)
+        with self.assertRaisesRegex(ValueError, "layout does not match"):
+            simulate_runtime_message(good.program, separate, inputs)
+        first = simulate_runtime_message(catalog, alias, inputs)
+        second = simulate_runtime_message(catalog, separate, inputs)
+        self.assertEqual(first.grid_iterations, 3)
+        self.assertEqual((first.values, first.origins), (second.values, second.origins))
+        self.assertEqual(
+            first.values, (tuple(70_000 + 2 * index for index in range(count)),) * 2
+        )
+        for origins in first.origins:
+            self.assertTrue(
+                all(
+                    cell == (Slot(0, index), Slot(1, index))
+                    for index, cell in enumerate(origins)
+                )
+            )
+
+    def test_rejects_invalid_modes_and_overlapping_local_reduction(self):
+        source = Topology.preset("line", 2)
+        plan = compile_plan(source, Request("allreduce", 1))
+        with self.assertRaisesRegex(ValueError, "inplace must be a boolean"):
+            export_msccl_xml(plan, protocol="LL", inplace=1)
+        with self.assertRaisesRegex(ValueError, "in-place XML export requires"):
+            export_msccl_xml(plan, inplace=True)
+        with self.assertRaisesRegex(ValueError, "in-place XML export requires"):
+            export_msccl_xml(
+                compile_plan(source, Request("allgather", 1)),
+                protocol="LL128",
+                inplace=True,
+            )
+        too_many = export_msccl_xml(plan, protocol="LL", inplace=True)
+        blocks = XML.fromstring(too_many)
+        step = blocks.find(".//step[@type='re']")
+        step.set("srcbuf", "i")
+        step.set("srcoff", "0")
+        step.set("dstbuf", "o")
+        step.set("dstoff", "0")
+        with self.assertRaisesRegex(ValueError, "overlapping input and output ranges"):
+            read_msccl_xml(_document(blocks))
+
+    def test_cli_export_and_replay_use_same_alias_contract(self):
+        root = Path(__file__).resolve().parents[1]
+        plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
+        environment = [sys.executable, "-m", "msccl"]
+        formatted = subprocess.check_output(
+            [
+                *environment,
+                "export",
+                "-",
+                "--format",
+                "msccl-xml",
+                "--protocol",
+                "LL",
+                "--inplace",
+            ],
+            cwd=root,
+            text=True,
+            input=json.dumps(plan_document(plan)),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "alias.xml"
+            fixture.write_text(formatted)
+            inspected = subprocess.check_output(
+                [*environment, "check-xml", str(fixture)], cwd=root, text=True
+            )
+            replay = subprocess.check_output(
+                [
+                    *environment,
+                    "simulate-message",
+                    "allreduce",
+                    "--xml",
+                    str(fixture),
+                    "--ranks",
+                    "2",
+                    "--count",
+                    "3",
+                    "--element-bytes",
+                    "8",
+                    "--inplace",
+                    "--protocol",
+                    "LL",
+                    "--inputs",
+                    "-",
+                ],
+                cwd=root,
+                text=True,
+                input="[[1,3,5],[2,4,6]]",
+            )
+        self.assertTrue(json.loads(inspected)["inplace"])
+        self.assertEqual(json.loads(replay)["values"], [[3, 7, 11]] * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

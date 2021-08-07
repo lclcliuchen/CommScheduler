@@ -4,11 +4,11 @@
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from .catalog import _scalar_width
 from .check import validate
-from .io import _array, _record, read_topology
+from .io import _array, _record, read_topology, topology_document
 from .model import Collective, CustomRequest, Plan, Topology, Transfer, _integer
 
 PERFORMANCE_FORMAT = "msccl.performance-profile/v2"
@@ -150,6 +150,20 @@ def read_performance_profile(document) -> PerformanceProfile:
         reduction,
         fields.get("round_overhead_ns", 0),
     )
+
+
+def performance_profile_document(profile: PerformanceProfile) -> dict:
+    """Serialize all resource rates and their topology in the profile format."""
+    document = {
+        "format": PERFORMANCE_FORMAT,
+        "topology": topology_document(profile.topology),
+        "links": [asdict(link) for link in profile.links],
+        "groups": [asdict(group) for group in profile.groups],
+        "round_overhead_ns": profile.round_overhead_ns,
+    }
+    if profile.reduction is not None:
+        document["reduction"] = asdict(profile.reduction)
+    return document
 
 
 @dataclass(frozen=True, slots=True)
