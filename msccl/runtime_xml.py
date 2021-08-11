@@ -10,7 +10,12 @@ from xml.etree import ElementTree as XML
 
 from .check import validate
 from .model import Collective, CustomRequest, Plan, Reduce, Slot, Transfer
-from .runtime_protocol import RuntimeProtocol, _grid_window_upper, _runtime_protocol
+from .runtime_protocol import (
+    _MAX_NATIVE_COUNT,
+    RuntimeProtocol,
+    _grid_window_upper,
+    _runtime_protocol,
+)
 from .runtime_reader import read_msccl_xml, validate_runtime_program
 
 DEFAULT_XML_MAX_BYTES = 128 * 1024 * 1024
@@ -22,7 +27,6 @@ _MAX_STEPS = 256
 _MAX_RANKS = 1024  # GPU entries under the <algo> node.
 _MAX_XML_NODES = 4096
 _MAX_BUFFER_CHUNKS = 1 << 15  # A signed 16-bit offset indexes a buffer.
-_MAX_TRANSFER_CHUNKS = 71
 _MAX_REDUCE_FUSION = 16
 # The pinned Simple interpreter consumes NCCL_STEPS / 2 transport steps per
 # single-chunk primitive. Each directed peer FIFO holds two of these chunks.
@@ -124,7 +128,7 @@ def _choose_channels(edges, channels):
     return result
 
 
-def _contiguous_batches(records, max_count=_MAX_TRANSFER_CHUNKS):
+def _contiguous_batches(records, max_count=_MAX_NATIVE_COUNT):
     """Combine equal-buffer contiguous source and destination chunk ranges."""
     batch = []
     for record in sorted(records, key=lambda item: (item[0], item[1])):
@@ -145,11 +149,11 @@ def _contiguous_batches(records, max_count=_MAX_TRANSFER_CHUNKS):
 
 
 class _Lowering:
-    def __init__(self, plan, input_counts, channels, protocol, inplace):
+    def __init__(self, plan, input_counts, channels, protocol, inplace, batch):
         self.plan = plan
         self.inplace = inplace
         self.max_count = (
-            _MAX_TRANSFER_CHUNKS if protocol is RuntimeProtocol.SIMPLE else 1
+            _MAX_NATIVE_COUNT if protocol is RuntimeProtocol.SIMPLE or batch else 1
         )
         self.max_dependencies = protocol.max_step_dependencies
         self.blocks: dict[_Block, list[_Step]] = defaultdict(list)
@@ -710,6 +714,7 @@ def export_msccl_xml(
     max_bytes: int | None = None,
     protocol: RuntimeProtocol | str = RuntimeProtocol.SIMPLE,
     inplace: bool = False,
+    batch: bool = False,
     compact: bool = False,
     reuse_scratch: bool = False,
     max_scratch_slots: int | None = None,
@@ -718,8 +723,8 @@ def export_msccl_xml(
 
     Reuse scratch only where the existing whole-instruction order separates
     lifetimes. The scratch limit, if supplied, applies to each rank separately.
-    LL and LL128 use unit instructions. Supply max_bytes to widen their
-    default one-grid window up to the grid flag limit.
+    Set batch to combine contiguous LL and LL128 copies and transfers.
+    Supply max_bytes to widen their default window up to the grid flag limit.
     In-place LL and LL128 AllReduce publishes results after local input reads.
     """
     protocol = _runtime_protocol(protocol)
@@ -735,6 +740,8 @@ def export_msccl_xml(
         raise ValueError("MSCCL XML compact must be a boolean")
     if type(inplace) is not bool:
         raise ValueError("MSCCL XML inplace must be a boolean")
+    if type(batch) is not bool:
+        raise ValueError("MSCCL XML batch must be a boolean")
     if type(reuse_scratch) is not bool:
         raise ValueError("MSCCL XML reuse_scratch must be a boolean")
     if max_scratch_slots is not None and (
@@ -769,7 +776,7 @@ def export_msccl_xml(
     if blocks is not None:
         scratch = (0,) * len(inputs)
     else:
-        lowered = _Lowering(plan, inputs, channels, protocol, inplace)
+        lowered = _Lowering(plan, inputs, channels, protocol, inplace, batch)
         lowered.lower()
         blocks, scratch = lowered.blocks, lowered.scratch
         if reuse_scratch:

@@ -197,7 +197,15 @@ def _reduction_inputs(payloads, index):
 
 class _Encoding:
     def __init__(
-        self, topology, goals, payloads, deadline, *, initial=None, recipes=None
+        self,
+        topology,
+        goals,
+        payloads,
+        deadline,
+        *,
+        initial=None,
+        recipes=None,
+        can_send=None,
     ):
         try:
             import z3
@@ -213,6 +221,14 @@ class _Encoding:
         self.deadline = deadline
         self.links = topology.links
         self.payloads = payloads
+        self.allowed_sends = (
+            tuple(
+                tuple(can_send(payload, link) for payload in payloads)
+                for link in self.links
+            )
+            if can_send is not None
+            else ((True,) * len(payloads),) * len(self.links)
+        )
         self.index = {payload: index for index, payload in enumerate(payloads)}
         self.goals = tuple(
             (self.index[payload], rank)
@@ -281,15 +297,22 @@ class _Encoding:
         step = len(self.sends)
         before = self.available[-1]
         sends = []
-        for edge, link in enumerate(self.links):
+        forbidden = z3.BoolVal(False, ctx=self.context)
+        for edge, (link, allowed) in enumerate(
+            zip(self.links, self.allowed_sends, strict=True)
+        ):
             self._remaining_ms()
             moves = tuple(
                 z3.Bool(f"send_{step}_{edge}_{i}", ctx=self.context)
-                for i in range(len(self.payloads))
+                if permitted
+                else forbidden
+                for i, permitted in enumerate(allowed)
             )
             sends.append(moves)
             self._limit(moves, link.capacity)
             for i, move in enumerate(moves):
+                if not allowed[i]:
+                    continue
                 self.solver.add(
                     z3.Implies(
                         move,

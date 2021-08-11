@@ -244,8 +244,8 @@ class RuntimeProtocolTests(unittest.TestCase):
         ):
             read_msccl_xml(inplace)
         root = XML.fromstring(xml)
-        root.find(".//step[@type='s']").set("cnt", "2")
-        with self.assertRaisesRegex(ValueError, "single-chunk instructions"):
+        root.find(".//step[@type='re']").set("cnt", "2")
+        with self.assertRaisesRegex(ValueError, "reductions require a single chunk"):
             read_msccl_xml(_document(root))
         root = XML.fromstring(xml)
         for step in root.findall(".//step"):

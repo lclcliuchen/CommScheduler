@@ -286,6 +286,19 @@ msccl plan-hierarchical alltoall --chunks 2 \
 msccl check exchange.json
 ```
 
+### Optimize a hierarchical reduction
+
+```sh
+msccl plan-hierarchical allreduce --routing exact --max-rounds 6 \
+  --topology examples/hierarchy-shared-rails-topology.json \
+  --hierarchy examples/hierarchy-two-groups.json -o hierarchical.json
+msccl check-hierarchical hierarchical.json --hierarchy examples/hierarchy-two-groups.json
+```
+
+The exact mode chooses local reducers and directed gateway routes for each chunk of AllReduce or ReduceScatter. A fabric transmission can carry a complete host sum or a combination of complete host sums. A partial host sum stays inside its host. Transfers and local reductions publish at round boundaries, with all directed link and shared group limits enforced together. The solver proves the minimum number of rounds within the requested horizon and then minimizes fabric transfers for that round count.
+
+The shared-rail example takes six rounds with fixed leaders. Exact search finds four rounds with four fabric transfers. Adding `--max-fabric-transfers 2` finds five rounds. `--format report` records both bounds on fabric transfers and the provenance of every cross-host transfer. The time and model work budgets bound the search. If the time budget expires after proving the round minimum, the report retains the verified plan and marks the fabric minimum as unproved. In Python, use `compile_exact_hierarchical_reduction` and `validate_hierarchical_reduction`.
+
 ### Compose AllToAll across hosts
 
 ```sh
@@ -407,8 +420,7 @@ msccl export schedule.json --format msccl-xml --protocol LL128 --max-bytes 16777
 msccl check-xml schedule-ll128.xml
 ```
 
-`LL` and `LL128` support multi-rank XML with one chunk per instruction.
-Export splits contiguous transfers into unit instructions.
+`LL` and `LL128` support multi-rank XML and default to unit instructions.
 The checker uses eight step credits per directed peer FIFO for these
 protocols. The pinned default buffers carry up to 32,768 bytes per chunk
 in an `LL` grid iteration and 576,000 bytes in an `LL128` grid iteration.
@@ -428,6 +440,16 @@ in scratch and waits for each rank's input readers before overwriting its
 buffer. Verification requires local threadblock order or publishing waits for
 aliased reads and writes. Use `--inplace` when selecting or replaying this
 program. Python export takes `inplace=True`. [Pinned in-place selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L309-L371) · [AllReduce dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_reduce.h#L426-L451)
+
+Add `--batch` or pass `batch=True` to combine contiguous sends, receives,
+and local copies into XML instructions with `cnt` up to 71. The native
+interpreter splits each instruction according to the payload bytes it can
+carry per step and the full logical chunk size. A logical chunk wider than
+one grid uses one chunk per primitive, including at its tail. The verifier
+checks send and receive subgroup sizes and FIFO progress across every
+admitted size class in the XML window. Batched programs use local ordering
+for buffer reads and writes. Reduction and fused instructions retain
+unit counts. [Runtime subgroup limit](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/enqueue.cc#L669-L712) · [Proxy steps](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/proxy.cc#L403-L435)
 
 ### Fuse a one-channel program
 

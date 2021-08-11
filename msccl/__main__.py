@@ -19,6 +19,7 @@ from . import (
     Topology,
     certify_bounds,
     compile_distributed_alltoall,
+    compile_exact_hierarchical_reduction,
     compile_hierarchical_plan,
     compile_pareto_frontier,
     compile_plan,
@@ -53,12 +54,16 @@ from . import (
     synthesize_plan_by_cost,
     transplant_plan,
     validate,
+    validate_hierarchical_reduction,
     validate_runtime_program,
     verify_cost_portfolio,
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
+from .exact import DEFAULT_EXACT_TIMEOUT_MS
+from .hierarchical_exact import DEFAULT_HIERARCHICAL_WORK_ITEMS
+from .hierarchy import HIERARCHY_FORMAT
 from .io import (
     export_csv,
     export_dot,
@@ -219,10 +224,77 @@ def _plan_hierarchical(args):
         raise ValueError("only one input document can come from standard input")
     topology = read_topology(_read(args.topology))
     groups = read_hierarchy(_read(args.hierarchy))
-    plan = compile_hierarchical_plan(
-        topology, Request(args.collective, args.chunks), groups, fallback=args.fallback
+    request = Request(args.collective, args.chunks)
+    limits = {
+        "max_rounds": args.max_rounds,
+        "timeout_ms": args.timeout_ms,
+        "max_fabric_transfers": args.max_fabric_transfers,
+        "max_work_items": args.max_work_items,
+    }
+    if args.routing == "exact":
+        if args.max_rounds is None:
+            raise ValueError("exact hierarchy requires --max-rounds")
+        if args.fallback != "global":
+            raise ValueError("--fallback applies to hierarchical alltoall")
+        result = compile_exact_hierarchical_reduction(
+            topology,
+            request,
+            groups,
+            **{name: value for name, value in limits.items() if value is not None},
+        )
+        document = plan_document(result.plan)
+        if args.format == "report":
+            document = {
+                "format": "msccl.hierarchical-reduction/v2",
+                "status": result.status,
+                "stop_reason": result.stop_reason,
+                "minimum_rounds": len(result.plan.rounds),
+                "fabric_lower_bound": result.fabric_lower_bound,
+                "fabric_upper_bound": len(result.handoffs),
+                "handoffs": [asdict(handoff) for handoff in result.handoffs],
+                "hierarchy": {
+                    "format": HIERARCHY_FORMAT,
+                    "groups": [asdict(group) for group in groups],
+                },
+                "limits": limits
+                | {
+                    "timeout_ms": DEFAULT_EXACT_TIMEOUT_MS
+                    if args.timeout_ms is None
+                    else args.timeout_ms,
+                    "max_work_items": DEFAULT_HIERARCHICAL_WORK_ITEMS
+                    if args.max_work_items is None
+                    else args.max_work_items,
+                },
+                "plan": document,
+            }
+    else:
+        if (
+            any(value is not None for value in limits.values())
+            or args.format == "report"
+        ):
+            raise ValueError(
+                "hierarchical search limits and reports require --routing exact"
+            )
+        document = plan_document(
+            compile_hierarchical_plan(topology, request, groups, fallback=args.fallback)
+        )
+    _write_json(args.output, document)
+
+
+def _check_hierarchical(args):
+    if args.schedule == args.hierarchy == "-":
+        raise ValueError("only one input document can come from standard input")
+    plan = read_plan(_read(args.schedule))
+    groups = read_hierarchy(_read(args.hierarchy))
+    handoffs = validate_hierarchical_reduction(plan, groups)
+    _write_json(
+        args.output,
+        {
+            "rounds": len(plan.rounds),
+            "fabric_transfers": len(handoffs),
+            "handoffs": [asdict(handoff) for handoff in handoffs],
+        },
     )
-    _write_json(args.output, plan_document(plan))
 
 
 def _plan_distributed(args):
@@ -624,6 +696,8 @@ def _xml_content(plan, args):
         options["protocol"] = args.protocol
     if args.inplace:
         options["inplace"] = True
+    if args.batch:
+        options["batch"] = True
     if args.compact:
         options["compact"] = True
     if args.reuse_scratch:
@@ -648,6 +722,8 @@ def _check_xml_options(args):
         raise ValueError("--protocol requires msccl-xml format")
     if args.inplace:
         raise ValueError("--inplace requires msccl-xml format")
+    if args.batch:
+        raise ValueError("--batch requires msccl-xml format")
 
 
 def _compile(args):
@@ -749,6 +825,11 @@ def _xml_arguments(parser, *, allow_inplace=False):
         "--protocol",
         choices=tuple(RuntimeProtocol),
         help="XML protocol (default: Simple)",
+    )
+    parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="combine contiguous LL and LL128 copies and transfers",
     )
     if allow_inplace:
         parser.add_argument(
@@ -978,8 +1059,29 @@ def _parser():
         default="global",
         help="how alltoall handles rank pairs without a route through their groups",
     )
+    hierarchical.add_argument("--routing", choices=("cost", "exact"), default="cost")
+    hierarchical.add_argument(
+        "--max-rounds", type=int, help="required horizon for exact hierarchy"
+    )
+    hierarchical.add_argument(
+        "--max-fabric-transfers", type=int, help="cap on cross-host chunk transmissions"
+    )
+    hierarchical.add_argument("--timeout-ms", type=int)
+    hierarchical.add_argument("--max-work-items", type=int)
+    hierarchical.add_argument(
+        "--format", choices=("schedule", "report"), default="schedule"
+    )
     hierarchical.set_defaults(handler=_plan_hierarchical)
     _output_argument(hierarchical)
+
+    check_hierarchical = subcommands.add_parser(
+        "check-hierarchical",
+        help="verify host provenance for a hierarchical reduction plan",
+    )
+    check_hierarchical.add_argument("schedule")
+    check_hierarchical.add_argument("--hierarchy", required=True)
+    check_hierarchical.set_defaults(handler=_check_hierarchical)
+    _output_argument(check_hierarchical)
 
     distributed = subcommands.add_parser(
         "plan-distributed-alltoall", help="stitch local AllToAll across directed hosts"

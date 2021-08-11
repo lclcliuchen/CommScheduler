@@ -7,12 +7,13 @@ from dataclasses import dataclass
 from .catalog import CatalogQuery, RuntimeCatalog
 from .check import _numeric_sum
 from .model import Slot, _integer
-from .runtime_protocol import RuntimeProtocol
+from .runtime_protocol import RuntimeProtocol, _primitive_chunk_limit
 from .runtime_reader import (
     RuntimeProgram,
     _check_contract,
     _execute_chunks,
     _input_rows,
+    _program_for_message,
     _verify_output_budget,
 )
 
@@ -30,6 +31,7 @@ class RuntimeMessageResult:
     program_name: str
     catalog_id: str | None
     grid_iterations: int | None = None
+    primitive_chunk_limit: int | None = None
 
 
 def _check_program_query(program, query):
@@ -122,12 +124,14 @@ def simulate_runtime_message(
     scalar_rows = _input_rows(
         inputs, tuple(count * width for count in stats.input_chunks)
     )
+    chunk_bytes = width * query.element_bytes
+    program = _program_for_message(program, chunk_bytes)
     output_rows = [[None] * (count * width) for count in stats.output_chunks]
     for offset in range(0, width, grid_width):
         extent = min(grid_width, width - offset)
         # Each primitive accesses offset + chunk_index * width. The same
-        # verified peer order applies in every iteration because both
-        # endpoints process the same number of lanes for each unit step.
+        # verified peer order applies in every iteration. Beyond one grid,
+        # both endpoints have the same tail and the subgroup limit is one.
         chunk_rows = tuple(
             tuple(
                 row[start : start + extent] for start in range(offset, len(row), width)
@@ -160,4 +164,7 @@ def simulate_runtime_message(
         None
         if stats.protocol is RuntimeProtocol.SIMPLE
         else (width + grid_width - 1) // grid_width,
+        None
+        if stats.protocol is RuntimeProtocol.SIMPLE
+        else _primitive_chunk_limit(stats.protocol, chunk_bytes),
     )

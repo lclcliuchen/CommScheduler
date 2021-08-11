@@ -50,6 +50,13 @@ from .distributed import (
     validate_distributed_alltoall,
 )
 from .frontier import ParetoFrontier, ParetoPoint, compile_pareto_frontier
+from .hierarchical_exact import (
+    FabricHandoff,
+    HierarchicalReduction,
+    HierarchicalSearchError,
+    compile_exact_hierarchical_reduction,
+    validate_hierarchical_reduction,
+)
 from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
 from .isomorphism import (
     TopologyMatch,
@@ -127,7 +134,10 @@ __all__ = (
     "DType",
     "DistributedAlltoall",
     "DistributedRoute",
+    "FabricHandoff",
     "GroupPerformance",
+    "HierarchicalReduction",
+    "HierarchicalSearchError",
     "ImportedNvidiaTopology",
     "InputValue",
     "Link",
@@ -165,6 +175,7 @@ __all__ = (
     "Transfer",
     "certify_bounds",
     "compile_distributed_alltoall",
+    "compile_exact_hierarchical_reduction",
     "compile_hierarchical_plan",
     "compile_pareto_frontier",
     "compile_plan",
@@ -208,6 +219,7 @@ __all__ = (
     "validate_bounds",
     "validate_cost_portfolio",
     "validate_distributed_alltoall",
+    "validate_hierarchical_reduction",
     "validate_runtime_program",
     "verify_cost_portfolio",
 )

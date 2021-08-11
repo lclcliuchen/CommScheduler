@@ -11,11 +11,19 @@ from xml.etree import ElementTree as XML
 
 from .check import _finite_number, _numeric_sum
 from .model import CustomRequest, Request, Slot
-from .runtime_protocol import RuntimeProtocol, _grid_window_upper, _runtime_protocol
+from .runtime_protocol import (
+    _MAX_NATIVE_COUNT,
+    RuntimeProtocol,
+    _batch_profiles,
+    _grid_window_upper,
+    _primitive_chunk_limit,
+    _runtime_protocol,
+)
 
 MAX_XML_BYTES = 2 * 1024 * 1024
 _MAX_NODES = 16_384
 _MAX_EVENTS = 16_384
+_MAX_BATCH_PROFILE_EVENTS = 262_144
 _MAX_VALUES = 16_384
 _MAX_OUTPUT_ORIGINS = 262_144
 _MAX_CHUNKS = 32_768
@@ -25,7 +33,6 @@ _MAX_STEPS = 256
 _MAX_REDUCTIONS = 16
 _MAX_CHANNELS = 32
 _MAX_PEERS = 31
-_MAX_COUNT = 71
 _BUILTINS = {"allreduce", "allgather", "alltoall", "reduce_scatter"}
 _READ = {"s", "cpy", "re", "rrc", "rrs", "rrcs"}
 _WRITE = {"r", "cpy", "re", "rcs", "rrc", "rrcs"}
@@ -156,6 +163,8 @@ class RuntimeProgram:
     _dependencies: tuple[tuple[int, ...], ...]
     _order: tuple[int, ...]
     _alias_dependencies: tuple[tuple[int, ...], ...] | None = None
+    _batch_blocks: tuple[_Block, ...] = ()
+    _batch_profiles: tuple[int, ...] = ()
 
 
 class _BoundedTree(XML.TreeBuilder):
@@ -309,12 +318,15 @@ def _read_step(step, index, layout, protocol):
     if kind not in _OPCODES:
         raise ValueError(f"unsupported runtime XML opcode {kind!r}")
     count = _number(
-        attrs, "cnt", 0 if kind == "nop" else 1, 0 if kind == "nop" else _MAX_COUNT
+        attrs,
+        "cnt",
+        0 if kind == "nop" else 1,
+        0 if kind == "nop" else _MAX_NATIVE_COUNT,
     )
     if kind in _FUSED and count != 1:
         raise ValueError("fused runtime XML instructions require a single chunk")
-    if protocol is not RuntimeProtocol.SIMPLE and count > 1:
-        raise ValueError("low-latency runtime XML requires single-chunk instructions")
+    if protocol is not RuntimeProtocol.SIMPLE and count > 1 and kind == "re":
+        raise ValueError("low-latency runtime XML reductions require a single chunk")
     depid = _number(attrs, "depid", -1, _MAX_BLOCKS - 1)
     deps = _number(attrs, "deps", -1, _MAX_STEPS - 1)
     if (depid < 0) != (deps < 0):
@@ -426,7 +438,13 @@ def _at_offset(address, offset):
     return replace(address, offset=address.offset + offset)
 
 
-def _actions_for(blocks, fifo_chunks, *, local_alias):
+def _packets(operations, size):
+    for operation in operations:
+        for offset in range(0, len(operation), size):
+            yield operation[offset : offset + size]
+
+
+def _actions_for(blocks, fifo_chunks, *, local_order, packet_chunks=None):
     actions, parents, barriers = [], [], []
     publish = {}
     queues = defaultdict(list)
@@ -473,25 +491,34 @@ def _actions_for(blocks, fifo_chunks, *, local_alias):
                 "runtime XML wait must reference a publishing step in another threadblock on the same rank"
             )
         parents[action].append(publish[dependency])
-    alias_dependencies = tuple(map(tuple, parents)) if local_alias else None
+    alias_dependencies = tuple(map(tuple, parents)) if local_order else None
     traffic = []
     for edge in sorted({edge for edge, _ in queues}):
         sends = queues[edge, "send"]
         receives = queues[edge, "receive"]
         if tuple(map(len, sends)) != tuple(map(len, receives)):
+            if packet_chunks is None:
+                raise ValueError(
+                    f"runtime XML peer FIFO instruction counts do not pair on channel {edge[0]} {edge[1]}->{edge[2]}"
+                )
+        sends = tuple(_packets(sends, packet_chunks or 1))
+        receives = tuple(_packets(receives, packet_chunks or 1))
+        if tuple(map(len, sends)) != tuple(map(len, receives)):
             raise ValueError(
-                f"runtime XML peer FIFO instruction counts do not pair on channel {edge[0]} {edge[1]}->{edge[2]}"
+                f"runtime XML peer FIFO primitive counts do not pair on channel {edge[0]} {edge[1]}->{edge[2]}"
             )
         pending = deque()
         count = 0
         for sent, received in zip(sends, receives, strict=True):
+            # Each peer primitive consumes one step. A conservative host
+            # execution transfers its entire payload before any receive lane.
+            parents[received[0]].append(sent[-1])
+            if len(pending) == fifo_chunks:
+                parents[sent[0]].append(pending.popleft())
+            pending.append(received[-1])
             for sender, receiver in zip(sent, received, strict=True):
                 actions[receiver] = replace(actions[receiver], sender=sender)
-                parents[receiver].append(sender)
-                if len(pending) == fifo_chunks:
-                    parents[sender].append(pending.popleft())
-                pending.append(receiver)
-                count += 1
+            count += len(sent)
         traffic.append((*edge, count))
     try:
         order = tuple(TopologicalSorter(dict(enumerate(parents))).static_order())
@@ -503,6 +530,36 @@ def _actions_for(blocks, fifo_chunks, *, local_alias):
         order,
         tuple(traffic),
         alias_dependencies,
+    )
+
+
+def _batch_graph(blocks, protocol, capacity):
+    try:
+        return _actions_for(
+            blocks, protocol.fifo_chunks, local_order=True, packet_chunks=capacity
+        )
+    except ValueError as error:
+        raise ValueError(f"low-latency batch limit {capacity}: {error}") from error
+
+
+def _program_for_message(program, chunk_bytes):
+    if not program._batch_profiles:
+        return program
+    protocol = program.stats.protocol
+    capacity = min(
+        program._batch_profiles[-1], _primitive_chunk_limit(protocol, chunk_bytes)
+    )
+    if capacity == program._batch_profiles[0]:
+        return program
+    actions, dependencies, order, _, local = _batch_graph(
+        program._batch_blocks, protocol, capacity
+    )
+    return replace(
+        program,
+        _actions=actions,
+        _dependencies=dependencies,
+        _order=order,
+        _alias_dependencies=local,
     )
 
 
@@ -544,15 +601,52 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         raise ValueError(
             "runtime XML low-latency scratch allocation exceeds native size range"
         )
-    blocks = tuple(
+    rank_blocks = tuple(
         _read_blocks(gpu, layout, ranks, channels, protocol)
         for gpu, layout, _, _ in gpu_layouts
     )
-    actions, dependencies, order, traffic, alias_dependencies = _actions_for(
-        (block for group in blocks for block in group),
-        protocol.fifo_chunks,
-        local_alias=low_latency and inplace,
+    blocks = tuple(block for group in rank_blocks for block in group)
+    batched = low_latency and any(
+        step.count > 1 for block in blocks for step in block.instructions
     )
+    profiles = ()
+    if batched:
+        largest = max(
+            (
+                step.count
+                for block in blocks
+                for step in block.instructions
+                if step.kind in _SEND or step.kind in _RECEIVE
+            ),
+            default=1,
+        )
+        profiles = _batch_profiles(
+            protocol,
+            loop_chunks,
+            lower,
+            _grid_window_upper(protocol, loop_chunks, upper),
+            largest,
+        )
+        if not profiles:
+            raise ValueError("low-latency batch byte window has no aligned message")
+        events = sum(
+            max(1, step.count) for block in blocks for step in block.instructions
+        )
+        if events * len(profiles) > _MAX_BATCH_PROFILE_EVENTS:
+            raise ValueError(
+                "low-latency batch certification exceeds the CPU profile event limit"
+            )
+        graph = _batch_graph(blocks, protocol, profiles[0])
+        # All admitted limits share the same local flag order and flat peer
+        # chunk order. Recheck progress at each limit because credits apply
+        # to physical subgroups, then retain one graph for logical replay.
+        for capacity in profiles[1:]:
+            _batch_graph(blocks, protocol, capacity)
+    else:
+        graph = _actions_for(
+            blocks, protocol.fifo_chunks, local_order=low_latency and inplace
+        )
+    actions, dependencies, order, traffic, alias_dependencies = graph
     stats = RuntimeStats(
         name,
         collective,
@@ -565,13 +659,20 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         tuple(entry[2] for entry in gpu_layouts),
         tuple(entry[3] for entry in gpu_layouts),
         scratch_chunks,
-        tuple(map(len, blocks)),
-        tuple(sum(len(block.instructions) for block in group) for group in blocks),
+        tuple(map(len, rank_blocks)),
+        tuple(sum(len(block.instructions) for block in group) for group in rank_blocks),
         traffic,
         protocol,
     )
     return RuntimeProgram(
-        stats, layout, actions, dependencies, order, alias_dependencies
+        stats,
+        layout,
+        actions,
+        dependencies,
+        order,
+        alias_dependencies,
+        blocks if batched else (),
+        profiles,
     )
 
 
@@ -686,7 +787,11 @@ def _execute_chunks(program, rows, request, combine):
         def read(address):
             if address not in memory:
                 raise ValueError(f"{location} reads an uninitialized buffer chunk")
-            preceding = after_alias if address.buffer == "alias" else after
+            preceding = (
+                after_alias
+                if program._batch_profiles or address.buffer == "alias"
+                else after
+            )
             if writers.get(address, 0) & ~preceding:
                 raise ValueError(
                     f"{location} reads a buffer chunk without ordering its writer"
@@ -714,7 +819,11 @@ def _execute_chunks(program, rows, request, combine):
             payloads[index] = result
         if action.target is not None:
             target = action.target
-            preceding = after_alias if target.buffer == "alias" else after
+            preceding = (
+                after_alias
+                if program._batch_profiles or target.buffer == "alias"
+                else after
+            )
             if (writers.get(target, 0) | readers[target]) & ~(preceding | here):
                 raise ValueError(
                     f"{location} writes a buffer chunk without ordering its prior accesses"
