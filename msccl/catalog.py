@@ -63,6 +63,7 @@ class CatalogQuery:
     request: CustomRequest | None = None
     topology: Topology | None = None
     protocol: RuntimeProtocol | str | None = None
+    allow_input_writes: bool = False
 
     def __post_init__(self):
         if not isinstance(self.collective, str):
@@ -76,6 +77,8 @@ class CatalogQuery:
         _scalar_width(self.element_bytes)
         if type(self.inplace) is not bool:
             raise ValueError("inplace must be a Boolean")
+        if type(self.allow_input_writes) is not bool:
+            raise TypeError("allow_input_writes must be a boolean")
         if self.protocol is not None:
             object.__setattr__(self, "protocol", _runtime_protocol(self.protocol))
         if self.message_bytes > _MAX_MESSAGE_BYTES:
@@ -112,6 +115,7 @@ class CatalogEntry:
     min_bytes: int | None = None
     max_bytes: int | None = None
     request: CustomRequest | None = None
+    allow_input_writes: bool = False
     program: RuntimeProgram = field(init=False, repr=False, compare=False)
 
     def __post_init__(self, document):
@@ -127,7 +131,7 @@ class CatalogEntry:
             )
         if sha256(document).hexdigest() != self.sha256:
             raise ValueError(f"catalog XML digest mismatch for {self.id!r}")
-        program = read_msccl_xml(document)
+        program = read_msccl_xml(document, allow_input_writes=self.allow_input_writes)
         validate_runtime_program(program, request=self.request)
         stats = program.stats
         if stats.collective == "alltoall" and stats.inplace:
@@ -222,6 +226,8 @@ def _incompatibilities(entry, query):
         reasons.append("rank count differs")
     if program.inplace != query.inplace:
         reasons.append("buffer layout differs")
+    if program.mutates_inputs and not query.allow_input_writes:
+        reasons.append("program writes to its separate input buffer")
     if query.protocol is not None and program.protocol is not query.protocol:
         reasons.append("runtime protocol differs")
     if entry.request != query.request:
@@ -344,7 +350,7 @@ def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
             value,
             "catalog entry",
             ("id", "xml", "sha256"),
-            ("priority", "min_bytes", "max_bytes", "request"),
+            ("priority", "min_bytes", "max_bytes", "request", "allow_input_writes"),
         )
         asset = manifest.parent.joinpath(*_asset_parts(entry["xml"])).resolve()
         if not asset.is_relative_to(manifest.parent):
@@ -366,6 +372,7 @@ def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
                 min_bytes=entry.get("min_bytes"),
                 max_bytes=entry.get("max_bytes"),
                 request=contract,
+                allow_input_writes=entry.get("allow_input_writes", False),
             )
         )
     return RuntimeCatalog(tuple(loaded))

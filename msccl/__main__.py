@@ -20,6 +20,7 @@ from . import (
     certify_bounds,
     compile_distributed_alltoall,
     compile_exact_hierarchical_reduction,
+    compile_fused_reduction,
     compile_hierarchical_plan,
     compile_pareto_frontier,
     compile_plan,
@@ -28,16 +29,20 @@ from . import (
     cost_portfolio_document,
     distributed_alltoall_document,
     estimate_plan_cost,
+    expand_fused_reduction,
     expand_plan_instances,
     export_cost_portfolio_catalog,
+    export_fused_reduction_xml,
     export_msccl_xml,
     find_topology_isomorphism,
+    fused_reduction_document,
     load_runtime_catalog,
     pad_custom_plan,
     padded_layout_document,
     parse_nvidia_smi_topology,
     read_cost_portfolio,
     read_distributed_alltoall,
+    read_fused_reduction,
     read_hierarchy,
     read_msccl_xml,
     read_padded_layout,
@@ -54,6 +59,7 @@ from . import (
     synthesize_plan_by_cost,
     transplant_plan,
     validate,
+    validate_fused_reduction,
     validate_hierarchical_reduction,
     validate_runtime_program,
     verify_cost_portfolio,
@@ -62,6 +68,7 @@ from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
 from .exact import DEFAULT_EXACT_TIMEOUT_MS
+from .fused_reduction import DEFAULT_FUSED_WORK_ITEMS
 from .hierarchical_exact import DEFAULT_HIERARCHICAL_WORK_ITEMS
 from .hierarchy import HIERARCHY_FORMAT
 from .io import (
@@ -217,6 +224,59 @@ def _plan(args):
     )
     validate(plan)
     _write_json(args.output, plan_document(plan))
+
+
+def _write_fused(args, trace):
+    if args.format == "msccl-xml":
+        options = {
+            name: value
+            for name, value in (
+                ("channels", args.channels),
+                ("max_bytes", args.max_bytes),
+            )
+            if value is not None
+        }
+        _write(
+            args.output,
+            export_fused_reduction_xml(
+                trace, max_work_items=args.max_work_items, **options
+            ),
+        )
+        return
+    if args.channels is not None or args.max_bytes is not None:
+        raise ValueError("fused XML options require --format msccl-xml")
+    document = (
+        fused_reduction_document(trace)
+        if args.format == "trace"
+        else plan_document(
+            expand_fused_reduction(trace, max_work_items=args.max_work_items)
+        )
+    )
+    _write_json(args.output, document)
+
+
+def _plan_fused(args):
+    trace = compile_fused_reduction(
+        read_topology(_read(args.topology)),
+        Request(args.collective, args.chunks),
+        max_steps=args.max_steps,
+        timeout_ms=args.timeout_ms,
+        max_work_items=args.max_work_items,
+    )
+    _write_fused(args, trace)
+
+
+def _check_fused(args):
+    trace = read_fused_reduction(_read(args.trace), max_work_items=args.max_work_items)
+    _write_json(
+        args.output,
+        asdict(validate_fused_reduction(trace, max_work_items=args.max_work_items)),
+    )
+
+
+def _export_fused(args):
+    trace = read_fused_reduction(_read(args.trace), max_work_items=args.max_work_items)
+    _write_fused(args, trace)
 
 
 def _plan_hierarchical(args):
@@ -605,19 +665,19 @@ def _compose(args):
     _write_json(args.output, plan_document(plan))
 
 
-def _runtime_program(path):
+def _runtime_program(path, *, allow_input_writes=False):
     if path == "-":
         document = sys.stdin.buffer.read(MAX_XML_BYTES + 1)
     else:
         with Path(path).open("rb") as stream:
             document = stream.read(MAX_XML_BYTES + 1)
-    return read_msccl_xml(document)
+    return read_msccl_xml(document, allow_input_writes=allow_input_writes)
 
 
 def _runtime(args):
     if (args.xml, args.spec, args.inputs).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
-    program = _runtime_program(args.xml)
+    program = _runtime_program(args.xml, allow_input_writes=args.allow_input_writes)
     request = (
         read_custom_collective(_read(args.spec)) if args.spec is not None else None
     )
@@ -644,6 +704,7 @@ def _catalog_query(args):
         request=request,
         topology=topology,
         protocol=args.protocol,
+        allow_input_writes=args.allow_input_writes,
     )
 
 
@@ -678,7 +739,7 @@ def _simulate_message(args):
     source = (
         load_runtime_catalog(args.catalog)
         if args.catalog is not None
-        else _runtime_program(args.xml)
+        else _runtime_program(args.xml, allow_input_writes=args.allow_input_writes)
     )
     result = simulate_runtime_message(
         source, query, _read(args.inputs), max_work_items=args.max_work_items
@@ -820,6 +881,16 @@ def _output_argument(parser):
     )
 
 
+def _fused_export_arguments(parser, choices, default):
+    parser.add_argument("--format", choices=choices, default=default)
+    parser.add_argument("--channels", type=int, help="maximum Simple XML channels")
+    parser.add_argument(
+        "--max-bytes", type=int, help="exclusive XML message byte limit"
+    )
+    parser.add_argument("--max-work-items", type=int, default=DEFAULT_FUSED_WORK_ITEMS)
+    _output_argument(parser)
+
+
 def _xml_arguments(parser, *, allow_inplace=False):
     parser.add_argument(
         "--protocol",
@@ -884,12 +955,21 @@ def _plan_arguments(parser):
     _output_argument(parser)
 
 
+def _input_write_argument(parser):
+    parser.add_argument(
+        "--allow-input-writes",
+        action="store_true",
+        help="accept a verified legacy ReduceScatter input accumulator",
+    )
+
+
 def _runtime_query_arguments(parser):
     parser.add_argument("collective", help="collective name or custom")
     parser.add_argument("--ranks", type=int, required=True)
     parser.add_argument("--count", type=int, required=True, help="call element count")
     parser.add_argument("--element-bytes", type=int, required=True)
     parser.add_argument("--inplace", action="store_true")
+    _input_write_argument(parser)
     parser.add_argument(
         "--protocol",
         choices=tuple(RuntimeProtocol),
@@ -1034,6 +1114,37 @@ def _parser():
     )
     custom.add_argument("spec", help="path to a v2 custom collective JSON document")
     _plan_arguments(custom)
+
+    fused = subcommands.add_parser(
+        "plan-fused", help="prove a minimum-step receive-and-reduce trace"
+    )
+    fused.add_argument(
+        "collective",
+        choices=(Collective.ALLREDUCE.value, Collective.REDUCE_SCATTER.value),
+    )
+    fused.add_argument("--topology", required=True, help="v2 topology JSON document")
+    fused.add_argument("--chunks", type=int, default=1)
+    fused.add_argument("--max-steps", type=int, required=True)
+    fused.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)
+    _fused_export_arguments(fused, ("trace", "schedule", "msccl-xml"), "trace")
+    fused.set_defaults(handler=_plan_fused)
+
+    check_fused = subcommands.add_parser(
+        "check-fused", help="verify fused trace provenance and capacity"
+    )
+    check_fused.add_argument("trace")
+    check_fused.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_FUSED_WORK_ITEMS
+    )
+    check_fused.set_defaults(handler=_check_fused)
+    _output_argument(check_fused)
+
+    export_fused = subcommands.add_parser(
+        "export-fused", help="lower a validated fused reduction trace"
+    )
+    export_fused.add_argument("trace")
+    _fused_export_arguments(export_fused, ("schedule", "msccl-xml"), "msccl-xml")
+    export_fused.set_defaults(handler=_export_fused)
 
     hierarchical = subcommands.add_parser(
         "plan-hierarchical", help="compile a collective across rank groups"
@@ -1291,6 +1402,7 @@ def _parser():
     for command in (check_xml, simulate_xml):
         command.add_argument("xml", help="MSCCL runtime XML file or - for stdin")
         command.add_argument("--spec", help="v2 custom collective specification")
+        _input_write_argument(command)
         command.set_defaults(handler=_runtime, inputs=None)
         _output_argument(command)
     simulate_xml.add_argument(

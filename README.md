@@ -299,6 +299,20 @@ The exact mode chooses local reducers and directed gateway routes for each chunk
 
 The shared-rail example takes six rounds with fixed leaders. Exact search finds four rounds with four fabric transfers. Adding `--max-fabric-transfers 2` finds five rounds. `--format report` records both bounds on fabric transfers and the provenance of every cross-host transfer. The time and model work budgets bound the search. If the time budget expires after proving the round minimum, the report retains the verified plan and marks the fabric minimum as unproved. In Python, use `compile_exact_hierarchical_reduction` and `validate_hierarchical_reduction`.
 
+### Fuse peer receives with local sums
+
+```sh
+msccl plan-fused allreduce --max-steps 2 \
+  --topology examples/hierarchy-shared-rails-topology.json -o fused.json
+msccl check-fused fused.json
+msccl export-fused fused.json -o fused.xml
+msccl export-fused fused.json --format schedule -o portable.json
+```
+
+The fused planner searches AllReduce or ReduceScatter with one current accumulator per rank and chunk. Each step can receive at most one peer contribution per rank and chunk. Both operands come from the start of that step, and a receive publishes their sum in a fresh slot. The solver proves the minimum step count within the supplied bound. Directed link and shared capacity limits apply to every step. A directed topology can support a general collective plan while admitting no plan under the single-accumulator rules. Use `msccl plan` for general routing in that case.
+
+The shared-rail AllReduce requires two fused steps for one chunk. The portable schedule expands each fused step into separate transfer and reduction rounds. The Simple XML export emits each peer send and its `rrc` receive-reduce-copy operation directly. The receiver reads its previous accumulator and writes a different buffer address, including on links where both peers send in the same step. The runtime reader checks peer order, buffer dependencies, and output origins. The step count describes the model. Use `compile_fused_reduction`, `validate_fused_reduction`, and `export_fused_reduction_xml` from Python.
+
 ### Compose AllToAll across hosts
 
 ```sh
@@ -513,6 +527,17 @@ reader limits UTF-8 documents to 2 MiB and rejects XML directives,
 unsupported instructions, and programs that exceed its graph or provenance
 limits.
 
+Some legacy out-of-place ReduceScatter programs accumulate partial sums in
+the input buffer before copying the result into a separate output. To inspect
+or replay one, pass `--allow-input-writes` or call
+`read_msccl_xml(xml, allow_input_writes=True)`. The checker requires a
+single-chunk accumulation to preserve the original input slot's prior
+contributors and the ReduceScatter column. Local threadblock order or a
+publishing wait must order conflicting input accesses. `check-xml` reports
+`mutates_inputs` for these programs. The native program can overwrite
+its caller's input buffer. CPU replay updates private storage and returns the
+collective outputs and their original input slots. [Pinned interpreter buffer offsets](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L142-L197)
+
 The checker pairs each directed peer FIFO by channel and transfer count
 and tracks progress with the protocol's credit window. It follows
 threadblock dependencies, checks initialized and ordered buffer accesses,
@@ -542,6 +567,9 @@ grid iteration limit. For a custom
 program, also provide the request with `--spec`. In Python,
 `load_runtime_catalog(path).select(CatalogQuery(...))` returns a verified
 entry, and `.inspect(query)` provides diagnostics for every entry.
+For legacy input accumulators, opt in at the catalog entry with
+`"allow_input_writes": true` and at selection or message replay with
+`--allow-input-writes` (Python `CatalogQuery(allow_input_writes=True, ...)`).
 
 ### Replay a full aligned message
 

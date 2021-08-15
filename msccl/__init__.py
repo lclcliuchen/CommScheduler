@@ -50,6 +50,17 @@ from .distributed import (
     validate_distributed_alltoall,
 )
 from .frontier import ParetoFrontier, ParetoPoint, compile_pareto_frontier
+from .fused_exact import FusedReductionError, compile_fused_reduction
+from .fused_reduction import (
+    FusedReductionStats,
+    FusedReductionTrace,
+    ReceiveReduce,
+    expand_fused_reduction,
+    fused_reduction_document,
+    read_fused_reduction,
+    validate_fused_reduction,
+)
+from .fused_runtime import export_fused_reduction_xml
 from .hierarchical_exact import (
     FabricHandoff,
     HierarchicalReduction,
@@ -135,6 +146,9 @@ __all__ = (
     "DistributedAlltoall",
     "DistributedRoute",
     "FabricHandoff",
+    "FusedReductionError",
+    "FusedReductionStats",
+    "FusedReductionTrace",
     "GroupPerformance",
     "HierarchicalReduction",
     "HierarchicalSearchError",
@@ -152,6 +166,7 @@ __all__ = (
     "PlanCost",
     "PlanStats",
     "RankGroup",
+    "ReceiveReduce",
     "Reduce",
     "ReductionPerformance",
     "ReplanConflict",
@@ -176,6 +191,7 @@ __all__ = (
     "certify_bounds",
     "compile_distributed_alltoall",
     "compile_exact_hierarchical_reduction",
+    "compile_fused_reduction",
     "compile_hierarchical_plan",
     "compile_pareto_frontier",
     "compile_plan",
@@ -184,10 +200,13 @@ __all__ = (
     "cost_portfolio_document",
     "distributed_alltoall_document",
     "estimate_plan_cost",
+    "expand_fused_reduction",
     "expand_plan_instances",
     "export_cost_portfolio_catalog",
+    "export_fused_reduction_xml",
     "export_msccl_xml",
     "find_topology_isomorphism",
+    "fused_reduction_document",
     "load_runtime_catalog",
     "pack_padded_inputs",
     "pad_custom_plan",
@@ -197,6 +216,7 @@ __all__ = (
     "program_document",
     "read_cost_portfolio",
     "read_distributed_alltoall",
+    "read_fused_reduction",
     "read_hierarchy",
     "read_msccl_xml",
     "read_padded_layout",
@@ -219,6 +239,7 @@ __all__ = (
     "validate_bounds",
     "validate_cost_portfolio",
     "validate_distributed_alltoall",
+    "validate_fused_reduction",
     "validate_hierarchical_reduction",
     "validate_runtime_program",
     "verify_cost_portfolio",

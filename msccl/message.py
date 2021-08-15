@@ -42,6 +42,8 @@ def _check_program_query(program, query):
         )
     if stats.inplace != query.inplace:
         raise ValueError("runtime program layout does not match the message")
+    if stats.mutates_inputs and not query.allow_input_writes:
+        raise ValueError("runtime program writes to its separate input buffer")
     if query.protocol is not None and stats.protocol is not query.protocol:
         raise ValueError("runtime program protocol does not match the message")
     if query.collective == "alltoall" and query.inplace:

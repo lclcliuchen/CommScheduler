@@ -87,6 +87,7 @@ class RuntimeStats:
     instructions: tuple[int, ...]
     traffic: tuple[tuple[int, int, int, int], ...]
     protocol: RuntimeProtocol = RuntimeProtocol.SIMPLE
+    mutates_inputs: bool = False
 
     @property
     def supported_max_bytes(self) -> int:
@@ -310,7 +311,7 @@ def _read_address(attrs, which, layout, count, used):
     return layout.address(buffer, offset)
 
 
-def _read_step(step, index, layout, protocol):
+def _read_step(step, index, layout, protocol, *, allow_input_writes):
     attrs = _attributes(step, "step", _STEP_FIELDS)
     if len(step) or _number(attrs, "s", 0, _MAX_STEPS - 1) != index:
         raise ValueError("runtime XML step indices must be consecutive leaf elements")
@@ -338,7 +339,14 @@ def _read_step(step, index, layout, protocol):
     source = _read_address(attrs, "src", layout, count, kind in _READ)
     target = _read_address(attrs, "dst", layout, count, kind in _WRITE)
     if target is not None and not layout.inplace and target.buffer == "i":
-        raise ValueError("out-of-place runtime XML may not write its input buffer")
+        if not allow_input_writes:
+            raise ValueError("out-of-place runtime XML may not write its input buffer")
+        if count != 1 or not (
+            kind == "re" or (kind in {"rrc", "rrcs"} and source == target)
+        ):
+            raise ValueError(
+                "mutable ReduceScatter inputs only support single-chunk accumulation into the same input slot"
+            )
     if (
         source
         and target
@@ -397,7 +405,7 @@ def _check_block(block, protocol):
         )
 
 
-def _read_blocks(gpu, layout, ranks, channels, protocol):
+def _read_blocks(gpu, layout, ranks, channels, protocol, *, allow_input_writes):
     if len(gpu) > _MAX_BLOCKS:
         raise ValueError("runtime XML exceeds the per-rank threadblock limit")
     blocks = {}
@@ -423,7 +431,9 @@ def _read_blocks(gpu, layout, ranks, channels, protocol):
         if not 0 < len(element) <= _MAX_STEPS:
             raise ValueError("runtime XML threadblock must contain 1 to 256 steps")
         steps = tuple(
-            _read_step(step, position, layout, protocol)
+            _read_step(
+                step, position, layout, protocol, allow_input_writes=allow_input_writes
+            )
             for position, step in enumerate(element)
         )
         block = _Block(layout.rank, index, channel, send, receive, steps)
@@ -563,8 +573,12 @@ def _program_for_message(program, chunk_bytes):
     )
 
 
-def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
-    """Parse UTF-8 XML, validate its structure, and match every peer FIFO."""
+def read_msccl_xml(
+    document: str | bytes, *, allow_input_writes: bool = False
+) -> RuntimeProgram:
+    """Parse and match peer FIFOs, optionally allowing legacy ReduceScatter accumulators."""
+    if type(allow_input_writes) is not bool:
+        raise TypeError("allow_input_writes must be a boolean")
     root = _parse_xml(document)
     attrs = _attributes(
         root, "algo", _ROOT_FIELDS, ("outofplace", "minBytes", "maxBytes")
@@ -602,10 +616,22 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
             "runtime XML low-latency scratch allocation exceeds native size range"
         )
     rank_blocks = tuple(
-        _read_blocks(gpu, layout, ranks, channels, protocol)
+        _read_blocks(
+            gpu,
+            layout,
+            ranks,
+            channels,
+            protocol,
+            allow_input_writes=allow_input_writes and collective == "reduce_scatter",
+        )
         for gpu, layout, _, _ in gpu_layouts
     )
     blocks = tuple(block for group in rank_blocks for block in group)
+    mutates_inputs = any(
+        step.target is not None and step.target.buffer == "i"
+        for block in blocks
+        for step in block.instructions
+    )
     batched = low_latency and any(
         step.count > 1 for block in blocks for step in block.instructions
     )
@@ -644,7 +670,9 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
             _batch_graph(blocks, protocol, capacity)
     else:
         graph = _actions_for(
-            blocks, protocol.fifo_chunks, local_order=low_latency and inplace
+            blocks,
+            protocol.fifo_chunks,
+            local_order=mutates_inputs or (low_latency and inplace),
         )
     actions, dependencies, order, traffic, alias_dependencies = graph
     stats = RuntimeStats(
@@ -663,6 +691,7 @@ def read_msccl_xml(document: str | bytes) -> RuntimeProgram:
         tuple(sum(len(block.instructions) for block in group) for group in rank_blocks),
         traffic,
         protocol,
+        mutates_inputs,
     )
     return RuntimeProgram(
         stats,
@@ -760,6 +789,13 @@ def _execute_chunks(program, rows, request, combine):
         for rank, (layout, row) in enumerate(zip(program._layouts, rows, strict=True))
         for offset, value in enumerate(row)
     }
+    mutable_columns = 0
+    if stats.mutates_inputs:
+        # A ReduceScatter input column contains the same offset at all ranks.
+        # Mark the rank starts so a shift selects any column without scanning it.
+        mutable_columns = ((1 << (stats.ranks * stats.chunks_per_loop)) - 1) // (
+            (1 << stats.chunks_per_loop) - 1
+        )
     writers, readers = {}, defaultdict(int)
     payloads = {}
     action_bits = [1 << index for index in range(len(program._actions))]
@@ -784,15 +820,19 @@ def _execute_chunks(program, rows, request, combine):
         here = action_bits[index]
         location = f"rank {action.location[0]} block {action.location[1]} step {action.location[2]}"
 
+        def preceding(address):
+            if (
+                program._batch_profiles
+                or address.buffer == "alias"
+                or (stats.mutates_inputs and address.buffer == "i")
+            ):
+                return after_alias
+            return after
+
         def read(address):
             if address not in memory:
                 raise ValueError(f"{location} reads an uninitialized buffer chunk")
-            preceding = (
-                after_alias
-                if program._batch_profiles or address.buffer == "alias"
-                else after
-            )
-            if writers.get(address, 0) & ~preceding:
+            if writers.get(address, 0) & ~preceding(address):
                 raise ValueError(
                     f"{location} reads a buffer chunk without ordering its writer"
                 )
@@ -819,15 +859,17 @@ def _execute_chunks(program, rows, request, combine):
             payloads[index] = result
         if action.target is not None:
             target = action.target
-            preceding = (
-                after_alias
-                if program._batch_profiles or target.buffer == "alias"
-                else after
-            )
-            if (writers.get(target, 0) | readers[target]) & ~(preceding | here):
+            if (writers.get(target, 0) | readers[target]) & ~(preceding(target) | here):
                 raise ValueError(
                     f"{location} writes a buffer chunk without ordering its prior accesses"
                 )
+            if stats.mutates_inputs and target.buffer == "i":
+                previous = memory[target][1]
+                origins = result[1]
+                if previous & ~origins or origins & ~(mutable_columns << target.offset):
+                    raise ValueError(
+                        f"{location} must preserve the original input column of the updated ReduceScatter slot"
+                    )
             memory[target] = result
             writers[target] = here
             readers[target] = 0
