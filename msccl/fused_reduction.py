@@ -32,9 +32,11 @@ class ReceiveReduce:
     source: Slot
     accumulator: Slot
     target: Slot
+    wire_round: int = 0
 
     def __post_init__(self):
         _integer(self.lane, "receive-reduce lane", 0)
+        _integer(self.wire_round, "receive-reduce wire round", 0)
         if any(
             not isinstance(slot, Slot)
             for slot in (self.source, self.accumulator, self.target)
@@ -83,6 +85,7 @@ class FusedReductionStats:
     transfers: int
     peak_link_load: int
     capacity_group_peaks: tuple[tuple[str, int], ...]
+    wire_rounds: int = 0
 
 
 def _shape(topology, request):
@@ -102,6 +105,15 @@ def _output_lanes(request, ranks):
     )
 
 
+def _wire_buckets(operations):
+    rounds = {}
+    for operation in operations:
+        rounds.setdefault(operation.wire_round, []).append(operation)
+    if rounds and max(rounds) + 1 != len(rounds):
+        raise ValueError("fused wire rounds must be consecutive from zero in each step")
+    return tuple(rounds[index] for index in range(len(rounds)))
+
+
 def _trace_stats(trace, work):
     topology = trace.topology
     ranks, lanes = topology.ranks, _shape(topology, trace.request)
@@ -115,10 +127,11 @@ def _trace_stats(trace, work):
     current = [[Slot(rank, lane) for lane in range(lanes)] for rank in range(ranks)]
     masks = [[1 << rank] * lanes for rank in range(ranks)]
     known = {slot for row in current for slot in row}
-    peak = transfers = 0
+    peak = transfers = wire_rounds = 0
     group_peaks = {group.name: 0 for group in topology.capacity_groups}
     for step, operations in enumerate(trace.steps):
         work.charge(1 + len(operations))
+        wire_rounds += len(_wire_buckets(operations))
         link_uses, group_uses, pending = Counter(), Counter(), {}
         for op in operations:
             source, target = op.source.rank, op.target.rank
@@ -144,23 +157,25 @@ def _trace_stats(trace, work):
                 raise ValueError(f"fused step {step} would add a contributor twice")
             pending[target, lane] = (op.target, incoming | local)
             known.add(op.target)
-            link_uses[edge] += 1
-            if link_uses[edge] > capacities[edge]:
+            resource = op.wire_round, edge
+            link_uses[resource] += 1
+            if link_uses[resource] > capacities[edge]:
                 raise ValueError(
-                    f"fused step {step} exceeds directed link capacity for {edge}"
+                    f"fused step {step} wire round {op.wire_round} exceeds directed link capacity for {edge}"
                 )
             work.charge(len(groups[edge]))
             for group in groups[edge]:
-                group_uses[group.name] += 1
-                if group_uses[group.name] > group.capacity:
+                resource = op.wire_round, group.name
+                group_uses[resource] += 1
+                if group_uses[resource] > group.capacity:
                     raise ValueError(
-                        f"fused step {step} exceeds capacity group {group.name!r}"
+                        f"fused step {step} wire round {op.wire_round} exceeds capacity group {group.name!r}"
                     )
         for (rank, lane), (slot, origins) in pending.items():
             current[rank][lane], masks[rank][lane] = slot, origins
         transfers += len(operations)
         peak = max(peak, max(link_uses.values(), default=0))
-        for name, load in group_uses.items():
+        for (_, name), load in group_uses.items():
             group_peaks[name] = max(group_peaks[name], load)
     full = (1 << ranks) - 1
     for rank, row in enumerate(_output_lanes(trace.request, ranks)):
@@ -173,7 +188,12 @@ def _trace_stats(trace, work):
                     f"rank {rank} fused output {offset} has incorrect collective provenance"
                 )
     return FusedReductionStats(
-        ranks, len(trace.steps), transfers, peak, tuple(group_peaks.items())
+        ranks,
+        len(trace.steps),
+        transfers,
+        peak,
+        tuple(group_peaks.items()),
+        wire_rounds,
     )
 
 
@@ -201,15 +221,18 @@ def expand_fused_reduction(
             next_slot[rank] = max(next_slot[rank], op.target.index + 1)
     rounds = []
     for step in trace.steps:
-        sends, sums = [], []
-        for op in step:
-            rank = op.target.rank
-            temporary = Slot(rank, next_slot[rank])
-            next_slot[rank] += 1
-            sends.append(Transfer(op.source, temporary))
-            sums.append(Reduce((op.accumulator, temporary), op.target))
-        if sends:
-            rounds.extend((sends, sums))
+        sums = []
+        for bucket in _wire_buckets(step):
+            sends = []
+            for op in bucket:
+                rank = op.target.rank
+                temporary = Slot(rank, next_slot[rank])
+                next_slot[rank] += 1
+                sends.append(Transfer(op.source, temporary))
+                sums.append(Reduce((op.accumulator, temporary), op.target))
+            rounds.append(sends)
+        if sums:
+            rounds.append(sums)
     plan = Plan(trace.topology, trace.request, rounds, trace.outputs)
     validate(plan)
     return plan
@@ -227,6 +250,7 @@ def fused_reduction_document(trace: FusedReductionTrace) -> dict:
                     "source": _slot_document(op.source),
                     "accumulator": _slot_document(op.accumulator),
                     "target": _slot_document(op.target),
+                    **({"wire_round": op.wire_round} if op.wire_round else {}),
                 }
                 for op in step
             ]
@@ -244,10 +268,12 @@ def read_fused_reduction(
             value,
             "receive-reduce operation",
             ("lane", "source", "accumulator", "target"),
+            ("wire_round",),
         )
         return ReceiveReduce(
             fields["lane"],
             *(_read_slot(fields[name]) for name in ("source", "accumulator", "target")),
+            wire_round=fields.get("wire_round", 0),
         )
 
     fields = _record(

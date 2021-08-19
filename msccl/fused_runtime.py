@@ -3,6 +3,7 @@
 """Lower immutable receive-and-reduce traces to out-of-place Simple XML."""
 
 from collections import defaultdict
+from operator import attrgetter
 
 from .fused_reduction import (
     DEFAULT_FUSED_WORK_ITEMS,
@@ -82,7 +83,7 @@ def export_fused_reduction_xml(
         return _Reference(block, len(instructions) - 1)
 
     for phase in trace.steps:
-        for op in phase:
+        for op in sorted(phase, key=attrgetter("wire_round")):
             source, target = op.source.rank, op.target.rank
             out = final.get(op.target)
             if out is None:
