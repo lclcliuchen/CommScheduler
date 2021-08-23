@@ -2,6 +2,8 @@
 
 """Bounded minimum-step search for receive-and-reduce collectives."""
 
+from dataclasses import replace
+
 from . import exact
 from .bounds import _distances, _Work, _WorkLimit
 from .fused_reduction import (
@@ -85,6 +87,18 @@ class _FusedEncoding:
         if len(flags) > capacity:
             self.solver.add(self.z3.AtMost(*flags, capacity))
 
+    def _constrain_capacity(self, moves):
+        for edge, flags in zip(self.topology.links, moves, strict=True):
+            self._limit(flags, edge.capacity)
+        for capacity, edges in self.groups:
+            self._limit(tuple(flag for edge in edges for flag in moves[edge]), capacity)
+
+    def _place_transfers(self, moves):
+        self._constrain_capacity(moves)
+
+    def _wire_round(self, model, step, edge, lane):
+        return 0
+
     def _append_step(self):
         z3 = self.z3
         step = len(self.moves)
@@ -97,10 +111,7 @@ class _FusedEncoding:
             )
             for index in range(len(links))
         )
-        for edge, flags in zip(links, moves, strict=True):
-            self._limit(flags, edge.capacity)
-        for capacity, edges in self.groups:
-            self._limit(tuple(flag for edge in edges for flag in moves[edge]), capacity)
+        self._place_transfers(moves)
 
         before, after = self.masks[-1], []
         for rank, edges in enumerate(self.incoming):
@@ -124,14 +135,16 @@ class _FusedEncoding:
         self.moves.append(moves)
         self.masks.append(tuple(after))
 
-    def witness(self, steps):
+    def _goals_at(self, steps):
         while len(self.moves) < steps:
             self._append_step()
-        conditions = tuple(
+        return tuple(
             self.masks[steps][rank][lane] == self.full
             for rank, row in enumerate(self.output_lanes)
             for lane in row
         )
+
+    def _query(self, conditions, description):
         self.solver.set(timeout=exact._budget_ms(self.deadline))
         status = self.solver.check(*conditions)
         if status == self.z3.sat:
@@ -141,8 +154,11 @@ class _FusedEncoding:
         reason = self.solver.reason_unknown()
         raise FusedReductionError(
             "timeout" if reason in ("timeout", "canceled") else "solver-unknown",
-            f"fused planning stopped at {steps} steps ({reason}); minimum remains unproved",
+            f"fused planning stopped at {description} ({reason}); minimum remains unproved",
         )
+
+    def witness(self, steps):
+        return self._query(self._goals_at(steps), f"{steps} steps")
 
     def materialize(self, model, horizon):
         ranks = self.topology.ranks
@@ -151,9 +167,11 @@ class _FusedEncoding:
         ]
         fresh = [self.lanes] * ranks
         steps = []
-        for flags in self.moves[:horizon]:
+        for step_index, flags in enumerate(self.moves[:horizon]):
             operations = []
-            for edge, active in zip(self.topology.links, flags, strict=True):
+            for edge_index, (edge, active) in enumerate(
+                zip(self.topology.links, flags, strict=True)
+            ):
                 for lane, condition in enumerate(active):
                     if self.z3.is_true(model.eval(condition, model_completion=True)):
                         version = Slot(edge.target, fresh[edge.target])
@@ -163,6 +181,7 @@ class _FusedEncoding:
                                 current[edge.source][lane],
                                 current[edge.target][lane],
                                 version,
+                                self._wire_round(model, step_index, edge_index, lane),
                             )
                         )
                         fresh[edge.target] += 1
@@ -182,13 +201,105 @@ class _FusedEncoding:
             used = tuple(operation for operation in step if operation.target in needed)
             for operation in used:
                 needed.update((operation.source, operation.accumulator))
-            required.append(used)
+            # Removing an unused accumulator can leave a gap in its step's
+            # transfer order. Compact round numbers without changing occupancy.
+            rounds = {
+                old: new
+                for new, old in enumerate(sorted({op.wire_round for op in used}))
+            }
+            required.append(
+                tuple(
+                    op
+                    if op.wire_round == rounds[op.wire_round]
+                    else replace(op, wire_round=rounds[op.wire_round])
+                    for op in used
+                )
+            )
         return FusedReductionTrace(
             self.topology, self.request, tuple(reversed(required)), outputs
         )
 
 
-def _solve(topology, request, lanes, maximum, deadline, work):
+class _PackedEncoding(_FusedEncoding):
+    def __init__(self, topology, request, lanes, deadline, wire_budget, per_step):
+        super().__init__(topology, request, lanes, deadline)
+        self.wire_budget = wire_budget
+        self.per_step = per_step
+        self.spans = []
+        self.positions = []
+
+    def _place_transfers(self, moves):
+        z3 = self.z3
+        step = len(self.spans)
+        span = z3.Int(f"wire_span_{step}", ctx=self.context)
+        self.solver.add(span >= 0, span <= self.per_step)
+        positions = tuple(
+            tuple(
+                z3.Int(f"wire_round_{step}_{edge}_{lane}", ctx=self.context)
+                for lane in range(self.lanes)
+            )
+            for edge in range(len(moves))
+        )
+        parameters = tuple(
+            tuple(zip(flags, order, strict=True))
+            for flags, order in zip(moves, positions, strict=True)
+        )
+        for row in parameters:
+            exact._budget_ms(self.deadline)
+            for move, position in row:
+                self.solver.add(
+                    z3.Implies(move, z3.And(position >= 0, position < span))
+                )
+        for wire_round in range(self.per_step):
+            exact._budget_ms(self.deadline)
+            self._constrain_capacity(
+                tuple(
+                    tuple(
+                        z3.And(move, position == wire_round) for move, position in row
+                    )
+                    for row in parameters
+                )
+            )
+        self.spans.append(span)
+        self.positions.append(positions)
+
+    def _wire_round(self, model, step, edge, lane):
+        return model.eval(
+            self.positions[step][edge][lane], model_completion=True
+        ).as_long()
+
+    def witness(self, steps, *, max_wire_rounds=None):
+        goals = self._goals_at(steps)
+        budget = self.wire_budget if max_wire_rounds is None else max_wire_rounds
+        fits = self.z3.Sum(self.spans[:steps]) <= budget
+        return self._query((*goals, fits), f"{steps} steps and {budget} wire rounds")
+
+    def minimize_wire_rounds(self, steps, model):
+        def witness_rounds(trace):
+            return sum(
+                len({op.wire_round for op in operations}) for operations in trace.steps
+            )
+
+        trace = self.materialize(model, steps)
+        lower, upper = steps, witness_rounds(trace)
+        while lower < upper:
+            probe = (lower + upper) // 2
+            witness = self.witness(steps, max_wire_rounds=probe)
+            if witness is None:
+                lower = probe + 1
+            else:
+                trace = self.materialize(witness, steps)
+                upper = witness_rounds(trace)
+                if not lower <= upper <= probe:
+                    raise RuntimeError(
+                        "fused wire round witness contradicts a proven bound"
+                    )
+        if lower != upper:
+            raise RuntimeError("fused wire round witness has fewer rounds than steps")
+        return trace
+
+
+def _solve(topology, request, lanes, maximum, deadline, work, wire_budget):
     ranks = topology.ranks
     work.charge(ranks * lanes)
     if ranks == 1:
@@ -201,21 +312,33 @@ def _solve(topology, request, lanes, maximum, deadline, work):
 
     # Every nonempty step adds a contributor to some rank and lane, so idle
     # steps can be removed before reaching this publication bound.
-    requested = min(maximum, ranks * lanes * (ranks - 1))
-    terms_per_step = (
-        ranks
-        * lanes
-        * (
-            ranks
-            + 3 * len(topology.links)
-            + sum(len(group.links) for group in topology.capacity_groups)
-        )
-    )
+    publications = ranks * lanes * (ranks - 1)
+    requested = min(maximum, publications)
+    groups = sum(len(group.links) for group in topology.capacity_groups)
+    links = len(topology.links)
+    terms_per_step = ranks * lanes * (ranks + 3 * links + groups)
+    if wire_budget is not None:
+        # A nonempty step uses a wire round. Packing one publication in each
+        # round is a finite upper bound, even when capacities are shared.
+        wire_budget = min(wire_budget, publications)
+        if wire_budget < lower:
+            raise FusedReductionError(
+                "infeasible", f"fused provenance requires at least {lower} wire rounds"
+            )
+        requested = min(requested, wire_budget)
+        per_step = min(wire_budget, ranks * lanes)
+        terms_per_step += lanes * (3 * links + per_step * (links + groups))
     available = min(work.remaining, exact._MAX_MODEL_TERMS) // terms_per_step
     limit = min(requested, available)
     result = None
     if lower <= limit:
-        encoding = _FusedEncoding(topology, request, lanes, deadline)
+        encoding = (
+            _FusedEncoding(topology, request, lanes, deadline)
+            if wire_budget is None
+            else _PackedEncoding(
+                topology, request, lanes, deadline, wire_budget, per_step
+            )
+        )
         result = exact._search(encoding, lower, limit)
     if result is None:
         if limit < requested:
@@ -227,10 +350,14 @@ def _solve(topology, request, lanes, maximum, deadline, work):
             raise FusedReductionError(
                 reason, f"fused model budget prevents searching past {limit} steps"
             )
+        bandwidth = "" if wire_budget is None else f" and {wire_budget} wire rounds"
         raise FusedReductionError(
-            "infeasible", f"no fused reduction satisfies the model within {limit} steps"
+            "infeasible",
+            f"no fused reduction satisfies the model within {limit} steps{bandwidth}",
         )
     steps, model = result
+    if isinstance(encoding, _PackedEncoding):
+        return encoding.minimize_wire_rounds(steps, model)
     return encoding.materialize(model, steps)
 
 
@@ -239,16 +366,30 @@ def compile_fused_reduction(
     request: Request,
     *,
     max_steps: int,
+    max_wire_rounds: int | None = None,
     timeout_ms: int = exact.DEFAULT_EXACT_TIMEOUT_MS,
     max_work_items: int = DEFAULT_FUSED_WORK_ITEMS,
 ) -> FusedReductionTrace:
-    """Prove a minimum-step trace with one incoming accumulator per lane per step."""
+    """Prove a minimum-step trace, then a minimum wire-round count if bounded.
+
+    With no wire-round bound each step uses one round. Passing a bound allows
+    several capacity-limited transfer rounds inside a step. All operands still
+    come from the beginning of that step.
+    """
     lanes = _shape(topology, request)
     _integer(max_steps, "max_steps", 0)
+    if max_wire_rounds is not None:
+        _integer(max_wire_rounds, "max_wire_rounds", 0)
     deadline = exact._exact_deadline(timeout_ms)
     try:
         trace = _solve(
-            topology, request, lanes, max_steps, deadline, _Work(max_work_items)
+            topology,
+            request,
+            lanes,
+            max_steps,
+            deadline,
+            _Work(max_work_items),
+            max_wire_rounds,
         )
     except _WorkLimit as error:
         raise FusedReductionError(

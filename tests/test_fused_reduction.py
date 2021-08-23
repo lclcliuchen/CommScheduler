@@ -40,7 +40,7 @@ from msccl.fused_exact import _FusedEncoding
 from msccl.io import read_plan
 
 
-def _lane_histories(topology, destinations, horizon):
+def _lane_histories(topology, destinations, step_widths):
     # Enumerate one lane's origin masks and occupied resources. The tests use
     # unit-capacity links and groups, so a bit identifies each used resource.
     groups = topology.groups_by_link()
@@ -58,16 +58,18 @@ def _lane_histories(topology, destinations, horizon):
         edges[link.target].append((link.source, resources))
     stride = len(topology.links) + len(group_bits)
     states = {tuple(1 << rank for rank in range(topology.ranks)): {0}}
-    for step in range(horizon):
+    wire_offset = 0
+    for width in step_widths:
         next_states = defaultdict(set)
         for state, history in states.items():
             choices = [
                 (
                     (local, 0),
                     *(
-                        (local | state[source], mask)
+                        (local | state[source], mask << (wire_round * stride))
                         for source, mask in edges[rank]
                         if not local & state[source]
+                        for wire_round in range(wire_offset, wire_offset + width)
                     ),
                 )
                 for rank, local in enumerate(state)
@@ -80,10 +82,9 @@ def _lane_histories(topology, destinations, horizon):
                     used |= resources
                 else:
                     after = tuple(mask for mask, _ in events)
-                    next_states[after].update(
-                        earlier | (used << (step * stride)) for earlier in history
-                    )
+                    next_states[after].update(earlier | used for earlier in history)
         states = next_states
+        wire_offset += width
     full = (1 << topology.ranks) - 1
     footprints = sorted(
         {
@@ -102,9 +103,13 @@ def _lane_histories(topology, destinations, horizon):
 
 
 def enumerate_fused_feasibility(topology, output_lanes, horizon):
-    """Explore single-lane histories, then search for disjoint capacity use."""
+    return enumerate_fused_wire_feasibility(topology, output_lanes, (1,) * horizon)
+
+
+def enumerate_fused_wire_feasibility(topology, output_lanes, step_widths):
+    """Explore single-lane histories, then search for disjoint wire capacity use."""
     footprints = {
-        destinations: _lane_histories(topology, destinations, horizon)
+        destinations: _lane_histories(topology, destinations, step_widths)
         for destinations in set(output_lanes)
     }
     remaining = sorted(
