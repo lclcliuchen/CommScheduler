@@ -260,6 +260,7 @@ def _plan_fused(args):
         read_topology(_read(args.topology)),
         Request(args.collective, args.chunks),
         max_steps=args.max_steps,
+        max_wire_rounds=args.max_wire_rounds,
         timeout_ms=args.timeout_ms,
         max_work_items=args.max_work_items,
     )
@@ -1125,6 +1126,11 @@ def _parser():
     fused.add_argument("--topology", required=True, help="v2 topology JSON document")
     fused.add_argument("--chunks", type=int, default=1)
     fused.add_argument("--max-steps", type=int, required=True)
+    fused.add_argument(
+        "--max-wire-rounds",
+        type=int,
+        help="total transfer rounds, with several wire rounds allowed per dependency step",
+    )
     fused.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)
     _fused_export_arguments(fused, ("trace", "schedule", "msccl-xml"), "trace")
     fused.set_defaults(handler=_plan_fused)

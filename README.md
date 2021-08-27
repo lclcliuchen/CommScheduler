@@ -313,6 +313,19 @@ The fused planner searches AllReduce or ReduceScatter with one current accumulat
 
 The shared-rail AllReduce requires two fused steps for one chunk. The portable schedule expands each fused step into separate transfer and reduction rounds. The Simple XML export emits each peer send and its `rrc` receive-reduce-copy operation directly. The receiver reads its previous accumulator and writes a different buffer address, including on links where both peers send in the same step. The runtime reader checks peer order, buffer dependencies, and output origins. The step count describes the model. Use `compile_fused_reduction`, `validate_fused_reduction`, and `export_fused_reduction_xml` from Python.
 
+### Budget transfer rounds across fused steps
+
+```sh
+msccl plan-fused allreduce --chunks 2 --max-steps 2 --max-wire-rounds 4 \
+  --topology examples/hierarchy-shared-rails-topology.json -o packed.json
+msccl check-fused packed.json
+msccl export-fused packed.json --format schedule -o packed-schedule.json
+```
+
+With `--max-wire-rounds`, the planner can place transfers in several capacity-limited rounds within one dependency step. Those transfers all read the step-start accumulators. The search first minimizes dependency steps within the requested bounds and then minimizes total wire rounds. The shared-rail example uses two dependency steps and four wire rounds. Its default one-wire-round-per-step schedule uses four dependency steps. `check-fused` reports both counts. In Python, pass `max_wire_rounds` to `compile_fused_reduction`.
+
+Every transfer has a wire-round index, with zero as the trace document's default. The verifier applies each directed link and shared capacity group in every wire round, including groups that overlap. The portable schedule emits the wire rounds in order followed by the local reductions for that step. The Simple XML keeps peer ordering and data dependencies for the same values. The wire-round count describes capacity in the portable plan. [Pinned upstream step and round model](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/SYNTHESIS.md#steps-and-rounds)
+
 ### Compose AllToAll across hosts
 
 ```sh

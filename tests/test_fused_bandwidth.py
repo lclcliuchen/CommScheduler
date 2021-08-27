@@ -1,11 +1,16 @@
+import json
+import subprocess
+import sys
 import unittest
 from dataclasses import replace
 from importlib.util import find_spec
 from itertools import combinations, pairwise
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from test_fused_reduction import enumerate_fused_wire_feasibility, replay_fused_xml
-from test_hierarchical_exact import shared_rails
+from test_hierarchical_exact import TOPOLOGY, shared_rails
 
 from msccl import (
     CapacityGroup,
@@ -114,6 +119,43 @@ class FusedWireTraceTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("z3"), "exact packed fused planning requires z3-solver")
 class ExactWireBudgetTests(unittest.TestCase):
+    def test_cli_exports_a_checked_two_step_schedule_at_the_wire_bound(self):
+        def run(*arguments, check=True):
+            return subprocess.run(
+                [sys.executable, "-m", "msccl", *arguments],
+                check=check,
+                capture_output=True,
+                text=True,
+            )
+
+        with TemporaryDirectory() as folder:
+            trace = Path(folder) / "trace.json"
+            arguments = (
+                "plan-fused",
+                "allreduce",
+                "--topology",
+                str(TOPOLOGY),
+                "--chunks",
+                "2",
+                "--max-steps",
+                "2",
+            )
+            run(*arguments, "--max-wire-rounds", "4", "-o", str(trace))
+            original = trace.read_bytes()
+            report = json.loads(run("check-fused", str(trace)).stdout)
+            self.assertEqual((report["steps"], report["wire_rounds"]), (2, 4))
+            schedule = json.loads(
+                run("export-fused", str(trace), "--format", "schedule").stdout
+            )
+            self.assertEqual(len(schedule["rounds"]), 6)
+            xml = run("export-fused", str(trace), "--format", "msccl-xml").stdout
+            self.assertEqual(xml.count('type="rrc"'), 16)
+            rejected = run(
+                *arguments, "--max-wire-rounds", "3", "-o", str(trace), check=False
+            )
+            self.assertIn("3 wire rounds", rejected.stderr)
+            self.assertEqual(trace.read_bytes(), original)
+
     def test_half_duplex_planner_finds_exchange_with_one_dependency_step(self):
         request = Request("allreduce", 1)
         topology = _half_duplex()
