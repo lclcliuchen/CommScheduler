@@ -144,7 +144,7 @@ def replay_fused_xml(document, data, width):
             for instruction in block.findall("step"):
                 cmd = instruction.attrib
                 key = rank, identifier, int(cmd["s"])
-                assert cmd["type"] in ("s", "rrc", "cpy") and cmd["cnt"] == "1"
+                assert cmd["type"] in ("s", "r", "rrc", "cpy") and cmd["cnt"] == "1"
                 parents[key] = {previous} if previous is not None else set()
                 if int(cmd["depid"]) >= 0:
                     parents[key].add((rank, int(cmd["depid"]), int(cmd["deps"])))
@@ -152,7 +152,7 @@ def replay_fused_xml(document, data, width):
                 previous = key
                 if cmd["type"] == "s":
                     queues[channel, rank, int(block.attrib["send"])][0].append(key)
-                elif cmd["type"] == "rrc":
+                elif cmd["type"] in ("r", "rrc"):
                     queues[channel, int(block.attrib["recv"]), rank][1].append(key)
 
     receive_from = {}
@@ -183,12 +183,15 @@ def replay_fused_xml(document, data, width):
         cmd = commands[key]
         prior = parents[key].union(*(ancestry[parent] for parent in parents[key]))
         ancestry[key] = prior
-        inputs = region(rank, cmd, "src")
-        assert all(
-            writers.get(address) in prior or address not in writers
-            for address in inputs
-        )
-        values = tuple(contents[address] for address in inputs)
+        if cmd["type"] == "r":
+            values = delivered[receive_from[key]]
+        else:
+            inputs = region(rank, cmd, "src")
+            assert all(
+                writers.get(address) in prior or address not in writers
+                for address in inputs
+            )
+            values = tuple(contents[address] for address in inputs)
         if cmd["type"] == "s":
             delivered[key] = values
             continue

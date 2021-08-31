@@ -8,6 +8,7 @@ from operator import attrgetter
 from .fused_reduction import (
     DEFAULT_FUSED_WORK_ITEMS,
     FusedReductionTrace,
+    ReceiveCopy,
     _shape,
     validate_fused_reduction,
 )
@@ -36,7 +37,7 @@ def export_fused_reduction_xml(
     max_bytes: int = DEFAULT_XML_MAX_BYTES,
     max_work_items: int = DEFAULT_FUSED_WORK_ITEMS,
 ) -> str:
-    """Emit one send and one receive-reduce-copy per verified trace operation.
+    """Emit a peer send paired with a receive or receive-reduce-copy.
 
     The receiver reads its old accumulator and writes a different address.
     Separate send and receive blocks retain a dependency on each old version.
@@ -79,7 +80,8 @@ def export_fused_reduction_xml(
             raise ValueError(
                 f"rank {block.rank} exceeds the fused XML block step limit"
             )
-        instructions.append(_Step(kind, slots[source], target, 1, dependency))
+        address = slots[source] if source is not None else None
+        instructions.append(_Step(kind, address, target, 1, dependency))
         return _Reference(block, len(instructions) - 1)
 
     for phase in trace.steps:
@@ -97,7 +99,10 @@ def export_fused_reduction_xml(
             emit(_Block(source, channel, send=target), "s", op.source)
             receive = _Block(target, channel, recv=source)
             slots[op.target] = out
-            writers[op.target] = emit(receive, "rrc", op.accumulator, out)
+            if isinstance(op, ReceiveCopy):
+                writers[op.target] = emit(receive, "r", None, out)
+            else:
+                writers[op.target] = emit(receive, "rrc", op.accumulator, out)
 
     for slot, address in final.items():
         if slots[slot] != address:

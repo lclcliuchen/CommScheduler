@@ -54,6 +54,7 @@ from .fused_exact import FusedReductionError, compile_fused_reduction
 from .fused_reduction import (
     FusedReductionStats,
     FusedReductionTrace,
+    ReceiveCopy,
     ReceiveReduce,
     expand_fused_reduction,
     fused_reduction_document,
@@ -166,6 +167,7 @@ __all__ = (
     "PlanCost",
     "PlanStats",
     "RankGroup",
+    "ReceiveCopy",
     "ReceiveReduce",
     "Reduce",
     "ReductionPerformance",
