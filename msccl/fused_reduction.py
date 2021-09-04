@@ -117,7 +117,7 @@ class FusedReductionStats:
     peak_link_load: int
     capacity_group_peaks: tuple[tuple[str, int], ...]
     wire_rounds: int = 0
-    fabric_transfers: int = 0
+    fabric_transfers: int | None = None
 
 
 def _host_layout(topology, hosts, max_fabric_transfers):
@@ -281,7 +281,7 @@ def _trace_stats(trace, work):
         peak,
         tuple(group_peaks.items()),
         wire_rounds,
-        fabric,
+        fabric if trace.hosts else None,
     )
 
 

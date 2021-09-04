@@ -1,5 +1,8 @@
 import unittest
+from collections import Counter
 from dataclasses import replace
+from importlib.util import find_spec
+from itertools import product
 from xml.etree import ElementTree
 
 from test_fused_reduction import replay_fused_xml
@@ -7,11 +10,13 @@ from test_hierarchical_exact import shared_rails
 
 from msccl import (
     CatalogQuery,
+    FusedReductionError,
     FusedReductionTrace,
     ReceiveCopy,
     ReceiveReduce,
     Request,
     Slot,
+    compile_fused_reduction,
     expand_fused_reduction,
     export_fused_reduction_xml,
     fused_reduction_document,
@@ -45,6 +50,56 @@ def _hosted_trace():
         hosts,
         2,
     )
+
+
+def enumerate_hosted_allreduce(topology, hosts, steps, fabric_cap):
+    """Enumerate complete one-chunk histories with independent set provenance."""
+    full = frozenset(range(topology.ranks))
+    members = tuple(frozenset(host.members) for host in hosts)
+    ownership = {rank: group for group in members for rank in group}
+    into = {}
+    for link in topology.links:
+        into.setdefault(link.target, []).append(link.source)
+
+    def whole(origins):
+        return all(not origins & group or group <= origins for group in members)
+
+    states = {tuple(frozenset((rank,)) for rank in range(topology.ranks)): 0}
+    for _ in range(steps):
+        following = {}
+        for state, used in states.items():
+            choices = []
+            for target, local in enumerate(state):
+                candidates = [(local, None, 0)]
+                for source in into.get(target, ()):
+                    incoming = state[source]
+                    cross_host = ownership[source] != ownership[target]
+                    if cross_host and not whole(incoming):
+                        continue
+                    union = local | incoming
+                    if (incoming == full and local != full) or (
+                        not local & incoming
+                        and (
+                            union <= ownership[target]
+                            or (whole(local) and whole(incoming))
+                        )
+                    ):
+                        candidates.append((union, (source, target), int(cross_host)))
+                choices.append(candidates)
+            for actions in product(*choices):
+                fabric = used + sum(cross for _, _, cross in actions)
+                if fabric > fabric_cap:
+                    continue
+                links = Counter(edge for _, edge, _ in actions if edge is not None)
+                if any(
+                    sum(links[edge] for edge in group.links) > group.capacity
+                    for group in topology.capacity_groups
+                ):
+                    continue
+                found = tuple(origins for origins, _, _ in actions)
+                following[found] = min(fabric, following.get(found, fabric))
+        states = following
+    return (full,) * topology.ranks in states
 
 
 class HostedFusedTraceTests(unittest.TestCase):
@@ -103,6 +158,98 @@ class HostedFusedTraceTests(unittest.TestCase):
             replace(trace, hosts=(), max_fabric_transfers=None)
         with self.assertRaisesRegex(ValueError, "exceeds its fabric transfer bound"):
             export_fused_reduction_xml(replace(trace, max_fabric_transfers=1))
+
+
+@unittest.skipUnless(find_spec("z3"), "hosted fused synthesis requires z3-solver")
+class HostedFusedSynthesisTests(unittest.TestCase):
+    def test_exact_fabric_bound_preserves_a_three_step_exchange(self):
+        topology, hosts = shared_rails()
+        request = Request("allreduce", 1)
+        unpartitioned = compile_fused_reduction(topology, request, max_steps=2)
+        self.assertIsNone(validate_fused_reduction(unpartitioned).fabric_transfers)
+        for steps, cap, feasible in (
+            (2, 2, False),
+            (3, 1, False),
+            (3, 2, True),
+            (2, 4, True),
+        ):
+            with self.subTest(steps=steps, cap=cap):
+                self.assertEqual(
+                    enumerate_hosted_allreduce(topology, hosts, steps, cap), feasible
+                )
+                if feasible:
+                    trace = compile_fused_reduction(
+                        topology,
+                        request,
+                        max_steps=steps,
+                        hosts=hosts,
+                        max_fabric_transfers=cap,
+                    )
+                    stats = validate_fused_reduction(trace)
+                    self.assertEqual(stats.steps, steps)
+                    self.assertEqual(stats.fabric_transfers, cap)
+                else:
+                    with self.assertRaises(FusedReductionError) as rejected:
+                        compile_fused_reduction(
+                            topology,
+                            request,
+                            max_steps=steps,
+                            hosts=hosts,
+                            max_fabric_transfers=cap,
+                        )
+                    self.assertEqual(rejected.exception.reason, "infeasible")
+        trace = compile_fused_reduction(
+            topology, request, max_steps=4, hosts=hosts, max_fabric_transfers=2
+        )
+        copies = [
+            operation
+            for step in trace.steps
+            for operation in step
+            if isinstance(operation, ReceiveCopy)
+        ]
+        self.assertEqual(len(copies), 2)
+        self.assertEqual(validate_fused_reduction(trace).transfers, 6)
+        self.assertEqual(len(expand_fused_reduction(trace).rounds), 5)
+
+    def test_wire_round_packing_and_host_cap_work_together_for_two_chunks(self):
+        topology, hosts = shared_rails()
+        request = Request("allreduce", 2)
+        self.assertFalse(enumerate_hosted_allreduce(topology, hosts, 2, 3))
+        with self.assertRaisesRegex(FusedReductionError, "4 fabric transfers"):
+            compile_fused_reduction(
+                topology,
+                request,
+                max_steps=2,
+                max_wire_rounds=6,
+                hosts=hosts,
+                max_fabric_transfers=4,
+            )
+        trace = compile_fused_reduction(
+            topology,
+            request,
+            max_steps=5,
+            max_wire_rounds=6,
+            hosts=hosts,
+            max_fabric_transfers=4,
+        )
+        stats = validate_fused_reduction(trace)
+        self.assertEqual(
+            (stats.steps, stats.wire_rounds, stats.fabric_transfers), (3, 3, 4)
+        )
+        self.assertEqual(validate_fused_reduction(trace).transfers, 12)
+        values = ((1, 2), (3, 10), (9, 11), (20, 17))
+        expanded = expand_fused_reduction(trace)
+        self.assertEqual(simulate(expanded, values), ((33, 40),) * 4)
+        native = replay_fused_xml(export_fused_reduction_xml(trace), values, 1)
+        for rank in range(4):
+            self.assertEqual(tuple(value for value, _ in native[rank]), (33, 40))
+            self.assertEqual(
+                tuple(origins for _, origins in native[rank]),
+                tuple(
+                    frozenset((source, lane) for source in range(4))
+                    for lane in range(2)
+                ),
+            )
 
 
 if __name__ == "__main__":

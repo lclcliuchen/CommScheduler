@@ -2,6 +2,7 @@
 
 """Bounded minimum-step search for receive-and-reduce collectives."""
 
+from collections.abc import Iterable
 from dataclasses import replace
 
 from . import exact
@@ -9,11 +10,15 @@ from .bounds import _distances, _Work, _WorkLimit
 from .fused_reduction import (
     DEFAULT_FUSED_WORK_ITEMS,
     FusedReductionTrace,
+    ReceiveCopy,
     ReceiveReduce,
+    _host_layout,
+    _host_masks,
     _output_lanes,
     _shape,
     validate_fused_reduction,
 )
+from .hierarchy import RankGroup
 from .model import Request, Slot, Topology, _integer
 
 
@@ -46,7 +51,9 @@ def _step_floor(topology, deadline, work):
 
 
 class _FusedEncoding:
-    def __init__(self, topology, request, lanes, deadline):
+    def __init__(
+        self, topology, request, lanes, deadline, *, hosts=(), fabric_budget=None
+    ):
         try:
             import z3
         except ImportError as error:
@@ -62,7 +69,28 @@ class _FusedEncoding:
         self.topology = topology
         self.request = request
         self.lanes = lanes
+        self.hosts = hosts
+        self.fabric_budget = fabric_budget
         ranks = topology.ranks
+        host_masks = _host_masks(hosts)
+        self.host_masks = tuple(
+            z3.BitVecVal(mask, ranks, ctx=self.context) for mask in host_masks
+        )
+        self.rank_hosts = {
+            rank: mask
+            for group, mask in zip(hosts, host_masks, strict=True)
+            for rank in group.members
+        }
+        self.outside_host = {
+            rank: z3.BitVecVal(((1 << ranks) - 1) ^ mask, ranks, ctx=self.context)
+            for rank, mask in self.rank_hosts.items()
+        }
+        self.fabric_edges = tuple(
+            index
+            for index, edge in enumerate(topology.links)
+            if hosts and self.rank_hosts[edge.source] != self.rank_hosts[edge.target]
+        )
+        self.fabric_edge_set = frozenset(self.fabric_edges)
         self.output_lanes = _output_lanes(request, ranks)
         self.full = z3.BitVecVal((1 << ranks) - 1, ranks, ctx=self.context)
         self.empty = z3.BitVecVal(0, ranks, ctx=self.context)
@@ -99,6 +127,32 @@ class _FusedEncoding:
     def _wire_round(self, model, step, edge, lane):
         return 0
 
+    def _whole_host_sum(self, origins):
+        return self.z3.And(
+            *(
+                self.z3.Or((origins & host) == self.empty, (origins & host) == host)
+                for host in self.host_masks
+            )
+        )
+
+    def _can_receive(self, local, source, edge):
+        separate = (local & source) == self.empty
+        if not self.hosts:
+            return separate
+        z3 = self.z3
+        rank = self.topology.links[edge].target
+        local_result = ((local | source) & self.outside_host[rank]) == self.empty
+        whole_source = self._whole_host_sum(source)
+        combine = z3.And(
+            separate,
+            z3.Or(local_result, z3.And(whole_source, self._whole_host_sum(local))),
+        )
+        copy = z3.And(source == self.full, local != self.full)
+        allowed = z3.Or(combine, copy)
+        return (
+            z3.And(allowed, whole_source) if edge in self.fabric_edge_set else allowed
+        )
+
     def _append_step(self):
         z3 = self.z3
         step = len(self.moves)
@@ -124,7 +178,9 @@ class _FusedEncoding:
                 self._limit(arrivals, 1)
                 for edge, move in zip(edges, arrivals, strict=True):
                     source = before[links[edge].source][lane]
-                    self.solver.add(z3.Implies(move, (local & source) == self.empty))
+                    self.solver.add(
+                        z3.Implies(move, self._can_receive(local, source, edge))
+                    )
                     updated = updated | z3.If(move, source, self.empty)
                 result = z3.BitVec(
                     f"origins_{step + 1}_{rank}_{lane}", ranks, ctx=self.context
@@ -138,11 +194,21 @@ class _FusedEncoding:
     def _goals_at(self, steps):
         while len(self.moves) < steps:
             self._append_step()
-        return tuple(
+        goals = tuple(
             self.masks[steps][rank][lane] == self.full
             for rank, row in enumerate(self.output_lanes)
             for lane in row
         )
+        if self.fabric_budget is not None:
+            flags = tuple(
+                move
+                for step in self.moves[:steps]
+                for edge in self.fabric_edges
+                for move in step[edge]
+            )
+            if len(flags) > self.fabric_budget:
+                return (*goals, self.z3.AtMost(*flags, self.fabric_budget))
+        return goals
 
     def _query(self, conditions, description):
         self.solver.set(timeout=exact._budget_ms(self.deadline))
@@ -175,15 +241,29 @@ class _FusedEncoding:
                 for lane, condition in enumerate(active):
                     if self.z3.is_true(model.eval(condition, model_completion=True)):
                         version = Slot(edge.target, fresh[edge.target])
-                        operations.append(
-                            ReceiveReduce(
-                                lane,
-                                current[edge.source][lane],
-                                current[edge.target][lane],
-                                version,
-                                self._wire_round(model, step_index, edge_index, lane),
+                        wire_round = self._wire_round(
+                            model, step_index, edge_index, lane
+                        )
+                        source = current[edge.source][lane]
+                        copy = self.hosts and self.z3.is_true(
+                            model.eval(
+                                self.masks[step_index][edge.source][lane] == self.full
                             )
                         )
+                        if copy:
+                            operations.append(
+                                ReceiveCopy(lane, source, version, wire_round)
+                            )
+                        else:
+                            operations.append(
+                                ReceiveReduce(
+                                    lane,
+                                    source,
+                                    current[edge.target][lane],
+                                    version,
+                                    wire_round,
+                                )
+                            )
                         fresh[edge.target] += 1
             for operation in operations:
                 current[operation.target.rank][operation.lane] = operation.target
@@ -200,7 +280,9 @@ class _FusedEncoding:
         for step in reversed(steps):
             used = tuple(operation for operation in step if operation.target in needed)
             for operation in used:
-                needed.update((operation.source, operation.accumulator))
+                needed.add(operation.source)
+                if isinstance(operation, ReceiveReduce):
+                    needed.add(operation.accumulator)
             # Removing an unused accumulator can leave a gap in its step's
             # transfer order. Compact round numbers without changing occupancy.
             rounds = {
@@ -216,13 +298,31 @@ class _FusedEncoding:
                 )
             )
         return FusedReductionTrace(
-            self.topology, self.request, tuple(reversed(required)), outputs
+            self.topology,
+            self.request,
+            tuple(reversed(required)),
+            outputs,
+            self.hosts,
+            self.fabric_budget,
         )
 
 
 class _PackedEncoding(_FusedEncoding):
-    def __init__(self, topology, request, lanes, deadline, wire_budget, per_step):
-        super().__init__(topology, request, lanes, deadline)
+    def __init__(
+        self,
+        topology,
+        request,
+        lanes,
+        deadline,
+        wire_budget,
+        per_step,
+        *,
+        hosts=(),
+        fabric_budget=None,
+    ):
+        super().__init__(
+            topology, request, lanes, deadline, hosts=hosts, fabric_budget=fabric_budget
+        )
         self.wire_budget = wire_budget
         self.per_step = per_step
         self.spans = []
@@ -299,7 +399,18 @@ class _PackedEncoding(_FusedEncoding):
         return trace
 
 
-def _solve(topology, request, lanes, maximum, deadline, work, wire_budget):
+def _solve(
+    topology,
+    request,
+    lanes,
+    maximum,
+    deadline,
+    work,
+    *,
+    wire_budget,
+    hosts,
+    fabric_budget,
+):
     ranks = topology.ranks
     work.charge(ranks * lanes)
     if ranks == 1:
@@ -317,6 +428,8 @@ def _solve(topology, request, lanes, maximum, deadline, work, wire_budget):
     groups = sum(len(group.links) for group in topology.capacity_groups)
     links = len(topology.links)
     terms_per_step = ranks * lanes * (ranks + 3 * links + groups)
+    if hosts:
+        terms_per_step += ranks * lanes * links * (4 + 3 * len(hosts))
     if wire_budget is not None:
         # A nonempty step uses a wire round. Packing one publication in each
         # round is a finite upper bound, even when capacities are shared.
@@ -333,10 +446,24 @@ def _solve(topology, request, lanes, maximum, deadline, work, wire_budget):
     result = None
     if lower <= limit:
         encoding = (
-            _FusedEncoding(topology, request, lanes, deadline)
+            _FusedEncoding(
+                topology,
+                request,
+                lanes,
+                deadline,
+                hosts=hosts,
+                fabric_budget=fabric_budget,
+            )
             if wire_budget is None
             else _PackedEncoding(
-                topology, request, lanes, deadline, wire_budget, per_step
+                topology,
+                request,
+                lanes,
+                deadline,
+                wire_budget,
+                per_step,
+                hosts=hosts,
+                fabric_budget=fabric_budget,
             )
         )
         result = exact._search(encoding, lower, limit)
@@ -351,9 +478,12 @@ def _solve(topology, request, lanes, maximum, deadline, work, wire_budget):
                 reason, f"fused model budget prevents searching past {limit} steps"
             )
         bandwidth = "" if wire_budget is None else f" and {wire_budget} wire rounds"
+        fabric = (
+            "" if fabric_budget is None else f" and {fabric_budget} fabric transfers"
+        )
         raise FusedReductionError(
             "infeasible",
-            f"no fused reduction satisfies the model within {limit} steps{bandwidth}",
+            f"no fused reduction satisfies the model within {limit} steps{bandwidth}{fabric}",
         )
     steps, model = result
     if isinstance(encoding, _PackedEncoding):
@@ -367,6 +497,8 @@ def compile_fused_reduction(
     *,
     max_steps: int,
     max_wire_rounds: int | None = None,
+    hosts: Iterable[RankGroup] = (),
+    max_fabric_transfers: int | None = None,
     timeout_ms: int = exact.DEFAULT_EXACT_TIMEOUT_MS,
     max_work_items: int = DEFAULT_FUSED_WORK_ITEMS,
 ) -> FusedReductionTrace:
@@ -375,11 +507,15 @@ def compile_fused_reduction(
     With no wire-round bound each step uses one round. Passing a bound allows
     several capacity-limited transfer rounds inside a step. All operands still
     come from the beginning of that step.
+
+    A host partition permits forwarding a complete result by copy. Fabric
+    transfers carry unions of whole host sums and honor the optional quota.
     """
     lanes = _shape(topology, request)
     _integer(max_steps, "max_steps", 0)
     if max_wire_rounds is not None:
         _integer(max_wire_rounds, "max_wire_rounds", 0)
+    hosts = _host_layout(topology, hosts, max_fabric_transfers)
     deadline = exact._exact_deadline(timeout_ms)
     try:
         trace = _solve(
@@ -389,7 +525,9 @@ def compile_fused_reduction(
             max_steps,
             deadline,
             _Work(max_work_items),
-            max_wire_rounds,
+            wire_budget=max_wire_rounds,
+            hosts=hosts,
+            fabric_budget=max_fabric_transfers,
         )
     except _WorkLimit as error:
         raise FusedReductionError(
