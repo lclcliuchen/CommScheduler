@@ -1,21 +1,29 @@
+import json
+import subprocess
+import sys
 import unittest
 from collections import Counter
 from dataclasses import replace
 from importlib.util import find_spec
 from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from test_fused_reduction import replay_fused_xml
-from test_hierarchical_exact import shared_rails
+from test_hierarchical_exact import GROUPS, TOPOLOGY, shared_rails
 
 from msccl import (
     CatalogQuery,
     FusedReductionError,
     FusedReductionTrace,
+    Link,
+    RankGroup,
     ReceiveCopy,
     ReceiveReduce,
     Request,
     Slot,
+    Topology,
     compile_fused_reduction,
     expand_fused_reduction,
     export_fused_reduction_xml,
@@ -49,6 +57,21 @@ def _hosted_trace():
         ((2,),) * 4,
         hosts,
         2,
+    )
+
+
+def _three_host_line():
+    edges = ((0, 1), (2, 3), (4, 5), (0, 2), (2, 4))
+    topology = Topology(
+        6,
+        tuple(
+            link
+            for left, right in edges
+            for link in (Link(left, right, 1), Link(right, left, 1))
+        ),
+    )
+    return topology, tuple(
+        RankGroup(leader, (leader, leader + 1)) for leader in (0, 2, 4)
     )
 
 
@@ -162,6 +185,80 @@ class HostedFusedTraceTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("z3"), "hosted fused synthesis requires z3-solver")
 class HostedFusedSynthesisTests(unittest.TestCase):
+    def test_three_hosts_relay_complete_sums_over_a_noncomplete_fabric(self):
+        topology, hosts = _three_host_line()
+        self.assertFalse(enumerate_hosted_allreduce(topology, hosts, 4, 4))
+        self.assertFalse(enumerate_hosted_allreduce(topology, hosts, 6, 3))
+        self.assertTrue(enumerate_hosted_allreduce(topology, hosts, 5, 4))
+        trace = compile_fused_reduction(
+            topology,
+            Request("allreduce", 1),
+            max_steps=6,
+            hosts=hosts,
+            max_fabric_transfers=4,
+        )
+        stats = validate_fused_reduction(trace)
+        self.assertEqual(
+            (stats.steps, stats.wire_rounds, stats.fabric_transfers), (5, 5, 4)
+        )
+        values = tuple((rank,) for rank in range(6))
+        self.assertEqual(simulate(expand_fused_reduction(trace), values), ((15,),) * 6)
+        native = replay_fused_xml(export_fused_reduction_xml(trace), values, 1)
+        expected = ((15, frozenset((source, 0) for source in range(6))),)
+        self.assertEqual(native, (expected,) * 6)
+
+    def test_cli_checks_host_and_fabric_metadata_before_export(self):
+        def run(*arguments, check=True):
+            return subprocess.run(
+                [sys.executable, "-m", "msccl", *arguments],
+                check=check,
+                capture_output=True,
+                text=True,
+            )
+
+        call = (
+            "plan-fused",
+            "allreduce",
+            "--topology",
+            str(TOPOLOGY),
+            "--max-steps",
+            "3",
+        )
+        failed = run(*call, "--max-fabric-transfers", "2", check=False)
+        self.assertIn("explicit host partition", failed.stderr)
+        invalid_input = run(
+            "plan-fused",
+            "allreduce",
+            "--topology",
+            "-",
+            "--hierarchy",
+            "-",
+            "--max-steps",
+            "3",
+            check=False,
+        )
+        self.assertIn("only one input document", invalid_input.stderr)
+        with TemporaryDirectory() as folder:
+            trace = Path(folder) / "hosted.json"
+            run(
+                *call,
+                "--hierarchy",
+                str(GROUPS),
+                "--max-fabric-transfers",
+                "2",
+                "-o",
+                str(trace),
+            )
+            report = json.loads(run("check-fused", str(trace)).stdout)
+            self.assertEqual((report["steps"], report["fabric_transfers"]), (3, 2))
+            xml = ElementTree.fromstring(run("export-fused", str(trace)).stdout)
+            self.assertEqual(len(xml.findall(".//step[@type='r']")), 2)
+            changed = json.loads(trace.read_text())
+            changed["max_fabric_transfers"] = 1
+            trace.write_text(json.dumps(changed))
+            failed = run("export-fused", str(trace), check=False)
+            self.assertIn("exceeds its fabric transfer bound", failed.stderr)
+
     def test_exact_fabric_bound_preserves_a_three_step_exchange(self):
         topology, hosts = shared_rails()
         request = Request("allreduce", 1)

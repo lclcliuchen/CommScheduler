@@ -256,11 +256,16 @@ def _write_fused(args, trace):
 
 
 def _plan_fused(args):
+    if args.topology == args.hierarchy == "-":
+        raise ValueError("only one input document can come from standard input")
+    hosts = read_hierarchy(_read(args.hierarchy)) if args.hierarchy is not None else ()
     trace = compile_fused_reduction(
         read_topology(_read(args.topology)),
         Request(args.collective, args.chunks),
         max_steps=args.max_steps,
         max_wire_rounds=args.max_wire_rounds,
+        hosts=hosts,
+        max_fabric_transfers=args.max_fabric_transfers,
         timeout_ms=args.timeout_ms,
         max_work_items=args.max_work_items,
     )
@@ -1124,6 +1129,10 @@ def _parser():
         choices=(Collective.ALLREDUCE.value, Collective.REDUCE_SCATTER.value),
     )
     fused.add_argument("--topology", required=True, help="v2 topology JSON document")
+    fused.add_argument("--hierarchy", help="v2 host partition JSON document")
+    fused.add_argument(
+        "--max-fabric-transfers", type=int, help="cap on chunk transfers between hosts"
+    )
     fused.add_argument("--chunks", type=int, default=1)
     fused.add_argument("--max-steps", type=int, required=True)
     fused.add_argument(

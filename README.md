@@ -326,6 +326,20 @@ With `--max-wire-rounds`, the planner can place transfers in several capacity-li
 
 Every transfer has a wire-round index, with zero as the trace document's default. The verifier applies each directed link and shared capacity group in every wire round, including groups that overlap. The portable schedule emits the wire rounds in order followed by the local reductions for that step. The Simple XML keeps peer ordering and data dependencies for the same values. The wire-round count describes capacity in the portable plan. [Pinned upstream step and round model](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/SYNTHESIS.md#steps-and-rounds)
 
+### Limit fabric traffic in a fused reduction
+
+```sh
+msccl plan-fused allreduce --max-steps 3 --max-fabric-transfers 2 \
+  --topology examples/hierarchy-shared-rails-topology.json \
+  --hierarchy examples/hierarchy-two-groups.json -o hosted.json
+msccl check-fused hosted.json
+msccl export-fused hosted.json -o hosted.xml
+```
+
+The host partition covers every rank. A directed handoff between hosts carries the complete contribution of each host it represents. The planner can choose any gateway that the topology permits. Once a gateway holds a complete result, it can copy that chunk to another rank. The receiving rank publishes the received result in a fresh slot. The XML uses `rrc` to combine disjoint inputs and `r` for a complete result copy. The trace retains the partition and its fabric transfer cap for verification after export.
+
+The example proves three dependency steps and two fabric transfers for one chunk. With `--chunks 2 --max-fabric-transfers 4 --max-wire-rounds 3`, both chunks finish in three dependency steps and three wire rounds. `check-fused` reports the fabric transfer count for partitioned plans. Python exposes the same options through `hosts` and `max_fabric_transfers` on `compile_fused_reduction`.
+
 ### Compose AllToAll across hosts
 
 ```sh
