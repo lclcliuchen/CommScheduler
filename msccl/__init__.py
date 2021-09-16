@@ -127,6 +127,16 @@ from .runtime_reader import (
 )
 from .runtime_xml import export_msccl_xml
 from .topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
+from .workload import (
+    WorkloadJob,
+    WorkloadJobStats,
+    WorkloadSchedule,
+    WorkloadStats,
+    place_workload,
+    read_workload_schedule,
+    validate_workload,
+    workload_schedule_document,
+)
 
 __all__ = (
     "CapacityGroup",
@@ -190,6 +200,10 @@ __all__ = (
     "Topology",
     "TopologyMatch",
     "Transfer",
+    "WorkloadJob",
+    "WorkloadJobStats",
+    "WorkloadSchedule",
+    "WorkloadStats",
     "certify_bounds",
     "compile_distributed_alltoall",
     "compile_exact_hierarchical_reduction",
@@ -215,6 +229,7 @@ __all__ = (
     "padded_layout_document",
     "parse_nvidia_smi_topology",
     "performance_profile_document",
+    "place_workload",
     "program_document",
     "read_cost_portfolio",
     "read_distributed_alltoall",
@@ -224,6 +239,7 @@ __all__ = (
     "read_padded_layout",
     "read_performance_profile",
     "read_program",
+    "read_workload_schedule",
     "relabel_topology",
     "replan_collective",
     "select_plan_by_cost",
@@ -244,5 +260,7 @@ __all__ = (
     "validate_fused_reduction",
     "validate_hierarchical_reduction",
     "validate_runtime_program",
+    "validate_workload",
     "verify_cost_portfolio",
+    "workload_schedule_document",
 )
