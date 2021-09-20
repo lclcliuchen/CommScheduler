@@ -1,13 +1,21 @@
 import unittest
+from collections import Counter
 from dataclasses import replace
+from importlib.util import find_spec
+from itertools import product
+from unittest.mock import patch
 
 from msccl import (
+    CapacityGroup,
     CatalogQuery,
     Request,
     Slot,
     Topology,
+    Transfer,
     WorkloadJob,
+    WorkloadPlanningError,
     compile_plan,
+    compile_workload,
     export_msccl_xml,
     place_workload,
     read_msccl_xml,
@@ -17,6 +25,7 @@ from msccl import (
     validate_workload,
     workload_schedule_document,
 )
+from msccl.exact import _ExactUnproved
 
 
 def _mixed_jobs():
@@ -26,6 +35,90 @@ def _mixed_jobs():
     return WorkloadJob("gradients", scatter, deadline=2), WorkloadJob(
         "parameters", gather, release=1, deadline=2
     )
+
+
+def _broadcast_jobs(*, shared=True):
+    topology = Topology.preset("line", 3)
+    if shared:
+        topology = replace(
+            topology,
+            capacity_groups=(CapacityGroup("middle-egress", 1, ((1, 0), (1, 2))),),
+        )
+    return tuple(
+        WorkloadJob(name, compile_plan(topology, Request("broadcast", 1, root)))
+        for name, root in (("left", 0), ("right", 2))
+    )
+
+
+def enumerate_workload(jobs, horizon, reduction_limit=None):
+    """Enumerate tiny workload timelines with isolated slot state per job."""
+    topology = jobs[0].plan.topology
+    links = {(edge.source, edge.target): edge.capacity for edge in topology.links}
+    events = [
+        (job_index, phase, operation)
+        for job_index, job in enumerate(jobs)
+        for phase, operations in enumerate(job.plan.rounds)
+        for operation in operations
+    ]
+    windows = [
+        range(
+            jobs[index].release,
+            min(
+                horizon,
+                horizon if jobs[index].deadline is None else jobs[index].deadline,
+            ),
+        )
+        for index, _, _ in events
+    ]
+    if any(job.release > horizon for job in jobs):
+        return False
+    for assignment in product(*windows):
+        paths = list(zip(assignment, events, strict=True))
+        initial = [
+            {
+                Slot(rank, lane)
+                for rank in range(topology.ranks)
+                for lane in range(job.plan.request.input_count(topology.ranks, rank))
+            }
+            for job in jobs
+        ]
+        valid = True
+        for step in range(horizon):
+            pending = [set() for _ in jobs]
+            sends, sums = Counter(), Counter()
+            for assigned, (job_index, phase, operation) in paths:
+                if assigned != step:
+                    continue
+                if jobs[job_index].preserve_rounds and any(
+                    earlier >= assigned and other == job_index and original < phase
+                    for earlier, (other, original, _) in paths
+                ):
+                    valid = False
+                if isinstance(operation, Transfer):
+                    sends[operation.source.rank, operation.target.rank] += 1
+                    operands = (operation.source,)
+                else:
+                    sums[operation.target.rank] += 1
+                    operands = operation.sources
+                if not set(operands) <= initial[job_index]:
+                    valid = False
+                pending[job_index].add(operation.target)
+            if any(sends[edge] > capacity for edge, capacity in links.items()) or any(
+                sum(sends[edge] for edge in group.links) > group.capacity
+                for group in topology.capacity_groups
+            ):
+                valid = False
+            if reduction_limit is not None and any(
+                load > reduction_limit for load in sums.values()
+            ):
+                valid = False
+            if not valid:
+                break
+            for rank_state, writes in zip(initial, pending, strict=True):
+                rank_state.update(writes)
+        if valid:
+            return True
+    return False
 
 
 class PlacedWorkloadTests(unittest.TestCase):
@@ -112,6 +205,86 @@ class PlacedWorkloadTests(unittest.TestCase):
             place_workload((enormous,), ((),))
         with self.assertRaisesRegex(ValueError, "duplicate workload job"):
             place_workload((job, job), ((), ()))
+
+
+@unittest.skipUnless(find_spec("z3"), "exact workload planning requires z3-solver")
+class ExactWorkloadTests(unittest.TestCase):
+    def test_overlap_uses_idle_links_during_another_jobs_reduction(self):
+        jobs = _mixed_jobs()
+        self.assertFalse(enumerate_workload(jobs, 1))
+        self.assertTrue(enumerate_workload(jobs, 2))
+        schedule = compile_workload(jobs, max_rounds=3)
+        stats = validate_workload(schedule)
+        self.assertEqual(len(schedule.plan.rounds), 2)
+        self.assertEqual(
+            [(job.start, job.finish) for job in stats.jobs], [(0, 2), (1, 2)]
+        )
+        with self.assertRaises(WorkloadPlanningError) as short:
+            compile_workload(jobs, max_rounds=1)
+        self.assertEqual(short.exception.reason, "infeasible")
+
+    def test_shared_port_requires_an_additional_round_and_respects_deadlines(self):
+        jobs = _broadcast_jobs()
+        self.assertFalse(enumerate_workload(jobs, 2))
+        self.assertTrue(enumerate_workload(jobs, 3))
+        solution = compile_workload(jobs, max_rounds=4)
+        self.assertEqual(len(solution.plan.rounds), 3)
+        self.assertEqual(simulate(solution.plan, ((7,), (), (11,))), ((7, 11),) * 3)
+        self.assertEqual(
+            len(
+                compile_workload(
+                    _broadcast_jobs(shared=False), max_rounds=4
+                ).plan.rounds
+            ),
+            2,
+        )
+        windowed = (
+            replace(jobs[0], deadline=2),
+            replace(jobs[1], release=1, deadline=3),
+        )
+        stats = validate_workload(compile_workload(windowed, max_rounds=3))
+        self.assertEqual(
+            [(job.start, job.finish) for job in stats.jobs], [(0, 2), (1, 3)]
+        )
+        conflicting = tuple(replace(job, deadline=2) for job in jobs)
+        with self.assertRaises(WorkloadPlanningError) as impossible:
+            compile_workload(conflicting, max_rounds=4)
+        self.assertEqual(impossible.exception.reason, "infeasible")
+
+    def test_rank_reduction_cap_is_a_shared_resource(self):
+        topology = Topology.preset("complete", 2, capacity=2)
+        plan = compile_plan(topology, Request("reduce-scatter", 1))
+        jobs = tuple(WorkloadJob(name, plan) for name in ("first", "second"))
+        self.assertTrue(enumerate_workload(jobs, 2))
+        self.assertFalse(enumerate_workload(jobs, 2, reduction_limit=1))
+        self.assertTrue(enumerate_workload(jobs, 3, reduction_limit=1))
+        stats = validate_workload(
+            compile_workload(jobs, max_rounds=4, max_reductions_per_rank=1)
+        )
+        self.assertEqual(
+            (stats.schedule.rounds, stats.peak_reductions_per_rank), (3, (1, 1))
+        )
+
+    def test_timeout_and_work_limits_do_not_report_infeasibility(self):
+        jobs = _broadcast_jobs()
+        with (
+            patch("msccl.authoring_exact._MAX_MODEL_TERMS", 1),
+            self.assertRaises(WorkloadPlanningError) as model,
+        ):
+            compile_workload(jobs, max_rounds=4)
+        self.assertEqual(model.exception.reason, "model-limit")
+        with self.assertRaises(WorkloadPlanningError) as work:
+            compile_workload(jobs, max_rounds=4, max_work_items=1)
+        self.assertEqual(work.exception.reason, "work-limit")
+        with (
+            patch(
+                "msccl.authoring_exact._Encoding.witness",
+                side_effect=_ExactUnproved("timeout", "test timeout"),
+            ),
+            self.assertRaises(WorkloadPlanningError) as stopped,
+        ):
+            compile_workload(jobs, max_rounds=4)
+        self.assertEqual(stopped.exception.reason, "timeout")
 
 
 if __name__ == "__main__":

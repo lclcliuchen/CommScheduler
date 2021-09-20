@@ -137,6 +137,7 @@ from .workload import (
     validate_workload,
     workload_schedule_document,
 )
+from .workload_exact import WorkloadPlanningError, compile_workload
 
 __all__ = (
     "CapacityGroup",
@@ -202,6 +203,7 @@ __all__ = (
     "Transfer",
     "WorkloadJob",
     "WorkloadJobStats",
+    "WorkloadPlanningError",
     "WorkloadSchedule",
     "WorkloadStats",
     "certify_bounds",
@@ -212,6 +214,7 @@ __all__ = (
     "compile_pareto_frontier",
     "compile_plan",
     "compile_program",
+    "compile_workload",
     "compose_plans",
     "cost_portfolio_document",
     "distributed_alltoall_document",

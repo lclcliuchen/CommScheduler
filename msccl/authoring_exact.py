@@ -5,7 +5,7 @@
 from collections import defaultdict
 from time import monotonic_ns
 
-from .exact import _MAX_TIMEOUT_MS, DEFAULT_EXACT_TIMEOUT_MS, _search
+from .exact import _MAX_TIMEOUT_MS, DEFAULT_EXACT_TIMEOUT_MS, _ExactUnproved, _search
 
 _MAX_MODEL_TERMS = 100_000
 
@@ -13,7 +13,9 @@ _MAX_MODEL_TERMS = 100_000
 def _remaining_ms(deadline):
     remaining = deadline - monotonic_ns()
     if remaining <= 0:
-        raise ValueError("exact authoring timed out before establishing a minimum")
+        raise _ExactUnproved(
+            "timeout", "exact authoring timed out before establishing a minimum"
+        )
     return min(_MAX_TIMEOUT_MS, (remaining + 999_999) // 1_000_000)
 
 
@@ -40,8 +42,9 @@ def _charge_model(graph, users):
         # represent a capacity-one resource with a single Distinct formula.
         terms += active + active * (size + capacity - 1) // 2
     if terms > _MAX_MODEL_TERMS:
-        raise ValueError(
-            f"exact authoring model exceeds {_MAX_MODEL_TERMS} estimated terms; minimum remains unproved"
+        raise _ExactUnproved(
+            "model-limit",
+            f"exact authoring model exceeds {_MAX_MODEL_TERMS} estimated terms; minimum remains unproved",
         )
 
 
@@ -102,8 +105,10 @@ class _Encoding:
             return self.solver.model()
         if status == self.z3.unsat:
             return None
-        raise ValueError(
-            f"exact authoring stopped at {rounds} rounds ({self.solver.reason_unknown()}); minimum remains unproved"
+        reason = self.solver.reason_unknown()
+        raise _ExactUnproved(
+            "timeout" if reason in ("timeout", "canceled") else "solver-unknown",
+            f"exact authoring stopped at {rounds} rounds ({reason}); minimum remains unproved",
         )
 
     def positions(self, model):
