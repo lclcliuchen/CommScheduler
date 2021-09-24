@@ -426,6 +426,21 @@ msccl check allreduce.json
 
 The composer connects each stage's rank outputs to the next stage's rank inputs. Stages must have the same topology and matching handoff sizes. The reduced chunks can move on to the gather as soon as their dependencies and link capacity allow. A reduce-scatter followed by a matching allgather becomes an allreduce. Other combinations derive a custom contract from the verified original inputs, or you can supply an explicit custom contract with `--spec`. Use `compose_plans(stages)` from Python.
 
+## Schedule independent collectives together
+
+```sh
+msccl plan-workload examples/workload-gradient-exchange.json --max-rounds 2 -o workload.json
+msccl check-workload workload.json --reprove-timeout-ms 2500
+msccl check-workload workload.json --format schedule -o workload-schedule.json
+printf '%s\n' '[[2, 3, 10], [5, 7, 20]]' | msccl simulate workload-schedule.json --inputs -
+```
+
+A workload lists independent collectives on one topology. Each job supplies a built-in or custom collective `request`, or an existing `plan` with fixed routes. The planner assigns job operations to rounds under the shared directed link and capacity group limits. It proves the shortest combined schedule within `--max-rounds` for the selected job routes. Jobs can set a zero-based `release` and an exclusive `deadline`. `preserve_rounds` keeps barriers between the source plan's nonempty rounds. `--max-reductions-per-rank` adds a local operation budget for each rank in each round.
+
+The gradient example overlaps AllGather traffic with the local sums from ReduceScatter and completes both jobs in two rounds. Each rank's input and output buffers concatenate the jobs in manifest order. The example returns `[[7, 10, 20], [10, 10, 20]]`. The witness records every operation's assigned round. The verifier reconstructs the combined provenance and checks job windows, barriers, and capacities. `--reprove-timeout-ms` establishes the minimum again under a fresh time budget. The exported schedule uses the standard `check`, `export`, and padding commands.
+
+`examples/workload-shared-port.json` broadcasts from both ends of a directed line. Its shared middle port requires three rounds. In Python, use `WorkloadJob`, `compile_workload`, and `validate_workload`. Use `place_workload` to verify user-supplied round assignments.
+
 ## Python and verification
 
 ```python

@@ -9,10 +9,12 @@ from itertools import islice
 
 from .bounds import _Work, _WorkLimit
 from .check import PlanStats, validate
-from .io import _array, _record, plan_document, read_plan
+from .io import _array, _read_request, _record, plan_document, read_plan, read_topology
 from .model import CustomRequest, Plan, Reduce, Slot, Topology, Transfer, _integer
-from .provenance import output_rows
+from .planner import compile_plan
+from .provenance import output_count, output_rows
 
+WORKLOAD_FORMAT = "msccl.workload/v2"
 WORKLOAD_SCHEDULE_FORMAT = "msccl.workload-schedule/v2"
 DEFAULT_WORKLOAD_WORK_ITEMS = 250_000
 
@@ -266,6 +268,57 @@ def validate_workload(
             "combined workload Plan differs from its verified job placements"
         )
     return stats
+
+
+def read_workload_jobs(
+    document, *, max_work_items: int = DEFAULT_WORKLOAD_WORK_ITEMS
+) -> tuple[WorkloadJob, ...]:
+    """Read independently routed collective requests or existing job Plans."""
+    fields = _record(document, "workload", ("format", "topology", "jobs"))
+    if fields["format"] != WORKLOAD_FORMAT:
+        raise ValueError(f"expected workload format {WORKLOAD_FORMAT}")
+    topology = read_topology(fields["topology"])
+    ranks = topology.ranks
+    jobs = []
+    work = _Work(max_work_items)
+    try:
+        work.charge(ranks + len(topology.links))
+        for value in _array(fields["jobs"], "workload jobs"):
+            work.charge(1)
+            job = _record(
+                value,
+                "workload job",
+                ("name",),
+                ("request", "plan", "release", "deadline", "preserve_rounds"),
+            )
+            if ("request" in job) == ("plan" in job):
+                raise ValueError("a workload job supplies exactly one request or plan")
+            if "plan" in job:
+                plan = read_plan(job["plan"])
+                if plan.topology != topology:
+                    raise ValueError(
+                        "workload job plan differs from the manifest topology"
+                    )
+            else:
+                request = _read_request(job["request"])
+                request.check_ranks(ranks)
+                inputs = sum(request.input_count(ranks, rank) for rank in range(ranks))
+                work.charge(ranks * (inputs + output_count(request, ranks)))
+                plan = compile_plan(topology, request)
+            jobs.append(
+                WorkloadJob(
+                    job["name"],
+                    plan,
+                    job.get("release", 0),
+                    job.get("deadline"),
+                    job.get("preserve_rounds", False),
+                )
+            )
+    except _WorkLimit as error:
+        raise ValueError("workload manifest exceeds its work budget") from error
+    if not jobs:
+        raise ValueError("workload requires at least one job")
+    return tuple(jobs)
 
 
 def workload_schedule_document(schedule: WorkloadSchedule) -> dict:

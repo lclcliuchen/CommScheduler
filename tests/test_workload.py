@@ -1,8 +1,13 @@
+import json
+import subprocess
+import sys
 import unittest
 from collections import Counter
 from dataclasses import replace
 from importlib.util import find_spec
 from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from msccl import (
@@ -19,6 +24,7 @@ from msccl import (
     export_msccl_xml,
     place_workload,
     read_msccl_xml,
+    read_workload_jobs,
     read_workload_schedule,
     simulate,
     simulate_runtime_message,
@@ -26,6 +32,9 @@ from msccl import (
     workload_schedule_document,
 )
 from msccl.exact import _ExactUnproved
+from msccl.io import plan_document, read_plan, topology_document
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 def _mixed_jobs():
@@ -122,6 +131,29 @@ def enumerate_workload(jobs, horizon, reduction_limit=None):
 
 
 class PlacedWorkloadTests(unittest.TestCase):
+    def test_manifest_accepts_fixed_plans_and_rejects_ambiguous_routes(self):
+        job = _mixed_jobs()[0]
+        manifest = {
+            "format": "msccl.workload/v2",
+            "topology": topology_document(job.plan.topology),
+            "jobs": [
+                {
+                    "name": job.name,
+                    "plan": plan_document(job.plan),
+                    "deadline": 2,
+                    "preserve_rounds": True,
+                }
+            ],
+        }
+        self.assertEqual(
+            read_workload_jobs(manifest), (replace(job, preserve_rounds=True),)
+        )
+        manifest["jobs"][0]["request"] = {"collective": "allgather", "chunks": 1}
+        with self.assertRaisesRegex(ValueError, "exactly one request or plan"):
+            read_workload_jobs(manifest)
+        with self.assertRaisesRegex(ValueError, "manifest exceeds its work budget"):
+            read_workload_jobs(manifest, max_work_items=1)
+
     def test_mixed_workload_keeps_each_jobs_original_inputs(self):
         jobs = _mixed_jobs()
         schedule = place_workload(jobs, ((0, 0, 1, 1), (1, 1)))
@@ -209,6 +241,68 @@ class PlacedWorkloadTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("z3"), "exact workload planning requires z3-solver")
 class ExactWorkloadTests(unittest.TestCase):
+    def test_cli_routes_requests_and_rechecks_the_saved_witness(self):
+        def run(*args, check=True):
+            return subprocess.run(
+                [sys.executable, "-m", "msccl", *args],
+                check=check,
+                text=True,
+                capture_output=True,
+            )
+
+        source = str(EXAMPLES / "workload-gradient-exchange.json")
+        with TemporaryDirectory() as folder:
+            witness = Path(folder) / "jobs.json"
+            run("plan-workload", source, "--max-rounds", "2", "-o", str(witness))
+            report = json.loads(
+                run(
+                    "check-workload", str(witness), "--reprove-timeout-ms", "1000"
+                ).stdout
+            )
+            self.assertEqual(
+                (report["minimum_rounds"], report["schedule"]["rounds"]), (2, 2)
+            )
+            document = json.loads(
+                run("check-workload", str(witness), "--format", "schedule").stdout
+            )
+            self.assertEqual(
+                simulate(read_plan(document), ((2, 3, 10), (5, 7, 20))),
+                ((7, 10, 20), (10, 10, 20)),
+            )
+            original = witness.read_bytes()
+            failed = run(
+                "plan-workload",
+                source,
+                "--max-rounds",
+                "1",
+                "-o",
+                str(witness),
+                check=False,
+            )
+            self.assertIn("workload deadline", failed.stderr)
+            self.assertEqual(witness.read_bytes(), original)
+
+            slow = place_workload(_broadcast_jobs(shared=False), ((0, 1), (2, 3)))
+            witness.write_text(json.dumps(workload_schedule_document(slow)))
+            report = json.loads(
+                run(
+                    "check-workload", str(witness), "--reprove-timeout-ms", "1000"
+                ).stdout
+            )
+            self.assertEqual(
+                (report["minimum_rounds"], report["schedule"]["rounds"]), (2, 4)
+            )
+            failed = run(
+                "check-workload",
+                str(witness),
+                "--format",
+                "schedule",
+                "--reprove-timeout-ms",
+                "1000",
+                check=False,
+            )
+            self.assertIn("proven minimum of 2", failed.stderr)
+
     def test_overlap_uses_idle_links_during_another_jobs_reduction(self):
         jobs = _mixed_jobs()
         self.assertFalse(enumerate_workload(jobs, 1))

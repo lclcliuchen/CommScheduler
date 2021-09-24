@@ -1,0 +1,24 @@
+{
+  "format": "msccl.workload/v2",
+  "topology": {
+    "format": "msccl.topology/v2",
+    "ranks": 2,
+    "links": [
+      {"source": 0, "target": 1, "capacity": 1},
+      {"source": 1, "target": 0, "capacity": 1}
+    ]
+  },
+  "jobs": [
+    {
+      "name": "gradients",
+      "request": {"collective": "reduce-scatter", "chunks": 1},
+      "deadline": 2
+    },
+    {
+      "name": "parameters",
+      "request": {"collective": "allgather", "chunks": 1},
+      "release": 1,
+      "deadline": 2
+    }
+  ]
+}

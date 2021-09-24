@@ -25,6 +25,7 @@ from . import (
     compile_pareto_frontier,
     compile_plan,
     compile_program,
+    compile_workload,
     compose_plans,
     cost_portfolio_document,
     distributed_alltoall_document,
@@ -48,6 +49,8 @@ from . import (
     read_padded_layout,
     read_performance_profile,
     read_program,
+    read_workload_jobs,
+    read_workload_schedule,
     select_plan_by_cost,
     select_portfolio_plan,
     simulate,
@@ -62,7 +65,9 @@ from . import (
     validate_fused_reduction,
     validate_hierarchical_reduction,
     validate_runtime_program,
+    validate_workload,
     verify_cost_portfolio,
+    workload_schedule_document,
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
@@ -86,6 +91,7 @@ from .performance import DEFAULT_COST_WORK_ITEMS
 from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, replan_collective
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
+from .workload import DEFAULT_WORKLOAD_WORK_ITEMS
 
 _STOCK_NAMES = tuple(kind.value for kind in StockCollective)
 _PLAN_NAMES = tuple(kind.value for kind in Collective) + _STOCK_NAMES
@@ -283,6 +289,50 @@ def _check_fused(args):
 def _export_fused(args):
     trace = read_fused_reduction(_read(args.trace), max_work_items=args.max_work_items)
     _write_fused(args, trace)
+
+
+def _plan_workload(args):
+    jobs = read_workload_jobs(_read(args.workload), max_work_items=args.max_work_items)
+    result = compile_workload(
+        jobs,
+        max_rounds=args.max_rounds,
+        max_reductions_per_rank=args.max_reductions_per_rank,
+        timeout_ms=args.timeout_ms,
+        max_work_items=args.max_work_items,
+    )
+    document = (
+        plan_document(result.plan)
+        if args.format == "schedule"
+        else workload_schedule_document(result)
+    )
+    _write_json(args.output, document)
+
+
+def _check_workload(args):
+    result = read_workload_schedule(
+        _read(args.witness), max_work_items=args.max_work_items
+    )
+    stats = validate_workload(result, max_work_items=args.max_work_items)
+    report = asdict(stats)
+    minimum = None
+    if args.reprove_timeout_ms is not None:
+        optimum = compile_workload(
+            result.jobs,
+            max_rounds=stats.schedule.rounds,
+            max_reductions_per_rank=result.max_reductions_per_rank,
+            timeout_ms=args.reprove_timeout_ms,
+            max_work_items=args.max_work_items,
+        )
+        minimum = len(optimum.plan.rounds)
+        report["minimum_rounds"] = minimum
+    if args.format == "schedule":
+        if minimum is not None and minimum != stats.schedule.rounds:
+            raise ValueError(
+                f"workload Plan uses {stats.schedule.rounds} rounds with a proven minimum of {minimum}"
+            )
+        _write_json(args.output, plan_document(result.plan))
+        return
+    _write_json(args.output, report)
 
 
 def _plan_hierarchical(args):
@@ -1160,6 +1210,40 @@ def _parser():
     export_fused.add_argument("trace")
     _fused_export_arguments(export_fused, ("schedule", "msccl-xml"), "msccl-xml")
     export_fused.set_defaults(handler=_export_fused)
+
+    workload = subcommands.add_parser(
+        "plan-workload", help="prove minimum rounds for independent collective jobs"
+    )
+    workload.add_argument("workload", help="v2 collective workload JSON document")
+    workload.add_argument("--max-rounds", type=int, required=True)
+    workload.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)
+    workload.add_argument("--max-reductions-per-rank", type=int)
+    workload.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_WORKLOAD_WORK_ITEMS
+    )
+    workload.add_argument(
+        "--format", choices=("witness", "schedule"), default="witness"
+    )
+    workload.set_defaults(handler=_plan_workload)
+    _output_argument(workload)
+
+    check_workload = subcommands.add_parser(
+        "check-workload", help="verify workload placement windows and provenance"
+    )
+    check_workload.add_argument("witness")
+    check_workload.add_argument(
+        "--reprove-timeout-ms",
+        type=int,
+        help="run a fresh complete search for the minimum",
+    )
+    check_workload.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_WORKLOAD_WORK_ITEMS
+    )
+    check_workload.add_argument(
+        "--format", choices=("report", "schedule"), default="report"
+    )
+    check_workload.set_defaults(handler=_check_workload)
+    _output_argument(check_workload)
 
     hierarchical = subcommands.add_parser(
         "plan-hierarchical", help="compile a collective across rank groups"
