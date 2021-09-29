@@ -206,6 +206,8 @@ class _Encoding:
         initial=None,
         recipes=None,
         can_send=None,
+        windows=None,
+        max_reductions_per_rank=None,
     ):
         try:
             import z3
@@ -221,6 +223,8 @@ class _Encoding:
         self.deadline = deadline
         self.links = topology.links
         self.payloads = payloads
+        self.windows = windows
+        self.max_reductions_per_rank = max_reductions_per_rank
         self.allowed_sends = (
             tuple(
                 tuple(can_send(payload, link) for payload in payloads)
@@ -296,22 +300,32 @@ class _Encoding:
         z3 = self.z3
         step = len(self.sends)
         before = self.available[-1]
+        active = (
+            tuple(begin <= step < end for begin, end in self.windows)
+            if self.windows is not None
+            else None
+        )
         sends = []
         forbidden = z3.BoolVal(False, ctx=self.context)
         for edge, (link, allowed) in enumerate(
             zip(self.links, self.allowed_sends, strict=True)
         ):
             self._remaining_ms()
+            enabled = (
+                allowed
+                if active is None
+                else tuple(a and b for a, b in zip(allowed, active, strict=True))
+            )
             moves = tuple(
                 z3.Bool(f"send_{step}_{edge}_{i}", ctx=self.context)
                 if permitted
                 else forbidden
-                for i, permitted in enumerate(allowed)
+                for i, permitted in enumerate(enabled)
             )
             sends.append(moves)
             self._limit(moves, link.capacity)
             for i, move in enumerate(moves):
-                if not allowed[i]:
+                if not enabled[i]:
                     continue
                 self.solver.add(
                     z3.Implies(
@@ -325,14 +339,21 @@ class _Encoding:
 
         after = []
         reductions = []
+        rank_reductions = (
+            [[] for _ in self.incoming]
+            if self.max_reductions_per_rank is not None
+            else None
+        )
         for payload, earlier in enumerate(before):
             self._remaining_ms()
             row = []
             for rank, incoming in enumerate(self.incoming):
                 producers = tuple(sends[edge][payload] for edge in incoming)
-                if payload in self.recipes:
+                if payload in self.recipes and (active is None or active[payload]):
                     action, parts = self._add_reduction(step, payload, rank, before)
                     reductions.append((payload, rank, action, parts))
+                    if rank_reductions is not None:
+                        rank_reductions[rank].append(action)
                     producers += (action,)
                 # A rank keeps the first value for each set of contributors.
                 # Further producers of the same value cannot improve the schedule.
@@ -341,6 +362,9 @@ class _Encoding:
                 self.solver.add(present == z3.Or(earlier[rank], *producers))
                 row.append(present)
             after.append(tuple(row))
+        if rank_reductions is not None:
+            for actions in rank_reductions:
+                self._limit(actions, self.max_reductions_per_rank)
         self.sends.append(tuple(sends))
         self.reductions.append(tuple(reductions))
         self.available.append(tuple(after))

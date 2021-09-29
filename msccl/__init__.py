@@ -139,6 +139,7 @@ from .workload import (
     workload_schedule_document,
 )
 from .workload_exact import WorkloadPlanningError, compile_workload
+from .workload_joint import WorkloadRequest, compile_joint_workload
 
 __all__ = (
     "CapacityGroup",
@@ -205,6 +206,7 @@ __all__ = (
     "WorkloadJob",
     "WorkloadJobStats",
     "WorkloadPlanningError",
+    "WorkloadRequest",
     "WorkloadSchedule",
     "WorkloadStats",
     "certify_bounds",
@@ -212,6 +214,7 @@ __all__ = (
     "compile_exact_hierarchical_reduction",
     "compile_fused_reduction",
     "compile_hierarchical_plan",
+    "compile_joint_workload",
     "compile_pareto_frontier",
     "compile_plan",
     "compile_program",

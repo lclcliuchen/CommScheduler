@@ -19,6 +19,16 @@ WORKLOAD_SCHEDULE_FORMAT = "msccl.workload-schedule/v2"
 DEFAULT_WORKLOAD_WORK_ITEMS = 250_000
 
 
+def _job_window(name, release, deadline):
+    if not isinstance(name, str) or not name or name.strip() != name:
+        raise ValueError(
+            "workload job names must be nonempty text without surrounding whitespace"
+        )
+    _integer(release, "job release", 0)
+    if deadline is not None:
+        _integer(deadline, "job deadline", release)
+
+
 @dataclass(frozen=True, slots=True)
 class WorkloadJob:
     """A verified-plan job with a release round and optional finish boundary."""
@@ -30,19 +40,9 @@ class WorkloadJob:
     preserve_rounds: bool = False
 
     def __post_init__(self):
-        if (
-            not isinstance(self.name, str)
-            or not self.name
-            or self.name.strip() != self.name
-        ):
-            raise ValueError(
-                "workload job names must be nonempty text without surrounding whitespace"
-            )
+        _job_window(self.name, self.release, self.deadline)
         if not isinstance(self.plan, Plan):
             raise TypeError("a workload job requires a Plan")
-        _integer(self.release, "job release", 0)
-        if self.deadline is not None:
-            _integer(self.deadline, "job deadline", self.release)
         if type(self.preserve_rounds) is not bool:
             raise ValueError("preserve_rounds must be a Boolean")
 
@@ -55,6 +55,13 @@ class WorkloadSchedule:
     placements: tuple[tuple[int, ...], ...]
     plan: Plan
     max_reductions_per_rank: int | None = None
+    routing: str = "fixed"
+
+    def __post_init__(self):
+        if self.routing not in ("fixed", "joint"):
+            raise ValueError("workload routing must be fixed or joint")
+        if self.routing == "joint" and any(job.preserve_rounds for job in self.jobs):
+            raise ValueError("joint workload routing cannot preserve source rounds")
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,7 +330,7 @@ def read_workload_jobs(
 
 def workload_schedule_document(schedule: WorkloadSchedule) -> dict:
     """Serialize the combined Plan, job contracts, and per-operation rounds."""
-    return {
+    document = {
         "format": WORKLOAD_SCHEDULE_FORMAT,
         "jobs": [
             {
@@ -339,6 +346,9 @@ def workload_schedule_document(schedule: WorkloadSchedule) -> dict:
         "plan": plan_document(schedule.plan),
         "max_reductions_per_rank": schedule.max_reductions_per_rank,
     }
+    if schedule.routing != "fixed":
+        document["routing"] = schedule.routing
+    return document
 
 
 def read_workload_schedule(
@@ -349,6 +359,7 @@ def read_workload_schedule(
         document,
         "workload schedule",
         ("format", "jobs", "plan", "max_reductions_per_rank"),
+        ("routing",),
     )
     if fields["format"] != WORKLOAD_SCHEDULE_FORMAT:
         raise ValueError(
@@ -376,6 +387,7 @@ def read_workload_schedule(
         tuple(positions),
         read_plan(fields["plan"]),
         fields["max_reductions_per_rank"],
+        fields.get("routing", "fixed"),
     )
     validate_workload(schedule, max_work_items=max_work_items)
     return schedule
