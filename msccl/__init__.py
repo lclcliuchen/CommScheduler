@@ -139,7 +139,7 @@ from .workload import (
     workload_schedule_document,
 )
 from .workload_exact import WorkloadPlanningError, compile_workload
-from .workload_joint import WorkloadRequest, compile_joint_workload
+from .workload_joint import WorkloadRequest, compile_joint_workload, read_joint_workload
 
 __all__ = (
     "CapacityGroup",
@@ -242,6 +242,7 @@ __all__ = (
     "read_distributed_alltoall",
     "read_fused_reduction",
     "read_hierarchy",
+    "read_joint_workload",
     "read_msccl_xml",
     "read_padded_layout",
     "read_performance_profile",

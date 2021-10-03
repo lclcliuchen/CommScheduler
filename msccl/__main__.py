@@ -17,11 +17,13 @@ from . import (
     RuntimeProtocol,
     StockCollective,
     Topology,
+    WorkloadRequest,
     certify_bounds,
     compile_distributed_alltoall,
     compile_exact_hierarchical_reduction,
     compile_fused_reduction,
     compile_hierarchical_plan,
+    compile_joint_workload,
     compile_pareto_frontier,
     compile_plan,
     compile_program,
@@ -45,6 +47,7 @@ from . import (
     read_distributed_alltoall,
     read_fused_reduction,
     read_hierarchy,
+    read_joint_workload,
     read_msccl_xml,
     read_padded_layout,
     read_performance_profile,
@@ -292,14 +295,19 @@ def _export_fused(args):
 
 
 def _plan_workload(args):
-    jobs = read_workload_jobs(_read(args.workload), max_work_items=args.max_work_items)
-    result = compile_workload(
-        jobs,
-        max_rounds=args.max_rounds,
-        max_reductions_per_rank=args.max_reductions_per_rank,
-        timeout_ms=args.timeout_ms,
-        max_work_items=args.max_work_items,
-    )
+    source = _read(args.workload)
+    limits = {
+        "max_rounds": args.max_rounds,
+        "max_reductions_per_rank": args.max_reductions_per_rank,
+        "timeout_ms": args.timeout_ms,
+        "max_work_items": args.max_work_items,
+    }
+    if args.routing == "joint":
+        topology, jobs = read_joint_workload(source, max_work_items=args.max_work_items)
+        result = compile_joint_workload(topology, jobs, **limits)
+    else:
+        jobs = read_workload_jobs(source, max_work_items=args.max_work_items)
+        result = compile_workload(jobs, **limits)
     document = (
         plan_document(result.plan)
         if args.format == "schedule"
@@ -314,15 +322,24 @@ def _check_workload(args):
     )
     stats = validate_workload(result, max_work_items=args.max_work_items)
     report = asdict(stats)
+    if result.routing != "fixed":
+        report["routing"] = result.routing
     minimum = None
     if args.reprove_timeout_ms is not None:
-        optimum = compile_workload(
-            result.jobs,
-            max_rounds=stats.schedule.rounds,
-            max_reductions_per_rank=result.max_reductions_per_rank,
-            timeout_ms=args.reprove_timeout_ms,
-            max_work_items=args.max_work_items,
-        )
+        limits = {
+            "max_rounds": stats.schedule.rounds,
+            "max_reductions_per_rank": result.max_reductions_per_rank,
+            "timeout_ms": args.reprove_timeout_ms,
+            "max_work_items": args.max_work_items,
+        }
+        if result.routing == "joint":
+            jobs = (
+                WorkloadRequest(job.name, job.plan.request, job.release, job.deadline)
+                for job in result.jobs
+            )
+            optimum = compile_joint_workload(result.plan.topology, jobs, **limits)
+        else:
+            optimum = compile_workload(result.jobs, **limits)
         minimum = len(optimum.plan.rounds)
         report["minimum_rounds"] = minimum
     if args.format == "schedule":
@@ -1215,6 +1232,12 @@ def _parser():
         "plan-workload", help="prove minimum rounds for independent collective jobs"
     )
     workload.add_argument("workload", help="v2 collective workload JSON document")
+    workload.add_argument(
+        "--routing",
+        choices=("fixed", "joint"),
+        default="fixed",
+        help="place each job's fixed route or synthesize routes jointly from requests",
+    )
     workload.add_argument("--max-rounds", type=int, required=True)
     workload.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)
     workload.add_argument("--max-reductions-per-rank", type=int)

@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 
 from . import exact
 from .bounds import _request_layout, _Work, _WorkLimit
+from .io import _read_request
 from .model import (
     CustomRequest,
     Plan,
@@ -22,8 +23,10 @@ from .workload import (
     WorkloadJob,
     WorkloadSchedule,
     _job_window,
+    _manifest,
     _namespace,
     _placements,
+    _read_job,
     _sources,
 )
 from .workload_exact import WorkloadPlanningError
@@ -42,6 +45,35 @@ class WorkloadRequest:
         _job_window(self.name, self.release, self.deadline)
         if not isinstance(self.request, (Request, CustomRequest)):
             raise TypeError("a joint workload job requires a collective request")
+
+
+def read_joint_workload(
+    document, *, max_work_items: int = DEFAULT_WORKLOAD_WORK_ITEMS
+) -> tuple[Topology, tuple[WorkloadRequest, ...]]:
+    """Read a workload manifest as collective requests for joint synthesis."""
+    topology, records = _manifest(document)
+    work = _Work(max_work_items)
+    jobs = []
+    try:
+        work.charge(len(records) + topology.ranks + len(topology.links))
+        for value in records:
+            job = _read_job(value)
+            if "plan" in job or job.get("preserve_rounds", False) is not False:
+                raise ValueError(
+                    "joint routing requires collective requests without source round barriers"
+                )
+            request = _read_request(job["request"])
+            request.check_ranks(topology.ranks)
+            jobs.append(
+                WorkloadRequest(
+                    job["name"], request, job.get("release", 0), job.get("deadline")
+                )
+            )
+    except _WorkLimit as error:
+        raise ValueError("workload manifest exceeds its work budget") from error
+    if not jobs:
+        raise ValueError("workload requires at least one job")
+    return topology, tuple(jobs)
 
 
 @dataclass(frozen=True, slots=True)

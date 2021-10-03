@@ -277,29 +277,38 @@ def validate_workload(
     return stats
 
 
+def _manifest(document):
+    fields = _record(document, "workload", ("format", "topology", "jobs"))
+    if fields["format"] != WORKLOAD_FORMAT:
+        raise ValueError(f"expected workload format {WORKLOAD_FORMAT}")
+    return read_topology(fields["topology"]), _array(fields["jobs"], "workload jobs")
+
+
+def _read_job(value):
+    job = _record(
+        value,
+        "workload job",
+        ("name",),
+        ("request", "plan", "release", "deadline", "preserve_rounds"),
+    )
+    if ("request" in job) == ("plan" in job):
+        raise ValueError("a workload job supplies exactly one request or plan")
+    return job
+
+
 def read_workload_jobs(
     document, *, max_work_items: int = DEFAULT_WORKLOAD_WORK_ITEMS
 ) -> tuple[WorkloadJob, ...]:
     """Read independently routed collective requests or existing job Plans."""
-    fields = _record(document, "workload", ("format", "topology", "jobs"))
-    if fields["format"] != WORKLOAD_FORMAT:
-        raise ValueError(f"expected workload format {WORKLOAD_FORMAT}")
-    topology = read_topology(fields["topology"])
+    topology, records = _manifest(document)
     ranks = topology.ranks
     jobs = []
     work = _Work(max_work_items)
     try:
         work.charge(ranks + len(topology.links))
-        for value in _array(fields["jobs"], "workload jobs"):
+        for value in records:
             work.charge(1)
-            job = _record(
-                value,
-                "workload job",
-                ("name",),
-                ("request", "plan", "release", "deadline", "preserve_rounds"),
-            )
-            if ("request" in job) == ("plan" in job):
-                raise ValueError("a workload job supplies exactly one request or plan")
+            job = _read_job(value)
             if "plan" in job:
                 plan = read_plan(job["plan"])
                 if plan.topology != topology:

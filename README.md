@@ -441,6 +441,20 @@ The gradient example overlaps AllGather traffic with the local sums from ReduceS
 
 `examples/workload-shared-port.json` broadcasts from both ends of a directed line. Its shared middle port requires three rounds. In Python, use `WorkloadJob`, `compile_workload`, and `validate_workload`. Use `place_workload` to verify user-supplied round assignments.
 
+### Synthesize routes together
+
+```sh
+msccl plan-workload examples/workload-alternate-relays.json --routing joint \
+  --max-rounds 2 -o routed.json
+msccl check-workload routed.json --reprove-timeout-ms 2500
+msccl check-workload routed.json --format schedule -o routed-schedule.json
+msccl export-padded routed-schedule.json -o runtime-bundle.json
+```
+
+`--routing joint` starts with each job's collective request and searches the shared topology for both its routes and its operation rounds. Each transfer or sum reads values present at the start of its round. Releases, deadlines, directed capacities, shared capacity groups, and the optional local reduction budget still apply. Use fixed routing for supplied Plans and source round barriers.
+
+In the directed diamond example, each independently routed broadcast prefers the same lower-cost relay. The two fixed routes need three rounds. Joint synthesis uses both relays and finishes in two rounds. The witness records joint routing so `check-workload --reprove-timeout-ms` can search over routes again. A model, work, or timeout limit ends the search with an unproved minimum. In Python, use `WorkloadRequest`, `compile_joint_workload`, and `read_joint_workload`.
+
 ## Python and verification
 
 ```python

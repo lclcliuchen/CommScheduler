@@ -1,8 +1,13 @@
+import json
+import subprocess
+import sys
 import unittest
 from collections import Counter
 from dataclasses import replace
 from importlib.util import find_spec
 from itertools import combinations
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from msccl import (
@@ -16,12 +21,18 @@ from msccl import (
     compile_joint_workload,
     compile_plan,
     compile_workload,
+    read_joint_workload,
     read_workload_schedule,
     simulate,
     validate_workload,
     workload_schedule_document,
 )
 from msccl.exact import _ExactUnproved
+from msccl.io import plan_document
+
+EXAMPLE = (
+    Path(__file__).resolve().parents[1] / "examples/workload-alternate-relays.json"
+)
 
 
 def diamond(*, limited_tail=False):
@@ -78,6 +89,79 @@ def enumerate_broadcasts(topology, jobs, horizon):
 
 @unittest.skipUnless(find_spec("z3"), "joint workload planning requires z3-solver")
 class JointWorkloadTests(unittest.TestCase):
+    def test_cli_reproves_routes_and_checks_the_witness_format(self):
+        def run(*args, check=True):
+            return subprocess.run(
+                [sys.executable, "-m", "msccl", *args],
+                check=check,
+                text=True,
+                capture_output=True,
+            )
+
+        with TemporaryDirectory() as folder:
+            witness = Path(folder) / "routed.json"
+            run(
+                "plan-workload",
+                str(EXAMPLE),
+                "--routing",
+                "joint",
+                "--max-rounds",
+                "2",
+                "-o",
+                str(witness),
+            )
+            report = json.loads(
+                run(
+                    "check-workload", str(witness), "--reprove-timeout-ms", "2000"
+                ).stdout
+            )
+            self.assertEqual(
+                (
+                    report["routing"],
+                    report["minimum_rounds"],
+                    report["schedule"]["rounds"],
+                ),
+                ("joint", 2, 2),
+            )
+            run("plan-workload", str(EXAMPLE), "--max-rounds", "3", "-o", str(witness))
+            slow = json.loads(witness.read_text())
+            self.assertNotIn("routing", slow)
+            slow["routing"] = "joint"
+            witness.write_text(json.dumps(slow))
+            report = json.loads(
+                run(
+                    "check-workload", str(witness), "--reprove-timeout-ms", "2000"
+                ).stdout
+            )
+            self.assertEqual(
+                (report["minimum_rounds"], report["schedule"]["rounds"]), (2, 3)
+            )
+            result = run(
+                "check-workload",
+                str(witness),
+                "--reprove-timeout-ms",
+                "2000",
+                "--format",
+                "schedule",
+                check=False,
+            )
+            self.assertIn("proven minimum of 2", result.stderr)
+
+    def test_joint_manifest_rejects_fixed_routes_and_barriers(self):
+        document = json.loads(EXAMPLE.read_text())
+        topology, jobs = read_joint_workload(document)
+        self.assertEqual((topology, jobs), diamond())
+        with self.assertRaisesRegex(ValueError, "exceeds its work budget"):
+            read_joint_workload(document, max_work_items=1)
+        job = document["jobs"][0]
+        job["preserve_rounds"] = True
+        with self.assertRaisesRegex(ValueError, "without source round barriers"):
+            read_joint_workload(document)
+        del job["preserve_rounds"], job["request"]
+        job["plan"] = plan_document(compile_plan(topology, jobs[0].request))
+        with self.assertRaisesRegex(ValueError, "requires collective requests"):
+            read_joint_workload(document)
+
     def test_broadcasts_select_different_relays_to_use_both_paths(self):
         topology, jobs = diamond()
         fixed = tuple(
