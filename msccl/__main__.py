@@ -18,6 +18,7 @@ from . import (
     StockCollective,
     Topology,
     WorkloadRequest,
+    WorkloadReservation,
     certify_bounds,
     compile_distributed_alltoall,
     compile_exact_hierarchical_reduction,
@@ -324,6 +325,8 @@ def _check_workload(args):
     report = asdict(stats)
     if result.routing != "fixed":
         report["routing"] = result.routing
+    if result.reserved_jobs:
+        report["reserved_jobs"] = result.reserved_jobs
     minimum = None
     if args.reprove_timeout_ms is not None:
         limits = {
@@ -333,9 +336,14 @@ def _check_workload(args):
             "max_work_items": args.max_work_items,
         }
         if result.routing == "joint":
+            reserved = set(result.reserved_jobs)
             jobs = (
-                WorkloadRequest(job.name, job.plan.request, job.release, job.deadline)
-                for job in result.jobs
+                WorkloadReservation(job, positions)
+                if job.name in reserved
+                else WorkloadRequest(
+                    job.name, job.plan.request, job.release, job.deadline
+                )
+                for job, positions in zip(result.jobs, result.placements, strict=True)
             )
             optimum = compile_joint_workload(result.plan.topology, jobs, **limits)
         else:

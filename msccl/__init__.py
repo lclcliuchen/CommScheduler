@@ -130,6 +130,7 @@ from .topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
 from .workload import (
     WorkloadJob,
     WorkloadJobStats,
+    WorkloadReservation,
     WorkloadSchedule,
     WorkloadStats,
     place_workload,
@@ -207,6 +208,7 @@ __all__ = (
     "WorkloadJobStats",
     "WorkloadPlanningError",
     "WorkloadRequest",
+    "WorkloadReservation",
     "WorkloadSchedule",
     "WorkloadStats",
     "certify_bounds",

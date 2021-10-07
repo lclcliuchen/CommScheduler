@@ -2,6 +2,7 @@
 
 """Synthesize routes and placements jointly across independent collectives."""
 
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
@@ -21,6 +22,7 @@ from .model import (
 from .workload import (
     DEFAULT_WORKLOAD_WORK_ITEMS,
     WorkloadJob,
+    WorkloadReservation,
     WorkloadSchedule,
     _job_window,
     _manifest,
@@ -85,6 +87,37 @@ class _Problem:
     lower: int
 
 
+def _partition(topology, entries, reduction_limit, work, deadline):
+    names, flexible, reserved = {}, [], []
+    for entry in entries:
+        work.charge(1)
+        exact._budget_ms(deadline)
+        if isinstance(entry, WorkloadRequest):
+            name = entry.name
+            flexible.append(entry)
+        elif isinstance(entry, WorkloadReservation):
+            name = entry.job.name
+            if entry.job.plan.topology != topology:
+                raise ValueError(f"workload job {name!r} uses a different topology")
+            reserved.append(entry)
+        else:
+            raise TypeError(
+                "joint workloads require WorkloadRequest or WorkloadReservation records"
+            )
+        if name in names:
+            raise ValueError(f"duplicate workload job {name!r}")
+        names[name] = None
+    if not names:
+        raise ValueError("workload requires at least one job")
+    locked = None
+    if reserved:
+        layout = _namespace((entry.job for entry in reserved), work)
+        locked, _ = _placements(
+            layout, (entry.placements for entry in reserved), reduction_limit, work
+        )
+    return tuple(names), tuple(flexible), locked
+
+
 def _pack(topology, jobs, work, deadline):
     ranks = topology.ranks
     links = len(topology.links)
@@ -95,15 +128,10 @@ def _pack(topology, jobs, work, deadline):
     input_slots = {}
     origins = [[] for _ in range(ranks)]
     output_counts = []
-    collected, names = [], set()
     lower = 0
     for index, job in enumerate(jobs):
         exact._budget_ms(deadline)
         work.charge(1)
-        if not isinstance(job, WorkloadRequest):
-            raise TypeError("joint workloads require WorkloadRequest records")
-        if job.name in names:
-            raise ValueError(f"duplicate workload job {job.name!r}")
         request = job.request
         request.check_ranks(ranks)
         counts = tuple(request.input_count(ranks, rank) for rank in range(ranks))
@@ -135,18 +163,56 @@ def _pack(topology, jobs, work, deadline):
                 )
             input_counts[rank] += count
         output_counts.append(tuple(map(len, rows)))
-        collected.append(job)
-        names.add(job.name)
-    if not collected:
-        raise ValueError("workload requires at least one job")
     request = CustomRequest(tuple(input_counts), tuple(map(tuple, origins)))
-    return _Problem(tuple(collected), request, input_slots, tuple(output_counts), lower)
+    return _Problem(jobs, request, input_slots, tuple(output_counts), lower)
 
 
-def _solve(topology, problem, maximum, reduction_limit, work, deadline):
+class _ReservedEncoding(exact._Encoding):
+    """Include fixed transfers and sums when checking shared dynamic capacity."""
+
+    def __init__(self, *args, reserved, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reserved = reserved
+
+    def _append_round(self):
+        step = len(self.sends)
+        super()._append_round()
+        if step >= len(self.reserved) or not self.reserved[step]:
+            return
+
+        link_load = Counter()
+        reduction_load = Counter()
+        for operation in self.reserved[step]:
+            if isinstance(operation, Transfer):
+                link_load[operation.source.rank, operation.target.rank] += 1
+            else:
+                reduction_load[operation.target.rank] += 1
+        occupied = tuple(link_load[link.source, link.target] for link in self.links)
+        for link, terms, usage in zip(
+            self.links, self.sends[-1], occupied, strict=True
+        ):
+            if usage:
+                self._limit(terms, link.capacity - usage)
+        for capacity, edges in self.groups:
+            usage = sum(occupied[index] for index in edges)
+            if usage:
+                self._limit(
+                    tuple(move for edge in edges for move in self.sends[-1][edge]),
+                    capacity - usage,
+                )
+
+        if self.max_reductions_per_rank is not None and reduction_load:
+            actions = defaultdict(list)
+            for _, rank, action, _ in self.reductions[-1]:
+                actions[rank].append(action)
+            for rank, usage in reduction_load.items():
+                self._limit(actions[rank], self.max_reductions_per_rank - usage)
+
+
+def _solve(topology, problem, reserved, maximum, reduction_limit, work, deadline):
     layout = problem.request.output_sources
     goals = exact._remote_goals(layout)
-    lower = problem.lower
+    lower = max(problem.lower, len(reserved))
     if lower > maximum:
         raise WorkloadPlanningError(
             "infeasible",
@@ -158,9 +224,11 @@ def _solve(topology, problem, maximum, reduction_limit, work, deadline):
     payloads, terms = exact._payloads_and_terms(topology, goals, deadline=deadline)
     if reduction_limit is not None:
         terms += topology.ranks * sum(len(payload) > 1 for payload in payloads)
+    if reserved:
+        terms *= 2
     requested = min(
         maximum,
-        max(job.release for job in problem.jobs)
+        max(len(reserved), max(job.release for job in problem.jobs))
         + exact._publication_limit(topology, payloads),
     )
     model_limit = min(requested, exact._MAX_MODEL_TERMS // terms)
@@ -170,11 +238,12 @@ def _solve(topology, problem, maximum, reduction_limit, work, deadline):
             (job.release, maximum if job.deadline is None else job.deadline)
             for job in problem.jobs
         )
-        encoding = exact._Encoding(
+        encoding = _ReservedEncoding(
             topology,
             goals,
             payloads,
             deadline,
+            reserved=reserved,
             windows=tuple(
                 windows[problem.input_slots[payload[0]][0]] for payload in payloads
             ),
@@ -259,7 +328,7 @@ def _split(topology, problem, plan, work):
 
 def compile_joint_workload(
     topology: Topology,
-    jobs: Iterable[WorkloadRequest],
+    jobs: Iterable[WorkloadRequest | WorkloadReservation],
     *,
     max_rounds: int,
     max_reductions_per_rank: int | None = None,
@@ -271,7 +340,8 @@ def compile_joint_workload(
     Each job can independently copy or sum its own chunks. In one round a
     transfer or reduction reads values available at the start of that round.
     All jobs compete for the same directed link, capacity-group and local
-    reduction budgets. The returned witness verifies with ``validate_workload``.
+    reduction budgets. Reservations retain their original Plan and placements.
+    The returned witness verifies with ``validate_workload``.
     """
     if not isinstance(topology, Topology):
         raise TypeError("joint workload planning requires a Topology")
@@ -281,13 +351,50 @@ def compile_joint_workload(
     deadline = exact._exact_deadline(timeout_ms)
     work = _Work(max_work_items)
     try:
-        problem = _pack(topology, jobs, work, deadline)
-        rounds, plan = _solve(
-            topology, problem, max_rounds, max_reductions_per_rank, work, deadline
+        order, flexible, locked = _partition(
+            topology, jobs, max_reductions_per_rank, work, deadline
         )
-        routes, positions = _split(topology, problem, plan, work)
-        layout = _namespace(routes, work)
-        result, _ = _placements(layout, positions, max_reductions_per_rank, work)
+        reserved = () if locked is None else locked.plan.rounds
+        if len(reserved) > max_rounds:
+            raise WorkloadPlanningError(
+                "infeasible", f"reserved workload requires {len(reserved)} rounds"
+            )
+        reserved_names = (
+            () if locked is None else tuple(job.name for job in locked.jobs)
+        )
+        if not flexible:
+            result = locked
+            rounds = len(reserved)
+        else:
+            problem = _pack(topology, flexible, work, deadline)
+            rounds, plan = _solve(
+                topology,
+                problem,
+                reserved,
+                max_rounds,
+                max_reductions_per_rank,
+                work,
+                deadline,
+            )
+            routes, positions = _split(topology, problem, plan, work)
+            if locked is not None:
+                available = {
+                    job.name: (job, positions)
+                    for job, positions in zip(
+                        (*routes, *locked.jobs),
+                        (*positions, *locked.placements),
+                        strict=True,
+                    )
+                }
+                routes, positions = zip(
+                    *(available[name] for name in order), strict=True
+                )
+            layout = _namespace(routes, work)
+            result, _ = _placements(layout, positions, max_reductions_per_rank, work)
+            if locked is None and result.plan.request != problem.request:
+                raise RuntimeError(
+                    "joint workload solver contradicted its combined request"
+                )
         exact._budget_ms(deadline)
     except _WorkLimit as error:
         raise WorkloadPlanningError(
@@ -297,6 +404,6 @@ def compile_joint_workload(
         raise WorkloadPlanningError("infeasible", str(error)) from error
     except exact._ExactUnproved as error:
         raise WorkloadPlanningError(error.reason, str(error)) from error
-    if len(result.plan.rounds) != rounds or result.plan.request != problem.request:
+    if len(result.plan.rounds) != rounds:
         raise RuntimeError("joint workload placement contradicts its proven routing")
-    return replace(result, routing="joint")
+    return replace(result, routing="joint", reserved_jobs=reserved_names)

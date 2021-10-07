@@ -48,6 +48,20 @@ class WorkloadJob:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkloadReservation:
+    """A fixed job with an absolute physical round for every operation."""
+
+    job: WorkloadJob
+    placements: tuple[int, ...]
+
+    def __post_init__(self):
+        if not isinstance(self.job, WorkloadJob):
+            raise TypeError("a workload reservation requires a WorkloadJob")
+        if not isinstance(self.placements, tuple):
+            raise TypeError("reserved workload placements must be a tuple")
+
+
+@dataclass(frozen=True, slots=True)
 class WorkloadSchedule:
     """A combined Plan and a physical round for every operation of every job."""
 
@@ -56,12 +70,29 @@ class WorkloadSchedule:
     plan: Plan
     max_reductions_per_rank: int | None = None
     routing: str = "fixed"
+    reserved_jobs: tuple[str, ...] = ()
 
     def __post_init__(self):
         if self.routing not in ("fixed", "joint"):
             raise ValueError("workload routing must be fixed or joint")
-        if self.routing == "joint" and any(job.preserve_rounds for job in self.jobs):
-            raise ValueError("joint workload routing cannot preserve source rounds")
+        if self.reserved_jobs and self.routing != "joint":
+            raise ValueError("only joint workload routing records reserved jobs")
+        if self.routing == "joint":
+            names = {job.name for job in self.jobs}
+            if any(
+                not isinstance(name, str) or name not in names
+                for name in self.reserved_jobs
+            ):
+                raise ValueError("a workload reservation names an unknown job")
+            reserved = set(self.reserved_jobs)
+            if len(reserved) != len(self.reserved_jobs):
+                raise ValueError("a workload reservation names a job more than once")
+            if any(
+                job.preserve_rounds and job.name not in reserved for job in self.jobs
+            ):
+                raise ValueError(
+                    "joint workload routing cannot preserve source rounds of an unreserved job"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +388,8 @@ def workload_schedule_document(schedule: WorkloadSchedule) -> dict:
     }
     if schedule.routing != "fixed":
         document["routing"] = schedule.routing
+    if schedule.reserved_jobs:
+        document["reserved_jobs"] = list(schedule.reserved_jobs)
     return document
 
 
@@ -368,7 +401,7 @@ def read_workload_schedule(
         document,
         "workload schedule",
         ("format", "jobs", "plan", "max_reductions_per_rank"),
-        ("routing",),
+        ("routing", "reserved_jobs"),
     )
     if fields["format"] != WORKLOAD_SCHEDULE_FORMAT:
         raise ValueError(
@@ -397,6 +430,7 @@ def read_workload_schedule(
         read_plan(fields["plan"]),
         fields["max_reductions_per_rank"],
         fields.get("routing", "fixed"),
+        tuple(_array(fields.get("reserved_jobs", []), "reserved workload jobs")),
     )
     validate_workload(schedule, max_work_items=max_work_items)
     return schedule
