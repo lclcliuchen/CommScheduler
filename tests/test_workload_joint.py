@@ -25,6 +25,7 @@ from msccl import (
     compile_plan,
     compile_workload,
     read_joint_workload,
+    read_workload_jobs,
     read_workload_schedule,
     simulate,
     validate_workload,
@@ -36,6 +37,7 @@ from msccl.io import plan_document
 EXAMPLE = (
     Path(__file__).resolve().parents[1] / "examples/workload-alternate-relays.json"
 )
+RESERVED_EXAMPLE = EXAMPLE.with_name("workload-reserved-egress.json")
 
 
 def diamond(*, limited_tail=False):
@@ -274,12 +276,64 @@ class JointWorkloadTests(unittest.TestCase):
             read_joint_workload(document, max_work_items=1)
         job = document["jobs"][0]
         job["preserve_rounds"] = True
-        with self.assertRaisesRegex(ValueError, "without source round barriers"):
+        with self.assertRaisesRegex(ValueError, "source round barriers"):
             read_joint_workload(document)
         del job["preserve_rounds"], job["request"]
         job["plan"] = plan_document(compile_plan(topology, jobs[0].request))
-        with self.assertRaisesRegex(ValueError, "requires collective requests"):
+        with self.assertRaisesRegex(ValueError, "reserved Plans to supply placements"):
             read_joint_workload(document)
+
+    def test_joint_manifest_keeps_reservations_in_cli_witness_and_reproof(self):
+        document = json.loads(RESERVED_EXAMPLE.read_text())
+        topology, (reservation, flexible) = read_joint_workload(document)
+        self.assertEqual(reservation.placements, (1,))
+        self.assertEqual(reservation.job.plan.topology, topology)
+        self.assertEqual(flexible.deadline, 2)
+        with self.assertRaisesRegex(ValueError, "placements require joint routing"):
+            read_workload_jobs(document)
+        with TemporaryDirectory() as folder:
+            witness = Path(folder) / "reserved.json"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "msccl",
+                    "plan-workload",
+                    str(RESERVED_EXAMPLE),
+                    "--routing",
+                    "joint",
+                    "--max-rounds",
+                    "2",
+                    "-o",
+                    str(witness),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            saved = read_workload_schedule(json.loads(witness.read_text()))
+            self.assertEqual(
+                (saved.jobs[0], saved.placements[0]),
+                (reservation.job, reservation.placements),
+            )
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "msccl",
+                    "check-workload",
+                    str(witness),
+                    "--reprove-timeout-ms",
+                    "2000",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            result = json.loads(completed.stdout)
+            self.assertEqual(
+                (result["minimum_rounds"], result["reserved_jobs"]), (2, ["checkpoint"])
+            )
 
     def test_broadcasts_select_different_relays_to_use_both_paths(self):
         topology, jobs = diamond()

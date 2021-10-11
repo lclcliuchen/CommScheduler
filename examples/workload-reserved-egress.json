@@ -1,0 +1,57 @@
+{
+  "format": "msccl.workload/v2",
+  "topology": {
+    "format": "msccl.topology/v2",
+    "ranks": 4,
+    "links": [
+      {"source": 0, "target": 1, "capacity": 2},
+      {"source": 0, "target": 2, "capacity": 2},
+      {"source": 1, "target": 3, "capacity": 1},
+      {"source": 2, "target": 3, "capacity": 1, "cost": 2}
+    ],
+    "capacity_groups": [
+      {"name": "north", "capacity": 2, "links": [[0, 1], [2, 3]]},
+      {"name": "south", "capacity": 2, "links": [[0, 2], [1, 3]]}
+    ]
+  },
+  "jobs": [
+    {
+      "name": "checkpoint",
+      "release": 1,
+      "deadline": 2,
+      "placements": [1],
+      "plan": {
+        "format": "msccl.schedule/v2",
+        "topology": {
+          "format": "msccl.topology/v2",
+          "ranks": 4,
+          "links": [
+            {"source": 0, "target": 1, "capacity": 2},
+            {"source": 0, "target": 2, "capacity": 2},
+            {"source": 1, "target": 3, "capacity": 1},
+            {"source": 2, "target": 3, "capacity": 1, "cost": 2}
+          ],
+          "capacity_groups": [
+            {"name": "north", "capacity": 2, "links": [[0, 1], [2, 3]]},
+            {"name": "south", "capacity": 2, "links": [[0, 2], [1, 3]]}
+          ]
+        },
+        "request": {
+          "collective": "custom",
+          "spec": {
+            "format": "msccl.collective/v2",
+            "input_counts": [0, 1, 0, 0],
+            "output_sources": [[], [], [], [[[1, 0]]]]
+          }
+        },
+        "rounds": [[{"kind": "transfer", "source": [1, 0], "target": [3, 0]}]],
+        "outputs": [[], [], [], [0]]
+      }
+    },
+    {
+      "name": "parameters",
+      "request": {"collective": "broadcast", "chunks": 1, "root": 0},
+      "deadline": 2
+    }
+  ]
+}

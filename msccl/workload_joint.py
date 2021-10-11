@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from . import exact
 from .bounds import _request_layout, _Work, _WorkLimit
-from .io import _read_request
+from .io import _array, _read_request, read_plan
 from .model import (
     CustomRequest,
     Plan,
@@ -51,8 +51,8 @@ class WorkloadRequest:
 
 def read_joint_workload(
     document, *, max_work_items: int = DEFAULT_WORKLOAD_WORK_ITEMS
-) -> tuple[Topology, tuple[WorkloadRequest, ...]]:
-    """Read a workload manifest as collective requests for joint synthesis."""
+) -> tuple[Topology, tuple[WorkloadRequest | WorkloadReservation, ...]]:
+    """Read collective requests and fixed reservations for joint synthesis."""
     topology, records = _manifest(document)
     work = _Work(max_work_items)
     jobs = []
@@ -60,17 +60,38 @@ def read_joint_workload(
         work.charge(len(records) + topology.ranks + len(topology.links))
         for value in records:
             job = _read_job(value)
-            if "plan" in job or job.get("preserve_rounds", False) is not False:
+            name, release, deadline = (
+                job["name"],
+                job.get("release", 0),
+                job.get("deadline"),
+            )
+            preserve_rounds = job.get("preserve_rounds", False)
+            if "plan" in job:
+                if "placements" not in job:
+                    raise ValueError(
+                        "joint routing requires reserved Plans to supply placements"
+                    )
+                placements = _array(job["placements"], "reserved workload placements")
+                work.charge(len(placements))
+                plan = read_plan(job["plan"])
+                if plan.topology != topology:
+                    raise ValueError(
+                        "workload job plan differs from the manifest topology"
+                    )
+                jobs.append(
+                    WorkloadReservation(
+                        WorkloadJob(name, plan, release, deadline, preserve_rounds),
+                        tuple(placements),
+                    )
+                )
+                continue
+            if "placements" in job or preserve_rounds is not False:
                 raise ValueError(
-                    "joint routing requires collective requests without source round barriers"
+                    "joint routing requires unreserved requests without placements or source round barriers"
                 )
             request = _read_request(job["request"])
             request.check_ranks(topology.ranks)
-            jobs.append(
-                WorkloadRequest(
-                    job["name"], request, job.get("release", 0), job.get("deadline")
-                )
-            )
+            jobs.append(WorkloadRequest(name, request, release, deadline))
     except _WorkLimit as error:
         raise ValueError("workload manifest exceeds its work budget") from error
     if not jobs:

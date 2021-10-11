@@ -1244,7 +1244,7 @@ def _parser():
         "--routing",
         choices=("fixed", "joint"),
         default="fixed",
-        help="place each job's fixed route or synthesize routes jointly from requests",
+        help="place fixed routes or synthesize routes jointly around reservations",
     )
     workload.add_argument("--max-rounds", type=int, required=True)
     workload.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)

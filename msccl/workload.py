@@ -320,7 +320,7 @@ def _read_job(value):
         value,
         "workload job",
         ("name",),
-        ("request", "plan", "release", "deadline", "preserve_rounds"),
+        ("request", "plan", "release", "deadline", "preserve_rounds", "placements"),
     )
     if ("request" in job) == ("plan" in job):
         raise ValueError("a workload job supplies exactly one request or plan")
@@ -340,6 +340,8 @@ def read_workload_jobs(
         for value in records:
             work.charge(1)
             job = _read_job(value)
+            if "placements" in job:
+                raise ValueError("reserved workload placements require joint routing")
             if "plan" in job:
                 plan = read_plan(job["plan"])
                 if plan.topology != topology:

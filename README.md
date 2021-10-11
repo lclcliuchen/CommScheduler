@@ -451,9 +451,19 @@ msccl check-workload routed.json --format schedule -o routed-schedule.json
 msccl export-padded routed-schedule.json -o runtime-bundle.json
 ```
 
-`--routing joint` starts with each job's collective request and searches the shared topology for both its routes and its operation rounds. Each transfer or sum reads values present at the start of its round. Releases, deadlines, directed capacities, shared capacity groups, and the optional local reduction budget still apply. Use fixed routing for supplied Plans and source round barriers.
+`--routing joint` searches the shared topology for both routes and operation rounds for each collective request. Each transfer or sum reads values present at the start of its round. Releases, deadlines, directed capacities, shared capacity groups, and the optional local reduction budget still apply.
 
 In the directed diamond example, each independently routed broadcast prefers the same lower-cost relay. The two fixed routes need three rounds. Joint synthesis uses both relays and finishes in two rounds. The witness records joint routing so `check-workload --reprove-timeout-ms` can search over routes again. A model, work, or timeout limit ends the search with an unproved minimum. In Python, use `WorkloadRequest`, `compile_joint_workload`, and `read_joint_workload`.
+
+### Reserve an existing schedule
+
+```sh
+msccl plan-workload examples/workload-reserved-egress.json --routing joint \
+  --max-rounds 2 -o reserved.json
+msccl check-workload reserved.json --reprove-timeout-ms 2500
+```
+
+Add a job with a `plan` and `placements` to keep an existing schedule in the workload. Placements are zero-based absolute rounds in the source Plan's round and operation order. The reserved transfers and sums consume the same capacity as the newly synthesized jobs. The example preserves a checkpoint transfer on the first relay and routes a broadcast through the second relay to meet its deadline. The witness saves the reserved job names, Plans, and placements for a fresh proof. Use `WorkloadReservation(job, placements)` from Python.
 
 ## Python and verification
 
