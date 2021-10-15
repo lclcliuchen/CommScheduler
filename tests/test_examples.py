@@ -1,0 +1,92 @@
+import json
+import os
+import subprocess
+import sys
+import unittest
+from importlib.util import find_spec
+from pathlib import Path
+
+import msccl
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+class ExampleTests(unittest.TestCase):
+    def run_example(self, name):
+        env = os.environ.copy()
+        module_directory = str(Path(msccl.__file__).resolve().parents[1])
+        env["PYTHONPATH"] = os.pathsep.join(
+            filter(None, (module_directory, env.get("PYTHONPATH")))
+        )
+        result = subprocess.run(
+            [sys.executable, str(EXAMPLES / f"{name}.py")],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_ring(self):
+        self.assertEqual(
+            self.run_example("author_ring"),
+            {"rounds": 6, "outputs": [[10, 49, 131]] * 3},
+        )
+
+    def test_multiroot_gather(self):
+        result = self.run_example("gather_with_padding")
+        self.assertEqual(
+            result["outputs"], [[11, 21, 31], [], [10, 12, 20, 22, 30, 32]]
+        )
+        self.assertEqual(
+            result["origins"][2],
+            [[[0, 0]], [[0, 2]], [[1, 0]], [[1, 2]], [[2, 0]], [[2, 2]]],
+        )
+
+    def test_broadcast_repair(self):
+        self.assertEqual(
+            self.run_example("repair_broadcast"),
+            {"preserved_rounds": 2, "rounds": 5, "outputs": [[11, 13, 17, 19]] * 4},
+        )
+
+    def test_broadcast_cost_selection(self):
+        small, large = self.run_example("select_broadcast_route")
+        self.assertEqual(
+            (small["bytes"], small["route"], small["estimated_ns"]),
+            (384, "shortcut", 1384),
+        )
+        self.assertEqual(
+            (large["bytes"], large["route"], large["estimated_ns"]),
+            (4800, "relay", 4800),
+        )
+        self.assertEqual(small["outputs"], [[29]] * 3)
+        self.assertEqual(large["outputs"], [[29, 30, 31]] * 3)
+
+    @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
+    def test_distributed_alltoall(self):
+        expected = [
+            [100 * source + target for source in range(4)] for target in range(4)
+        ]
+        self.assertEqual(
+            self.run_example("distribute_alltoall"), {"rounds": 5, "outputs": expected}
+        )
+
+    @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
+    def test_host_fused_allreduce(self):
+        self.assertEqual(
+            self.run_example("fused_allreduce"),
+            {"steps": 3, "fabric_transfers": 2, "outputs": [[29]] * 4},
+        )
+
+    @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
+    def test_reserved_checkpoint(self):
+        self.assertEqual(
+            self.run_example("reserve_checkpoint"),
+            {
+                "rounds": 2,
+                "reserved_jobs": ["checkpoint"],
+                "outputs": [[31], [31], [31], [73, 31]],
+            },
+        )
