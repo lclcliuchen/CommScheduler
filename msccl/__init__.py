@@ -112,6 +112,14 @@ from .performance import (
     select_plan_by_cost,
 )
 from .performance_exact import CostProof, CostSynthesis, synthesize_plan_by_cost
+from .pipeline import (
+    PeriodicPlan,
+    PipelinePlanningError,
+    PipelineStats,
+    compile_pipeline,
+    materialize_pipeline,
+    validate_pipeline,
+)
 from .planner import compile_plan
 from .portfolio_catalog import export_cost_portfolio_catalog
 from .replan import ReplanConflict, ReplanFailure, ReplanResult, replan_collective
@@ -177,6 +185,9 @@ __all__ = (
     "ParetoPoint",
     "PathBound",
     "PerformanceProfile",
+    "PeriodicPlan",
+    "PipelinePlanningError",
+    "PipelineStats",
     "Plan",
     "PlanCost",
     "PlanStats",
@@ -218,6 +229,7 @@ __all__ = (
     "compile_hierarchical_plan",
     "compile_joint_workload",
     "compile_pareto_frontier",
+    "compile_pipeline",
     "compile_plan",
     "compile_program",
     "compile_workload",
@@ -233,6 +245,7 @@ __all__ = (
     "find_topology_isomorphism",
     "fused_reduction_document",
     "load_runtime_catalog",
+    "materialize_pipeline",
     "pack_padded_inputs",
     "pad_custom_plan",
     "padded_layout_document",
@@ -270,6 +283,7 @@ __all__ = (
     "validate_distributed_alltoall",
     "validate_fused_reduction",
     "validate_hierarchical_reduction",
+    "validate_pipeline",
     "validate_runtime_program",
     "validate_workload",
     "verify_cost_portfolio",

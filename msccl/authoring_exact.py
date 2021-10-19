@@ -46,6 +46,7 @@ def _charge_model(graph, users):
             "model-limit",
             f"exact authoring model exceeds {_MAX_MODEL_TERMS} estimated terms; minimum remains unproved",
         )
+    return terms
 
 
 class _Encoding:
