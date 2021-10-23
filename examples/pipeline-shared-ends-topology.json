@@ -1,0 +1,12 @@
+{
+  "format": "msccl.topology/v2",
+  "ranks": 4,
+  "links": [
+    {"source": 0, "target": 1, "capacity": 1},
+    {"source": 1, "target": 2, "capacity": 1},
+    {"source": 2, "target": 3, "capacity": 1}
+  ],
+  "capacity_groups": [
+    {"name": "shared-ends", "capacity": 1, "links": [[0, 1], [2, 3]]}
+  ]
+}

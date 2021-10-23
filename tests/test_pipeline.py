@@ -1,8 +1,13 @@
+import json
+import subprocess
+import sys
 import unittest
 from collections import Counter
 from dataclasses import replace
 from importlib.util import find_spec
 from itertools import combinations
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from msccl import (
@@ -19,13 +24,17 @@ from msccl import (
     export_msccl_xml,
     materialize_pipeline,
     pad_custom_plan,
+    pipeline_document,
     read_msccl_xml,
+    read_pipeline,
+    read_workload_schedule,
     simulate,
     simulate_padded_message,
     validate_pipeline,
     validate_workload,
 )
 from msccl.exact import _ExactUnproved
+from msccl.io import plan_document, read_plan
 
 
 def chain(ranks=4, *, shared=True):
@@ -66,6 +75,16 @@ def enumerate_chain(plan, interval, latency):
 
 
 class PipelineValidatorTests(unittest.TestCase):
+    def test_wire_format_rechecks_positions_and_rejects_other_formats(self):
+        source = chain()
+        witness = PeriodicPlan(source, 3, (0, 1, 2))
+        document = pipeline_document(witness)
+        self.assertEqual(read_pipeline(document), witness)
+        with self.assertRaisesRegex(ValueError, "phase 0 exceeds shared capacity"):
+            read_pipeline({**document, "interval": 2})
+        with self.assertRaisesRegex(ValueError, "expected periodic plan format"):
+            read_pipeline({**document, "format": "other"})
+
     def test_periodic_link_and_local_limits_include_other_instances(self):
         topology = Topology.preset("complete", 2)
         broadcast = compile_plan(topology, Request("broadcast", 2, root=0))
@@ -124,6 +143,77 @@ class PipelineValidatorTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("z3"), "exact pipeline planning requires z3-solver")
 class ExactPipelineTests(unittest.TestCase):
+    def test_cli_plans_reproves_and_expands_a_periodic_broadcast(self):
+        def run(*args):
+            result = subprocess.run(
+                [sys.executable, "-m", "msccl", *args],
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            return result.stdout
+
+        example = (
+            Path(__file__).resolve().parents[1]
+            / "examples/pipeline-shared-ends-topology.json"
+        )
+        with TemporaryDirectory() as folder:
+            source_path = Path(folder) / "source.json"
+            pipeline_path = Path(folder) / "pipeline.json"
+            run(
+                "plan",
+                "broadcast",
+                "--root",
+                "0",
+                "--topology",
+                str(example),
+                "-o",
+                str(source_path),
+            )
+            source = read_plan(json.loads(source_path.read_text()))
+            self.assertEqual(source, chain())
+            run(
+                "plan-pipeline",
+                str(source_path),
+                "--max-interval",
+                "3",
+                "--max-latency",
+                "4",
+                "-o",
+                str(pipeline_path),
+            )
+            report = json.loads(
+                run(
+                    "check-pipeline", str(pipeline_path), "--reprove-timeout-ms", "2000"
+                )
+            )
+            self.assertEqual(
+                (report["minimum_interval"], report["minimum_latency"]), (2, 4)
+            )
+            schedule = read_plan(
+                json.loads(
+                    run("expand-pipeline", str(pipeline_path), "--instances", "3")
+                )
+            )
+            self.assertEqual(len(schedule.rounds), 8)
+            self.assertEqual(
+                simulate(schedule, ((1, 3, 5), (), (), ())), ((1, 3, 5),) * 4
+            )
+            witness = read_workload_schedule(
+                json.loads(
+                    run(
+                        "expand-pipeline",
+                        str(pipeline_path),
+                        "--instances",
+                        "3",
+                        "--format",
+                        "witness",
+                    )
+                )
+            )
+            self.assertEqual(witness.plan, schedule)
+            self.assertEqual(plan_document(witness.jobs[0].plan), plan_document(source))
+
     def test_joint_phase_placement_trades_delay_for_launch_cadence(self):
         base = chain()
         self.assertFalse(enumerate_chain(base, 2, 3))

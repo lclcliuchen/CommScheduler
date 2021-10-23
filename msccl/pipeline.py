@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from . import exact
 from .authoring_exact import _charge_model, _earliest, _Encoding
 from .bounds import _Work, _WorkLimit
+from .io import _array, _record, plan_document, read_plan
 from .model import Plan, Transfer, _integer
 from .workload import (
     DEFAULT_WORKLOAD_WORK_ITEMS,
@@ -17,6 +18,8 @@ from .workload import (
     _placements,
 )
 from .workload_exact import _constraints, _resource_floor
+
+PERIODIC_PLAN_FORMAT = "msccl.periodic-plan/v2"
 
 
 class PipelinePlanningError(ValueError):
@@ -271,3 +274,44 @@ def materialize_pipeline(
     except _WorkLimit as error:
         raise ValueError("pipeline expansion exceeds its work budget") from error
     return result
+
+
+def pipeline_document(pipeline: PeriodicPlan) -> dict:
+    """Serialize the source Plan, launch interval, and verified offsets."""
+    return {
+        "format": PERIODIC_PLAN_FORMAT,
+        "plan": plan_document(pipeline.plan),
+        "interval": pipeline.interval,
+        "positions": list(pipeline.positions),
+        "preserve_rounds": pipeline.preserve_rounds,
+        "max_reductions_per_rank": pipeline.max_reductions_per_rank,
+    }
+
+
+def read_pipeline(
+    value, *, max_work_items: int = DEFAULT_WORKLOAD_WORK_ITEMS
+) -> PeriodicPlan:
+    """Read and verify a periodic schedule before expanding any launches."""
+    fields = _record(
+        value,
+        "periodic plan",
+        (
+            "format",
+            "plan",
+            "interval",
+            "positions",
+            "preserve_rounds",
+            "max_reductions_per_rank",
+        ),
+    )
+    if fields["format"] != PERIODIC_PLAN_FORMAT:
+        raise ValueError(f"expected periodic plan format {PERIODIC_PLAN_FORMAT}")
+    pipeline = PeriodicPlan(
+        read_plan(fields["plan"]),
+        fields["interval"],
+        tuple(_array(fields["positions"], "pipeline positions")),
+        fields["preserve_rounds"],
+        fields["max_reductions_per_rank"],
+    )
+    validate_pipeline(pipeline, max_work_items=max_work_items)
+    return pipeline

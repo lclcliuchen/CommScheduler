@@ -118,6 +118,8 @@ from .pipeline import (
     PipelineStats,
     compile_pipeline,
     materialize_pipeline,
+    pipeline_document,
+    read_pipeline,
     validate_pipeline,
 )
 from .planner import compile_plan
@@ -251,6 +253,7 @@ __all__ = (
     "padded_layout_document",
     "parse_nvidia_smi_topology",
     "performance_profile_document",
+    "pipeline_document",
     "place_workload",
     "program_document",
     "read_cost_portfolio",
@@ -261,6 +264,7 @@ __all__ = (
     "read_msccl_xml",
     "read_padded_layout",
     "read_performance_profile",
+    "read_pipeline",
     "read_program",
     "read_workload_jobs",
     "read_workload_schedule",

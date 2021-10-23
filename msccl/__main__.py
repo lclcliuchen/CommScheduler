@@ -26,6 +26,7 @@ from . import (
     compile_hierarchical_plan,
     compile_joint_workload,
     compile_pareto_frontier,
+    compile_pipeline,
     compile_plan,
     compile_program,
     compile_workload,
@@ -41,9 +42,11 @@ from . import (
     find_topology_isomorphism,
     fused_reduction_document,
     load_runtime_catalog,
+    materialize_pipeline,
     pad_custom_plan,
     padded_layout_document,
     parse_nvidia_smi_topology,
+    pipeline_document,
     read_cost_portfolio,
     read_distributed_alltoall,
     read_fused_reduction,
@@ -52,6 +55,7 @@ from . import (
     read_msccl_xml,
     read_padded_layout,
     read_performance_profile,
+    read_pipeline,
     read_program,
     read_workload_jobs,
     read_workload_schedule,
@@ -68,6 +72,7 @@ from . import (
     validate,
     validate_fused_reduction,
     validate_hierarchical_reduction,
+    validate_pipeline,
     validate_runtime_program,
     validate_workload,
     verify_cost_portfolio,
@@ -733,6 +738,52 @@ def _expand(args):
         max_work_items=args.max_work_items,
     )
     _write_json(args.output, plan_document(plan))
+
+
+def _plan_pipeline(args):
+    plan = read_plan(_read(args.schedule))
+    pipeline = compile_pipeline(
+        plan,
+        max_interval=args.max_interval,
+        max_latency=args.max_latency,
+        preserve_rounds=args.preserve_rounds,
+        max_reductions_per_rank=args.max_reductions_per_rank,
+        timeout_ms=args.timeout_ms,
+        max_work_items=args.max_work_items,
+    )
+    _write_json(args.output, pipeline_document(pipeline))
+
+
+def _check_pipeline(args):
+    pipeline = read_pipeline(_read(args.pipeline), max_work_items=args.max_work_items)
+    stats = validate_pipeline(pipeline, max_work_items=args.max_work_items)
+    report = asdict(stats)
+    if args.reprove_timeout_ms is not None:
+        proven = compile_pipeline(
+            pipeline.plan,
+            max_interval=stats.interval,
+            max_latency=stats.latency,
+            preserve_rounds=pipeline.preserve_rounds,
+            max_reductions_per_rank=pipeline.max_reductions_per_rank,
+            timeout_ms=args.reprove_timeout_ms,
+            max_work_items=args.max_work_items,
+        )
+        report["minimum_interval"] = proven.interval
+        report["minimum_latency"] = max(proven.positions, default=-1) + 1
+    _write_json(args.output, report)
+
+
+def _expand_pipeline(args):
+    pipeline = read_pipeline(_read(args.pipeline), max_work_items=args.max_work_items)
+    expanded = materialize_pipeline(
+        pipeline, args.instances, max_work_items=args.max_work_items
+    )
+    document = (
+        workload_schedule_document(expanded)
+        if args.format == "witness"
+        else plan_document(expanded.plan)
+    )
+    _write_json(args.output, document)
 
 
 def _compose(args):
@@ -1511,6 +1562,47 @@ def _parser():
     expansion.add_argument("--max-work-items", type=int, default=DEFAULT_MAX_WORK_ITEMS)
     expansion.set_defaults(handler=_expand)
     _output_argument(expansion)
+
+    pipeline = subcommands.add_parser(
+        "plan-pipeline",
+        help="prove a repeating launch interval for a fixed collective route",
+    )
+    pipeline.add_argument("schedule", help="source collective Plan")
+    pipeline.add_argument("--max-interval", type=int, required=True)
+    pipeline.add_argument("--max-latency", type=int, required=True)
+    pipeline.add_argument("--preserve-rounds", action="store_true")
+    pipeline.add_argument("--max-reductions-per-rank", type=int)
+    pipeline.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)
+    pipeline.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_WORKLOAD_WORK_ITEMS
+    )
+    pipeline.set_defaults(handler=_plan_pipeline)
+    _output_argument(pipeline)
+
+    checked_pipeline = subcommands.add_parser(
+        "check-pipeline", help="replay one launch and verify steady-state capacity"
+    )
+    checked_pipeline.add_argument("pipeline")
+    checked_pipeline.add_argument("--reprove-timeout-ms", type=int)
+    checked_pipeline.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_WORKLOAD_WORK_ITEMS
+    )
+    checked_pipeline.set_defaults(handler=_check_pipeline)
+    _output_argument(checked_pipeline)
+
+    expanded_pipeline = subcommands.add_parser(
+        "expand-pipeline", help="materialize a finite number of periodic launches"
+    )
+    expanded_pipeline.add_argument("pipeline")
+    expanded_pipeline.add_argument("--instances", type=int, required=True)
+    expanded_pipeline.add_argument(
+        "--format", choices=("schedule", "witness"), default="schedule"
+    )
+    expanded_pipeline.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_WORKLOAD_WORK_ITEMS
+    )
+    expanded_pipeline.set_defaults(handler=_expand_pipeline)
+    _output_argument(expanded_pipeline)
 
     composition = subcommands.add_parser(
         "compose", help="pipeline verified collective schedules"

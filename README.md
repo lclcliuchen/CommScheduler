@@ -414,6 +414,21 @@ Each instance repeats the input-to-output dependencies. The default blocked layo
 
 Expansion assigns new buffers and schedules transfers against the original link and shared capacity limits. It checks the input plan, buffer extents, output sources, and the resulting schedule. The default work budget is one million items and can be set with `--max-work-items`. The Python entry point is `expand_plan_instances(plan, instances, layout="blocked")`.
 
+## Repeat a collective at a steady launch interval
+
+```sh
+msccl plan broadcast --root 0 --chunks 1 \
+  --topology examples/pipeline-shared-ends-topology.json -o broadcast.json
+msccl plan-pipeline broadcast.json --max-interval 3 --max-latency 4 -o periodic.json
+msccl check-pipeline periodic.json --reprove-timeout-ms 2500
+msccl expand-pipeline periodic.json --instances 3 -o batched.json
+msccl export-padded batched.json -o batched-runtime.json
+```
+
+The periodic planner repeats the same collective route for each message. Each launch follows the witness's operation offsets. If two offsets have the same remainder when divided by the launch interval, those operations share one physical phase in steady state. The solver checks directed links, shared groups, the optional local reduction budget, and every operation dependency. It minimizes the launch interval and then the per-instance latency, subject to both supplied bounds. `--preserve-rounds` retains barriers between source rounds. A fresh proof from `check-pipeline` uses the saved pattern's actual latency as its cap.
+
+The example's first and final hops share one resource. A three-round latency budget requires a three-round launch interval. Allowing a fourth latency round moves the final hop to the other phase and reduces the launch interval to two. Three launches finish in eight rounds, with each rank's message buffers concatenated in launch order. `expand-pipeline --format witness` writes all per-job operations and placements for `check-workload`. Use `compile_pipeline`, `validate_pipeline`, and `materialize_pipeline` from Python. These round counts describe the capacity model. Actual throughput depends on runtime execution.
+
 ## Compose collective stages
 
 ```sh
