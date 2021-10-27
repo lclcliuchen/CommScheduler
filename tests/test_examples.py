@@ -90,3 +90,16 @@ class ExampleTests(unittest.TestCase):
                 "outputs": [[31], [31], [31], [73, 31]],
             },
         )
+
+    @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
+    def test_periodic_broadcast_cadence(self):
+        self.assertEqual(
+            self.run_example("periodic_broadcast"),
+            {
+                "interval_at_three_rounds": 3,
+                "chosen_interval": 2,
+                "single_launch_latency": 4,
+                "batch_rounds": 8,
+                "outputs": [[7, 11, 13]] * 4,
+            },
+        )
