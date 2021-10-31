@@ -34,6 +34,14 @@ class RuntimeMessageResult:
     primitive_chunk_limit: int | None = None
 
 
+def _check_topology(stats, topology):
+    links = {(link.source, link.target) for link in topology.links}
+    missing = sorted({(src, dst) for _, src, dst, _ in stats.traffic} - links)
+    if missing:
+        pairs = ", ".join(f"{src}->{dst}" for src, dst in missing)
+        raise ValueError(f"required directed links are missing: {pairs}")
+
+
 def _check_program_query(program, query):
     stats = program.stats
     if stats.collective != query.collective or stats.ranks != query.ranks:
@@ -58,11 +66,7 @@ def _check_program_query(program, query):
             "message total elements do not divide evenly into runtime chunks"
         )
     if query.topology is not None:
-        links = {(link.source, link.target) for link in query.topology.links}
-        missing = sorted({(src, dst) for _, src, dst, _ in stats.traffic} - links)
-        if missing:
-            pairs = ", ".join(f"{src}->{dst}" for src, dst in missing)
-            raise ValueError(f"required directed links are missing: {pairs}")
+        _check_topology(stats, query.topology)
     _check_contract(stats, query.request)
     step_bytes = stats.protocol.data_bytes_per_step
     grid_width = (
@@ -73,6 +77,17 @@ def _check_program_query(program, query):
 
 def _sum_chunks(chunks):
     return tuple(_numeric_sum(pair) for pair in zip(*chunks, strict=True))
+
+
+def _scalar_origins(chunk_origins, width):
+    return tuple(
+        tuple(
+            tuple(Slot(source.rank, source.index * width + lane) for source in chunk)
+            for chunk in row
+            for lane in range(width)
+        )
+        for row in chunk_origins
+    )
 
 
 def simulate_runtime_message(
@@ -148,14 +163,7 @@ def simulate_runtime_message(
                 start = index * width + offset
                 output[start : start + extent] = chunk
     values = tuple(tuple(row) for row in output_rows)
-    origins = tuple(
-        tuple(
-            tuple(Slot(source.rank, source.index * width + lane) for source in chunk)
-            for chunk in row
-            for lane in range(width)
-        )
-        for row in chunk_origins
-    )
+    origins = _scalar_origins(chunk_origins, width)
     return RuntimeMessageResult(
         values,
         origins,

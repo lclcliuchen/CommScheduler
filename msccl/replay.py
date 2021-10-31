@@ -1,0 +1,198 @@
+# Licensed under the MIT License.
+
+"""Replay a verified collective and compare it with CPU runtime execution."""
+
+from dataclasses import dataclass
+from itertools import chain
+
+from .bounds import _Work, _WorkLimit
+from .catalog import CatalogQuery
+from .check import PlanStats, _execute, _verified_origins
+from .message import (
+    DEFAULT_MESSAGE_WORK_ITEMS,
+    RuntimeMessageResult,
+    _check_topology,
+    _scalar_origins,
+    _sum_chunks,
+    simulate_runtime_message,
+)
+from .model import Collective, CustomRequest, Plan, Slot, Transfer, _integer
+from .padding import PaddedLayout, simulate_padded_message
+from .runtime_reader import RuntimeProgram, _input_rows
+
+
+@dataclass(frozen=True, slots=True)
+class PlanReplayResult:
+    """Numeric outputs, original scalar offsets, and checked abstract rounds."""
+
+    values: tuple[tuple[int | float, ...], ...]
+    origins: tuple[tuple[tuple[Slot, ...], ...], ...]
+    elements_per_chunk: int
+    stats: PlanStats
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeReplayComparison:
+    """A source Plan and runtime execution with matching values and origins."""
+
+    reference: PlanReplayResult
+    runtime: RuntimeMessageResult
+
+
+def _charge_plan(plan, inputs, width, work):
+    ranks = plan.topology.ranks
+    request = plan.request
+    outputs = sum(map(len, plan.outputs))
+    total_inputs = sum(inputs)
+    if isinstance(request, CustomRequest):
+        origins = sum(len(cell) for row in request.output_sources for cell in row)
+    elif request.collective in (Collective.ALLREDUCE, Collective.REDUCE_SCATTER):
+        origins = outputs * ranks
+    else:
+        origins = outputs
+    work.charge(
+        len(plan.topology.links)
+        + sum(len(group.links) for group in plan.topology.capacity_groups)
+        + len(plan.rounds)
+        + width * (total_inputs + outputs + origins)
+    )
+    for step in plan.rounds:
+        for operation in step:
+            if isinstance(operation, Transfer):
+                work.charge(2 * width)
+            else:
+                work.charge(width + len(operation.sources) * (width + total_inputs))
+
+
+def replay_plan(
+    plan: Plan,
+    inputs,
+    *,
+    elements_per_chunk: int = 1,
+    max_work_items: int = DEFAULT_MESSAGE_WORK_ITEMS,
+) -> PlanReplayResult:
+    """Execute the Plan's CPU reference with contiguous finite scalar chunks.
+
+    A source offset in the result refers to the original flat input row at
+    its rank, including the element's offset within its chunk.
+    """
+    if not isinstance(plan, Plan):
+        raise TypeError("reference replay requires a Plan")
+    width = elements_per_chunk
+    _integer(width, "elements per chunk", 1)
+    work = _Work(max_work_items)
+    ranks = plan.topology.ranks
+    try:
+        work.charge(ranks)
+        counts = tuple(plan.request.input_count(ranks, rank) for rank in range(ranks))
+        _charge_plan(plan, counts, width, work)
+    except _WorkLimit as error:
+        raise ValueError("reference replay exceeds its work budget") from error
+    rows = _input_rows(inputs, tuple(count * width for count in counts))
+    initial = {
+        Slot(rank, offset // width): row[offset : offset + width]
+        for rank, row in enumerate(rows)
+        for offset in range(0, len(row), width)
+    }
+    origins, stats = _verified_origins(plan)
+    values, _ = _execute(plan, initial, _sum_chunks)
+    return PlanReplayResult(
+        tuple(tuple(chain.from_iterable(row)) for row in values),
+        _scalar_origins(
+            tuple(tuple(tuple(sorted(cell)) for cell in row) for row in origins), width
+        ),
+        width,
+        stats,
+    )
+
+
+def _runtime_query(plan, runtime, width, element_bytes, allow_input_writes):
+    request = plan.request
+    ranks = plan.topology.ranks
+    if isinstance(request, CustomRequest):
+        collective, custom = "custom", request
+        chunks = max(max(request.input_counts), max(map(len, request.output_sources)))
+    else:
+        collective, custom = request.collective, None
+        chunks = request.chunks
+    return CatalogQuery(
+        collective,
+        ranks,
+        chunks * width,
+        element_bytes,
+        inplace=runtime.stats.inplace,
+        request=custom,
+        topology=plan.topology,
+        allow_input_writes=allow_input_writes,
+    )
+
+
+def _require_match(reference, runtime, label):
+    if len(reference) != len(runtime):
+        raise ValueError(f"runtime and reference {label} have different rank counts")
+    for rank, (expected, observed) in enumerate(zip(reference, runtime, strict=True)):
+        if len(expected) != len(observed):
+            raise ValueError(
+                f"runtime and reference {label} have different lengths at rank {rank}"
+            )
+        for offset, (left, right) in enumerate(zip(expected, observed, strict=True)):
+            if left != right:
+                raise ValueError(
+                    f"runtime and reference {label} differ at rank {rank} scalar {offset}"
+                )
+
+
+def verify_runtime_replay(
+    plan: Plan,
+    runtime: RuntimeProgram | Plan,
+    inputs,
+    *,
+    layout: PaddedLayout | None = None,
+    elements_per_chunk: int = 1,
+    element_bytes: int = 4,
+    allow_input_writes: bool = False,
+    max_work_items: int = DEFAULT_MESSAGE_WORK_ITEMS,
+) -> RuntimeReplayComparison:
+    """Check a runtime XML program or padded artifact against the source Plan.
+
+    The comparison requires equal Python numeric values and every original
+    scalar offset. Operand order matters for floating-point reductions.
+    """
+    reference = replay_plan(
+        plan,
+        inputs,
+        elements_per_chunk=elements_per_chunk,
+        max_work_items=max_work_items,
+    )
+    if layout is not None:
+        if (
+            not isinstance(layout, PaddedLayout)
+            or layout.logical_request != plan.request
+        ):
+            raise ValueError(
+                "padded layout's logical request differs from the reference Plan"
+            )
+        if isinstance(runtime, RuntimeProgram):
+            _check_topology(runtime.stats, plan.topology)
+        observed = simulate_padded_message(
+            layout,
+            runtime,
+            inputs,
+            elements_per_chunk=elements_per_chunk,
+            element_bytes=element_bytes,
+            max_work_items=max_work_items,
+        )
+    else:
+        if not isinstance(runtime, RuntimeProgram):
+            raise TypeError(
+                "runtime comparison requires parsed XML or a padded artifact"
+            )
+        query = _runtime_query(
+            plan, runtime, elements_per_chunk, element_bytes, allow_input_writes
+        )
+        observed = simulate_runtime_message(
+            runtime, query, inputs, max_work_items=max_work_items
+        )
+    _require_match(reference.origins, observed.origins, "input contributors")
+    _require_match(reference.values, observed.values, "values")
+    return RuntimeReplayComparison(reference, observed)

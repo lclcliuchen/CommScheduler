@@ -133,8 +133,7 @@ def _combine_origins(origins):
     return combined
 
 
-def validate(plan: Plan) -> PlanStats:
-    """Check memory hazards, directed links, link slots, and collective outputs."""
+def _verified_origins(plan):
     initial = {}
     for rank in range(plan.topology.ranks):
         for index in range(plan.request.input_count(plan.topology.ranks, rank)):
@@ -147,6 +146,12 @@ def validate(plan: Plan) -> PlanStats:
                 raise ValueError(
                     f"rank {rank} output {output} has incorrect collective provenance"
                 )
+    return outputs, stats
+
+
+def validate(plan: Plan) -> PlanStats:
+    """Check memory hazards, directed links, link slots, and collective outputs."""
+    _, stats = _verified_origins(plan)
     return stats
 
 

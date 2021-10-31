@@ -125,6 +125,12 @@ from .pipeline import (
 from .planner import compile_plan
 from .portfolio_catalog import export_cost_portfolio_catalog
 from .replan import ReplanConflict, ReplanFailure, ReplanResult, replan_collective
+from .replay import (
+    PlanReplayResult,
+    RuntimeReplayComparison,
+    replay_plan,
+    verify_runtime_replay,
+)
 from .replication import expand_plan_instances
 from .runtime_protocol import RuntimeProtocol
 from .runtime_reader import (
@@ -192,6 +198,7 @@ __all__ = (
     "PipelineStats",
     "Plan",
     "PlanCost",
+    "PlanReplayResult",
     "PlanStats",
     "RankGroup",
     "ReceiveCopy",
@@ -206,6 +213,7 @@ __all__ = (
     "RuntimeMessageResult",
     "RuntimeProgram",
     "RuntimeProtocol",
+    "RuntimeReplayComparison",
     "RuntimeResult",
     "RuntimeStats",
     "ScheduleProgram",
@@ -270,6 +278,7 @@ __all__ = (
     "read_workload_schedule",
     "relabel_topology",
     "replan_collective",
+    "replay_plan",
     "select_plan_by_cost",
     "select_portfolio_plan",
     "simulate",
@@ -291,5 +300,6 @@ __all__ = (
     "validate_runtime_program",
     "validate_workload",
     "verify_cost_portfolio",
+    "verify_runtime_replay",
     "workload_schedule_document",
 )
