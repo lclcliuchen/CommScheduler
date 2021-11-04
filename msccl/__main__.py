@@ -1,6 +1,6 @@
 # Licensed under the MIT License.
 
-"""Command-line interface for topology, validation, simulation, and export."""
+"""Command-line interface for topology, validation, CPU replay, and export."""
 
 import argparse
 import json
@@ -59,6 +59,7 @@ from . import (
     read_program,
     read_workload_jobs,
     read_workload_schedule,
+    replay_plan,
     select_plan_by_cost,
     select_portfolio_plan,
     simulate,
@@ -76,6 +77,7 @@ from . import (
     validate_runtime_program,
     validate_workload,
     verify_cost_portfolio,
+    verify_runtime_replay,
     workload_schedule_document,
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
@@ -730,6 +732,37 @@ def _simulate(args):
     _write_json(args.output, simulate(plan, _read(args.inputs)))
 
 
+def _replay(args):
+    if (args.schedule, args.inputs, args.xml, args.padded).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    plan = read_plan(_read(args.schedule))
+    inputs = _read(args.inputs)
+    options = {
+        "elements_per_chunk": args.elements_per_chunk,
+        "max_work_items": args.max_work_items,
+    }
+    if args.xml is None and args.padded is None:
+        result = replay_plan(plan, inputs, **options)
+    else:
+        if args.padded is None:
+            layout = None
+            runtime = _runtime_program(
+                args.xml, allow_input_writes=args.allow_input_writes
+            )
+        else:
+            layout, runtime = _read_padded_artifact(_read(args.padded))
+        result = verify_runtime_replay(
+            plan,
+            runtime,
+            inputs,
+            layout=layout,
+            element_bytes=args.element_bytes,
+            allow_input_writes=args.allow_input_writes,
+            **options,
+        )
+    _write_json(args.output, asdict(result))
+
+
 def _expand(args):
     plan = expand_plan_instances(
         read_plan(_read(args.schedule)),
@@ -968,10 +1001,7 @@ def _export_padded(args):
     )
 
 
-def _simulate_padded(args):
-    if args.artifact == args.inputs == "-":
-        raise ValueError("only one input document can come from standard input")
-    data = _read(args.artifact)
+def _read_padded_artifact(data):
     if (
         not isinstance(data, dict)
         or set(data) != {"format", "layout", "program"}
@@ -996,6 +1026,13 @@ def _simulate_padded(args):
         source = read_msccl_xml(program["text"])
     else:
         raise ValueError("padded artifact program kind does not match its layout")
+    return layout, source
+
+
+def _simulate_padded(args):
+    if args.artifact == args.inputs == "-":
+        raise ValueError("only one input document can come from standard input")
+    layout, source = _read_padded_artifact(_read(args.artifact))
     result = simulate_padded_message(
         layout,
         source,
@@ -1550,6 +1587,26 @@ def _parser():
     )
     simulation.set_defaults(handler=_simulate)
     _output_argument(simulation)
+
+    replay = subcommands.add_parser(
+        "replay",
+        help="run the CPU reference and optionally check runtime values and origins",
+    )
+    replay.add_argument("schedule")
+    replay.add_argument(
+        "--inputs", required=True, help="per-rank input arrays in flat scalar order"
+    )
+    artifacts = replay.add_mutually_exclusive_group()
+    artifacts.add_argument("--xml", help="compare with a runtime XML program")
+    artifacts.add_argument("--padded", help="compare with an export-padded bundle")
+    replay.add_argument("--elements-per-chunk", type=int, default=1)
+    replay.add_argument("--element-bytes", type=int, default=4)
+    replay.add_argument("--allow-input-writes", action="store_true")
+    replay.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
+    )
+    replay.set_defaults(handler=_replay)
+    _output_argument(replay)
 
     expansion = subcommands.add_parser(
         "expand", help="schedule independent instances across the message chunks"

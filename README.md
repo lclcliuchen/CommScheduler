@@ -641,6 +641,19 @@ and returns the value and contributing slots per rank and output offset.
 The Python entry points are `read_msccl_xml`, `validate_runtime_program`,
 and `simulate_runtime_program`. [Pinned runtime interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h)
 
+### Compare source and runtime execution
+
+```sh
+msccl export schedule.json --format msccl-xml -o schedule.xml
+msccl replay schedule.json --inputs inputs.json --xml schedule.xml
+printf '%s\n' '[[2], [3], [5]]' | \
+  msccl replay gather.json --inputs - --padded gather-runtime.json
+```
+
+`replay` runs the Plan's CPU reference interpreter and reports its numeric values, original input offsets, and round statistics. With `--xml` or `--padded`, it also replays the runtime instructions and requires every output scalar and its exact contributors to match the Plan. A mismatch identifies the first differing rank and scalar offset. Use `--elements-per-chunk` for aligned multi-element vectors and `--element-bytes` to set runtime message sizing.
+
+Both executions use finite Python arithmetic in their own operand order. The comparison detects a difference in floating-point grouping even when the two results have the same contributors. In Python, use `replay_plan(plan, inputs)` for the reference report and `verify_runtime_replay(plan, runtime, inputs)` for the comparison. Pass `layout` for a padded runtime bundle.
+
 ### Select a verified runtime program
 
 ```sh

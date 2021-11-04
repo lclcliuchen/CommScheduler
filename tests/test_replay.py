@@ -1,4 +1,9 @@
+import json
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from msccl import (
     Plan,
@@ -16,9 +21,94 @@ from msccl import (
     stock_request,
     verify_runtime_replay,
 )
+from msccl.io import plan_document
 
 
 class ReferenceReplayTests(unittest.TestCase):
+    def test_cli_runs_plan_and_native_xml_with_the_same_aligned_inputs(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allgather", 1))
+        runtime = export_msccl_xml(plan)
+        with TemporaryDirectory() as folder:
+            schedule = Path(folder) / "source.json"
+            xml = Path(folder) / "program.xml"
+            schedule.write_text(json.dumps(plan_document(plan)))
+            xml.write_text(runtime)
+            args = [
+                sys.executable,
+                "-m",
+                "msccl",
+                "replay",
+                str(schedule),
+                "--inputs",
+                "-",
+                "--elements-per-chunk",
+                "2",
+            ]
+            expected = [[2, 3, 5, 7]] * 2
+            rows = json.dumps([[2, 3], [5, 7]])
+            reference = subprocess.run(
+                args, input=rows, check=True, text=True, capture_output=True
+            )
+            self.assertEqual(json.loads(reference.stdout)["values"], expected)
+            comparison = subprocess.run(
+                [*args, "--xml", str(xml)],
+                input=rows,
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            report = json.loads(comparison.stdout)
+            self.assertEqual(report["runtime"]["values"], expected)
+            self.assertEqual(
+                report["reference"]["origins"], report["runtime"]["origins"]
+            )
+
+    def test_cli_replays_padded_bundle_with_logical_origin_offsets(self):
+        topology = Topology.preset("line", 3)
+        plan = compile_plan(topology, stock_request("gather", 3, root=1))
+        with TemporaryDirectory() as folder:
+            schedule = Path(folder) / "source.json"
+            artifact = Path(folder) / "bundle.json"
+            schedule.write_text(json.dumps(plan_document(plan)))
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "msccl",
+                    "export-padded",
+                    str(schedule),
+                    "-o",
+                    str(artifact),
+                ],
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "msccl",
+                    "replay",
+                    str(schedule),
+                    "--inputs",
+                    "-",
+                    "--padded",
+                    str(artifact),
+                ],
+                input="[[3], [5], [7]]",
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            report = json.loads(completed.stdout)
+            self.assertEqual(report["reference"]["values"], [[], [3, 5, 7], []])
+            self.assertEqual(report["runtime"]["values"], report["reference"]["values"])
+            self.assertEqual(
+                report["runtime"]["origins"][1],
+                [[{"rank": rank, "index": 0}] for rank in range(3)],
+            )
+
     def test_flat_source_offsets_and_values_are_recovered_per_scalar(self):
         plan = compile_plan(Topology.preset("complete", 2), Request("allgather", 2))
         inputs = ((3, 7, 11, 13), (17, 19, 23, 29))
