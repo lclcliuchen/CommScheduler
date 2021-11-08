@@ -722,7 +722,7 @@ def _check_contract(stats, request):
 
 def _input_rows(inputs, expected):
     if not isinstance(inputs, (list, tuple)) or len(inputs) != len(expected):
-        raise ValueError("runtime simulation requires one numeric input array per rank")
+        raise ValueError("runtime replay requires one numeric input array per rank")
     result = []
     for rank, (row, count) in enumerate(zip(inputs, expected, strict=True)):
         if not isinstance(row, (list, tuple)) or len(row) != count:
@@ -768,7 +768,7 @@ def _verify_output_budget(stats, request):
 
 def _execute(program, inputs, request):
     if not isinstance(program, RuntimeProgram):
-        raise ValueError("runtime simulation requires a parsed RuntimeProgram")
+        raise ValueError("runtime replay requires a parsed RuntimeProgram")
     stats = program.stats
     _check_contract(stats, request)
     _verify_output_budget(stats, request)
@@ -910,5 +910,5 @@ def simulate_runtime_program(
 ) -> RuntimeResult:
     """Replay one loop iteration using one finite scalar per input chunk."""
     if inputs is None:
-        raise ValueError("runtime simulation requires numeric inputs")
+        raise ValueError("runtime replay requires numeric inputs")
     return _execute(program, inputs, request)

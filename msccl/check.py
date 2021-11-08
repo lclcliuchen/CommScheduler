@@ -176,7 +176,7 @@ def simulate(plan: Plan, inputs) -> tuple[tuple[int | float, ...], ...]:
     ranks = plan.topology.ranks
     if not isinstance(inputs, (list, tuple)) or len(inputs) != ranks:
         raise ValueError(
-            f"simulation requires one input list for each of the {ranks} ranks"
+            f"schedule replay requires one input list for each of the {ranks} ranks"
         )
     initial = {}
     for rank, row in enumerate(inputs):

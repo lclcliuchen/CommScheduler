@@ -10,12 +10,12 @@ msccl topology ring --ranks 3 --capacity 1 -o topology.json
 msccl plan allreduce --topology topology.json --chunks 2 -o schedule.json
 msccl check schedule.json
 printf '%s\n' '[[1, 10], [2, 20], [3, 30]]' > inputs.json
-msccl simulate schedule.json --inputs inputs.json
+msccl replay schedule.json --inputs inputs.json
 msccl export schedule.json --format csv -o trace.csv
 msccl export schedule.json --format dot -o links.dot
 ```
 
-The simulation returns `[[6, 60], [6, 60], [6, 60]]`. The check reports round counts, transfers, local reductions, peak link load, and storage slots per rank. Output defaults to standard output. Use `python -m msccl` to run directly from a source checkout.
+The CPU reference report gives `[[6, 60], [6, 60], [6, 60]]` in `values` and lists each output's original input offsets in `origins`. `check` reports round counts, transfers, local reductions, peak link load, and storage slots per rank. Output defaults to standard output. Use `python -m msccl` to run directly from a source checkout.
 
 ## Topology and operation formats
 
@@ -216,7 +216,7 @@ Catalog export uses exact half-open byte windows, one per listed size, and check
 | `broadcast` | N at `--root`, empty elsewhere | N chunks from the root |
 | `reduce-scatter` | N per owner, in owner order | N sums owned by this rank |
 
-N is the value of `--chunks`. The numerical simulator uses finite integer or floating-point values. The order of floating-point additions follows the generated reduction tree.
+N is the value of `--chunks`. The CPU reference interpreter accepts finite integer and floating-point values. It follows the generated reduction tree's operand order.
 
 ### Rooted, prefix, and multiroot collectives
 
@@ -483,11 +483,11 @@ Add a job with a `plan` and `placements` to keep an existing schedule in the wor
 ## Python and verification
 
 ```python
-from msccl import Request, Topology, compile_plan, simulate, validate
+from msccl import Request, Topology, compile_plan, replay_plan, validate
 
 plan = compile_plan(Topology.preset("line", 3), Request("allgather", 1))
 assert validate(plan).ranks == 3
-assert simulate(plan, [[1], [2], [3]]) == ((1, 2, 3),) * 3
+assert replay_plan(plan, [[1], [2], [3]]).values == ((1, 2, 3),) * 3
 ```
 
 Run these examples with `python examples/<script>.py` after installing the package. The examples marked exact use the `.[exact]` dependency. Each script prints its results as JSON.
@@ -635,9 +635,9 @@ collective outputs and their original input slots. [Pinned interpreter buffer of
 The checker pairs each directed peer FIFO by channel and transfer count
 and tracks progress with the protocol's credit window. It follows
 threadblock dependencies, checks initialized and ordered buffer accesses,
-and verifies the original input slots contributing to each output. CPU
-simulation replays one iteration with one finite scalar per input chunk
-and returns the value and contributing slots per rank and output offset.
+and verifies the original input slots contributing to each output. The CPU
+instruction interpreter executes one iteration with one finite scalar per
+input chunk and returns the value and contributing slots per rank and offset.
 The Python entry points are `read_msccl_xml`, `validate_runtime_program`,
 and `simulate_runtime_program`. [Pinned runtime interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h)
 
@@ -701,6 +701,6 @@ Python, call `simulate_runtime_message(program_or_catalog, query, inputs)`.
 
 ## Migration
 
-The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command accepts named dataflow programs and produces portable schedules for planning, inspection, and CPU simulation. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration remain separate from the exporter.
+The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command accepts named dataflow programs and produces portable schedules for planning, inspection, and CPU replay. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration belong to the runtime integration.
 
 The original MSCCL Tools project was created by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools). This repository remains distributed under the [MIT license](LICENSE).

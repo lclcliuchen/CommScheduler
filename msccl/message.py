@@ -105,9 +105,10 @@ def simulate_runtime_message(
     interpreter's variable-size terminal slice at the full logical chunk
     stride. In-place programs are replayed with internal aliasing.
 
-    Arithmetic uses finite Python numbers and preserves the runtime reader's
-    reduction order. Element byte width affects shape and selection, not
-    arithmetic precision, device rounding or integer overflow.
+    Arithmetic uses finite Python numbers in the runtime reader's reduction
+    order. The configured element width determines buffer sizes, byte windows,
+    and protocol grid boundaries. Device rounding and overflow follow the
+    runtime datatype and hardware.
     """
     if not isinstance(query, CatalogQuery):
         raise ValueError("message replay requires a CatalogQuery")
