@@ -103,3 +103,14 @@ class ExampleTests(unittest.TestCase):
                 "outputs": [[7, 11, 13]] * 4,
             },
         )
+
+    def test_runtime_uses_a_different_chunk_partition(self):
+        self.assertEqual(
+            self.run_example("verify_runtime_chunks"),
+            {
+                "reference_elements_per_chunk": 4,
+                "runtime_elements_per_chunk": 2,
+                "values": [[36, 45, 53, 63]] * 3,
+                "contributors_per_scalar": 3,
+            },
+        )
