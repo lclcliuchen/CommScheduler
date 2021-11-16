@@ -68,6 +68,7 @@ from . import (
     simulate_runtime_program,
     stock_request,
     synthesize_cost_portfolio,
+    synthesize_pipeline,
     synthesize_plan_by_cost,
     transplant_plan,
     validate,
@@ -791,16 +792,24 @@ def _check_pipeline(args):
     pipeline = read_pipeline(_read(args.pipeline), max_work_items=args.max_work_items)
     stats = validate_pipeline(pipeline, max_work_items=args.max_work_items)
     report = asdict(stats)
+    if pipeline.routing != "fixed":
+        report["routing"] = pipeline.routing
     if args.reprove_timeout_ms is not None:
-        proven = compile_pipeline(
-            pipeline.plan,
-            max_interval=stats.interval,
-            max_latency=stats.latency,
-            preserve_rounds=pipeline.preserve_rounds,
-            max_reductions_per_rank=pipeline.max_reductions_per_rank,
-            timeout_ms=args.reprove_timeout_ms,
-            max_work_items=args.max_work_items,
-        )
+        bounds = {
+            "max_interval": stats.interval,
+            "max_latency": stats.latency,
+            "max_reductions_per_rank": pipeline.max_reductions_per_rank,
+            "timeout_ms": args.reprove_timeout_ms,
+            "max_work_items": args.max_work_items,
+        }
+        if pipeline.routing == "joint":
+            proven = synthesize_pipeline(
+                pipeline.plan.topology, pipeline.plan.request, **bounds
+            )
+        else:
+            proven = compile_pipeline(
+                pipeline.plan, preserve_rounds=pipeline.preserve_rounds, **bounds
+            )
         report["minimum_interval"] = proven.interval
         report["minimum_latency"] = max(proven.positions, default=-1) + 1
     _write_json(args.output, report)

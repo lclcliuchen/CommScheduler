@@ -122,6 +122,7 @@ from .pipeline import (
     read_pipeline,
     validate_pipeline,
 )
+from .pipeline_joint import synthesize_pipeline
 from .planner import compile_plan
 from .portfolio_catalog import export_cost_portfolio_catalog
 from .replan import ReplanConflict, ReplanFailure, ReplanResult, replan_collective
@@ -287,6 +288,7 @@ __all__ = (
     "simulate_runtime_program",
     "stock_request",
     "synthesize_cost_portfolio",
+    "synthesize_pipeline",
     "synthesize_plan_by_cost",
     "transplant_plan",
     "unpack_padded_outputs",

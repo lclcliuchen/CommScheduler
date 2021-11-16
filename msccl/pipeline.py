@@ -39,6 +39,7 @@ class PeriodicPlan:
     positions: tuple[int, ...]
     preserve_rounds: bool = False
     max_reductions_per_rank: int | None = None
+    routing: str = "fixed"
 
     def __post_init__(self):
         if not isinstance(self.plan, Plan):
@@ -50,6 +51,12 @@ class PeriodicPlan:
             raise ValueError("preserve_rounds must be a Boolean")
         if self.max_reductions_per_rank is not None:
             _integer(self.max_reductions_per_rank, "max_reductions_per_rank", 1)
+        if self.routing not in ("fixed", "joint"):
+            raise ValueError("pipeline routing must be fixed or joint")
+        if self.routing == "joint" and self.preserve_rounds:
+            raise ValueError(
+                "joint pipeline routing cannot preserve source round barriers"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,7 +285,7 @@ def materialize_pipeline(
 
 def pipeline_document(pipeline: PeriodicPlan) -> dict:
     """Serialize the source Plan, launch interval, and verified offsets."""
-    return {
+    document = {
         "format": PERIODIC_PLAN_FORMAT,
         "plan": plan_document(pipeline.plan),
         "interval": pipeline.interval,
@@ -286,6 +293,9 @@ def pipeline_document(pipeline: PeriodicPlan) -> dict:
         "preserve_rounds": pipeline.preserve_rounds,
         "max_reductions_per_rank": pipeline.max_reductions_per_rank,
     }
+    if pipeline.routing != "fixed":
+        document["routing"] = pipeline.routing
+    return document
 
 
 def read_pipeline(
@@ -303,6 +313,7 @@ def read_pipeline(
             "preserve_rounds",
             "max_reductions_per_rank",
         ),
+        ("routing",),
     )
     if fields["format"] != PERIODIC_PLAN_FORMAT:
         raise ValueError(f"expected periodic plan format {PERIODIC_PLAN_FORMAT}")
@@ -312,6 +323,7 @@ def read_pipeline(
         tuple(_array(fields["positions"], "pipeline positions")),
         fields["preserve_rounds"],
         fields["max_reductions_per_rank"],
+        fields.get("routing", "fixed"),
     )
     validate_pipeline(pipeline, max_work_items=max_work_items)
     return pipeline
