@@ -429,6 +429,18 @@ The periodic planner repeats the same collective route for each message. Each la
 
 The example's first and final hops share one resource. A three-round latency budget requires a three-round launch interval. Allowing a fourth latency round moves the final hop to the other phase and reduces the launch interval to two. Three launches finish in eight rounds, with each rank's message buffers concatenated in launch order. `expand-pipeline --format witness` writes all per-job operations and placements for `check-workload`. Use `compile_pipeline`, `validate_pipeline`, and `materialize_pipeline` from Python. These round counts describe the capacity model. Actual throughput depends on runtime execution.
 
+### Choose routes for repeated launches
+
+```sh
+msccl solve-pipeline --collective broadcast --root 0 \
+  --topology examples/pipeline-alternate-relay-topology.json \
+  --max-interval 2 --max-latency 2 -o routed-periodic.json
+msccl check-pipeline routed-periodic.json --reprove-timeout-ms 2500
+msccl expand-pipeline routed-periodic.json --instances 3 -o routed-batch.json
+```
+
+`solve-pipeline` starts with a collective request and picks both the transfer routes and their repeated phases. In the diamond example, the cheaper path to rank 3 shares a resource with a required transfer to rank 1. Keeping that path needs two launch rounds. Joint synthesis picks the other path and proves an interval of one round at the same two-round latency. Three launches finish in four rounds. The witness records joint routing so a fresh proof searches the same route space. Use `synthesize_pipeline(topology, request, ...)` from Python.
+
 ## Compose collective stages
 
 ```sh

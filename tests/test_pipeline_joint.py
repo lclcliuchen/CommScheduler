@@ -36,6 +36,44 @@ def alternate_path_topology():
 
 @unittest.skipUnless(find_spec("z3"), "joint pipeline synthesis requires z3-solver")
 class JointPipelineTests(unittest.TestCase):
+    def test_cli_synthesizes_and_replays_an_alternate_route(self):
+        example = (
+            Path(__file__).resolve().parents[1]
+            / "examples/pipeline-alternate-relay-topology.json"
+        )
+        with TemporaryDirectory() as folder:
+            witness = Path(folder) / "joint.json"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "msccl",
+                    "solve-pipeline",
+                    "--collective",
+                    "broadcast",
+                    "--root",
+                    "0",
+                    "--topology",
+                    str(example),
+                    "--max-interval",
+                    "2",
+                    "--max-latency",
+                    "2",
+                    "-o",
+                    str(witness),
+                ],
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            result = read_pipeline(json.loads(witness.read_text()))
+            expanded = materialize_pipeline(result, 3)
+            self.assertEqual(
+                (result.interval, result.routing, len(expanded.plan.rounds)),
+                (1, "joint", 4),
+            )
+            self.assertEqual(result.plan.topology, alternate_path_topology())
+
     def test_alternate_route_avoids_a_per_period_capacity_bottleneck(self):
         topology = alternate_path_topology()
         request = Request("broadcast", 1, root=0)

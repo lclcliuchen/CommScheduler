@@ -788,6 +788,20 @@ def _plan_pipeline(args):
     _write_json(args.output, pipeline_document(pipeline))
 
 
+def _solve_pipeline(args):
+    topology, request = _analysis_request(args)
+    pipeline = synthesize_pipeline(
+        topology,
+        request,
+        max_interval=args.max_interval,
+        max_latency=args.max_latency,
+        max_reductions_per_rank=args.max_reductions_per_rank,
+        timeout_ms=args.timeout_ms,
+        max_work_items=args.max_work_items,
+    )
+    _write_json(args.output, pipeline_document(pipeline))
+
+
 def _check_pipeline(args):
     pipeline = read_pipeline(_read(args.pipeline), max_work_items=args.max_work_items)
     stats = validate_pipeline(pipeline, max_work_items=args.max_work_items)
@@ -1130,6 +1144,17 @@ def _plan_arguments(parser):
         "--timeout-ms", type=int, help="exact search time budget (default: 10000 ms)"
     )
     parser.set_defaults(handler=_plan)
+    _output_argument(parser)
+
+
+def _pipeline_search_arguments(parser):
+    parser.add_argument("--max-interval", type=int, required=True)
+    parser.add_argument("--max-latency", type=int, required=True)
+    parser.add_argument("--max-reductions-per-rank", type=int)
+    parser.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)
+    parser.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_WORKLOAD_WORK_ITEMS
+    )
     _output_argument(parser)
 
 
@@ -1634,16 +1659,16 @@ def _parser():
         help="prove a repeating launch interval for a fixed collective route",
     )
     pipeline.add_argument("schedule", help="source collective Plan")
-    pipeline.add_argument("--max-interval", type=int, required=True)
-    pipeline.add_argument("--max-latency", type=int, required=True)
     pipeline.add_argument("--preserve-rounds", action="store_true")
-    pipeline.add_argument("--max-reductions-per-rank", type=int)
-    pipeline.add_argument("--timeout-ms", type=int, default=DEFAULT_EXACT_TIMEOUT_MS)
-    pipeline.add_argument(
-        "--max-work-items", type=int, default=DEFAULT_WORKLOAD_WORK_ITEMS
-    )
+    _pipeline_search_arguments(pipeline)
     pipeline.set_defaults(handler=_plan_pipeline)
-    _output_argument(pipeline)
+
+    joint_pipeline = subcommands.add_parser(
+        "solve-pipeline", help="synthesize collective routes for periodic launches"
+    )
+    _analysis_arguments(joint_pipeline)
+    _pipeline_search_arguments(joint_pipeline)
+    joint_pipeline.set_defaults(handler=_solve_pipeline)
 
     checked_pipeline = subcommands.add_parser(
         "check-pipeline", help="replay one launch and verify steady-state capacity"
