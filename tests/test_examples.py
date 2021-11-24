@@ -114,3 +114,17 @@ class ExampleTests(unittest.TestCase):
                 "contributors_per_scalar": 3,
             },
         )
+
+    @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
+    def test_routing_changes_the_periodic_broadcast_cadence(self):
+        self.assertEqual(
+            self.run_example("route_periodic_broadcast"),
+            {
+                "fixed_interval": 2,
+                "joint_interval": 1,
+                "fixed_batch_rounds": 6,
+                "joint_batch_rounds": 4,
+                "selected_relay": 2,
+                "outputs": [[7, 11, 13]] * 4,
+            },
+        )
