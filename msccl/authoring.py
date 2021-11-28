@@ -4,7 +4,6 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from enum import StrEnum
 from graphlib import CycleError, TopologicalSorter
 from heapq import heappop, heappush
 from math import prod
@@ -22,22 +21,10 @@ from .model import (
     Transfer,
     _integer,
 )
+from .scalars import DType
 
 PROGRAM_FORMAT = "msccl.program/v2"
 _MAX_ROUNDS = 100_000
-
-
-class DType(StrEnum):
-    INT8 = "int8"
-    UINT8 = "uint8"
-    INT32 = "int32"
-    UINT32 = "uint32"
-    INT64 = "int64"
-    UINT64 = "uint64"
-    FLOAT16 = "float16"
-    FLOAT32 = "float32"
-    FLOAT64 = "float64"
-    BFLOAT16 = "bfloat16"
 
 
 def _name(value, description):

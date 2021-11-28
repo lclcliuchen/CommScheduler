@@ -19,6 +19,7 @@ from .message import (
 from .model import Collective, CustomRequest, Plan, Slot, Transfer, _integer
 from .padding import PaddedLayout, simulate_padded_message
 from .runtime_reader import RuntimeProgram, _input_rows
+from .scalars import DType, _Arithmetic
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,12 +70,14 @@ def replay_plan(
     inputs,
     *,
     elements_per_chunk: int = 1,
+    dtype: DType | str | None = None,
     max_work_items: int = DEFAULT_MESSAGE_WORK_ITEMS,
 ) -> PlanReplayResult:
     """Execute the Plan's CPU reference with contiguous finite scalar chunks.
 
     A source offset in the result refers to the original flat input row at
-    its rank, including the element's offset within its chunk.
+    its rank, including the element's offset within its chunk. Supplying a
+    dtype selects fixed-width CPU arithmetic for inputs and each addition.
     """
     if not isinstance(plan, Plan):
         raise TypeError("reference replay requires a Plan")
@@ -89,13 +92,17 @@ def replay_plan(
     except _WorkLimit as error:
         raise ValueError("reference replay exceeds its work budget") from error
     rows = _input_rows(inputs, tuple(count * width for count in counts))
+    arithmetic = _Arithmetic(dtype) if dtype is not None else None
+    if arithmetic is not None:
+        rows = arithmetic.prepare(rows)
     initial = {
         Slot(rank, offset // width): row[offset : offset + width]
         for rank, row in enumerate(rows)
         for offset in range(0, len(row), width)
     }
     origins, stats = _verified_origins(plan)
-    values, _ = _execute(plan, initial, _sum_chunks)
+    combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
+    values, _ = _execute(plan, initial, combine)
     return PlanReplayResult(
         tuple(tuple(chain.from_iterable(row)) for row in values),
         _scalar_origins(
