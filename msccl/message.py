@@ -16,6 +16,7 @@ from .runtime_reader import (
     _program_for_message,
     _verify_output_budget,
 )
+from .scalars import DType, _Arithmetic
 
 DEFAULT_MESSAGE_WORK_ITEMS = 1_000_000
 
@@ -95,6 +96,7 @@ def simulate_runtime_message(
     query: CatalogQuery,
     inputs,
     *,
+    dtype: DType | str | None = None,
     max_work_items: int = DEFAULT_MESSAGE_WORK_ITEMS,
 ) -> RuntimeMessageResult:
     """Replay one aligned message and validate its XML dependency graph once.
@@ -105,14 +107,20 @@ def simulate_runtime_message(
     interpreter's variable-size terminal slice at the full logical chunk
     stride. In-place programs are replayed with internal aliasing.
 
-    Arithmetic uses finite Python numbers in the runtime reader's reduction
-    order. The configured element width determines buffer sizes, byte windows,
-    and protocol grid boundaries. Device rounding and overflow follow the
-    runtime datatype and hardware.
+    Arithmetic follows the runtime reader's reduction order. An optional
+    dtype selects fixed-width CPU arithmetic and must agree with the query's
+    element width. The element width determines buffer sizes, byte windows,
+    and protocol grid boundaries. Device arithmetic follows the runtime
+    datatype and hardware.
     """
     if not isinstance(query, CatalogQuery):
         raise ValueError("message replay requires a CatalogQuery")
     _integer(max_work_items, "message work item budget", 1)
+    arithmetic = _Arithmetic(dtype) if dtype is not None else None
+    if arithmetic is not None and query.element_bytes != arithmetic.element_bytes:
+        raise ValueError(
+            f"{arithmetic.dtype} replay requires {arithmetic.element_bytes} bytes per element"
+        )
     catalog_id = None
     if isinstance(source, RuntimeCatalog):
         entry = source.select(query)
@@ -142,6 +150,9 @@ def simulate_runtime_message(
     scalar_rows = _input_rows(
         inputs, tuple(count * width for count in stats.input_chunks)
     )
+    if arithmetic is not None:
+        scalar_rows = arithmetic.prepare(scalar_rows)
+    reduce_chunks = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
     chunk_bytes = width * query.element_bytes
     program = _program_for_message(program, chunk_bytes)
     output_rows = [[None] * (count * width) for count in stats.output_chunks]
@@ -157,7 +168,7 @@ def simulate_runtime_message(
             for row in scalar_rows
         )
         chunk_values, chunk_origins = _execute_chunks(
-            program, chunk_rows, query.request, _sum_chunks
+            program, chunk_rows, query.request, reduce_chunks
         )
         for output, chunks in zip(output_rows, chunk_values, strict=True):
             for index, chunk in enumerate(chunks):
