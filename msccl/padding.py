@@ -11,12 +11,14 @@ from .io import _record, custom_collective_document, read_custom_collective
 from .message import (
     DEFAULT_MESSAGE_WORK_ITEMS,
     RuntimeMessageResult,
+    _scalar_origins,
     _sum_chunks,
     simulate_runtime_message,
 )
 from .model import CustomRequest, Plan, Reduce, Slot, Transfer, _integer
 from .runtime_reader import RuntimeProgram, _input_rows
 from .runtime_xml import _MAX_BUFFER_CHUNKS, _MAX_RANKS
+from .scalars import DType, _Arithmetic, _element_bytes
 
 PADDING_FORMAT = "msccl.padding/v2"
 MAX_PADDED_LAYOUT_ITEMS = 100_000
@@ -198,26 +200,21 @@ def unpack_padded_outputs(
     return _logical_outputs(layout, rows, elements_per_chunk)
 
 
-def _replay_host(layout, plan, packed, width, bytes_, max_work_items):
+def _replay_host(layout, plan, packed, width, bytes_, max_work_items, dtype):
     if not isinstance(plan, Plan) or plan.request != layout.padded_request:
         raise ValueError("single-rank padded replay requires its uniform-buffer Plan")
     _check_work(width * (layout._work_items + _plan_work(plan)), max_work_items)
     validate(plan)
-    row = packed[0]
+    arithmetic = _Arithmetic(dtype) if dtype is not None else None
+    row = (packed if arithmetic is None else arithmetic.prepare(packed))[0]
     initial = {
         Slot(0, chunk): row[chunk * width : (chunk + 1) * width]
         for chunk in range(layout.buffer_chunks)
     }
-    results, _ = _execute(plan, initial, _sum_chunks)
+    combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
+    results, _ = _execute(plan, initial, combine)
     values = tuple(tuple(chain.from_iterable(result)) for result in results)
-    origins = tuple(
-        tuple(
-            tuple(Slot(src.rank, src.index * width + lane) for src in chunk)
-            for chunk in row
-            for lane in range(width)
-        )
-        for row in layout.padded_request.output_sources
-    )
+    origins = _scalar_origins(layout.padded_request.output_sources, width)
     return RuntimeMessageResult(values, origins, width, bytes_, "host", None)
 
 
@@ -227,18 +224,24 @@ def simulate_padded_message(
     inputs,
     *,
     elements_per_chunk: int = 1,
-    element_bytes: int = 4,
+    element_bytes: int | None = None,
+    dtype: DType | str | None = None,
     max_work_items: int = DEFAULT_MESSAGE_WORK_ITEMS,
 ) -> RuntimeMessageResult:
     """Replay a packed message and return logical outputs and scalar origins.
 
     Multi-rank replay uses the exported XML. One rank uses its padded Plan
     on the host because the pinned runtime bypasses the custom interpreter.
-    The reported message bytes refer to the physical per-rank buffer.
+    The reported message bytes refer to the physical per-rank buffer. A dtype
+    applies the same fixed-width CPU arithmetic to either execution path.
     """
     count = _aligned_count(layout, elements_per_chunk, max_work_items)
     query = CatalogQuery(
-        "custom", layout.ranks, count, element_bytes, request=layout.padded_request
+        "custom",
+        layout.ranks,
+        count,
+        _element_bytes(dtype, element_bytes),
+        request=layout.padded_request,
     )
     packed = pack_padded_inputs(
         layout,
@@ -254,12 +257,13 @@ def simulate_padded_message(
             elements_per_chunk,
             query.message_bytes,
             max_work_items,
+            dtype,
         )
     else:
         if not isinstance(source, RuntimeProgram):
             raise ValueError("multi-rank padded replay requires a parsed XML program")
         result = simulate_runtime_message(
-            source, query, packed, max_work_items=max_work_items
+            source, query, packed, dtype=dtype, max_work_items=max_work_items
         )
     return replace(
         result,

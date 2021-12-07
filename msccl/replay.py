@@ -19,7 +19,7 @@ from .message import (
 from .model import Collective, CustomRequest, Plan, Slot, Transfer, _integer
 from .padding import PaddedLayout, simulate_padded_message
 from .runtime_reader import RuntimeProgram, _input_rows
-from .scalars import DType, _Arithmetic
+from .scalars import DType, _Arithmetic, _element_bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +156,8 @@ def verify_runtime_replay(
     *,
     layout: PaddedLayout | None = None,
     elements_per_chunk: int = 1,
-    element_bytes: int = 4,
+    element_bytes: int | None = None,
+    dtype: DType | str | None = None,
     allow_input_writes: bool = False,
     max_work_items: int = DEFAULT_MESSAGE_WORK_ITEMS,
 ) -> RuntimeReplayComparison:
@@ -164,13 +165,17 @@ def verify_runtime_replay(
 
     The comparison requires equal Python numeric values and every original
     scalar offset. Operand order matters for floating-point reductions.
+    Supplying a dtype selects one arithmetic policy and element byte width
+    for both executions.
     """
     reference = replay_plan(
         plan,
         inputs,
         elements_per_chunk=elements_per_chunk,
+        dtype=dtype,
         max_work_items=max_work_items,
     )
+    bytes_ = _element_bytes(dtype, element_bytes)
     if layout is not None:
         if (
             not isinstance(layout, PaddedLayout)
@@ -186,7 +191,8 @@ def verify_runtime_replay(
             runtime,
             inputs,
             elements_per_chunk=elements_per_chunk,
-            element_bytes=element_bytes,
+            element_bytes=bytes_,
+            dtype=dtype,
             max_work_items=max_work_items,
         )
     else:
@@ -195,10 +201,10 @@ def verify_runtime_replay(
                 "runtime comparison requires parsed XML or a padded artifact"
             )
         query = _runtime_query(
-            plan, runtime, elements_per_chunk, element_bytes, allow_input_writes
+            plan, runtime, elements_per_chunk, bytes_, allow_input_writes
         )
         observed = simulate_runtime_message(
-            runtime, query, inputs, max_work_items=max_work_items
+            runtime, query, inputs, dtype=dtype, max_work_items=max_work_items
         )
     _require_match(reference.origins, observed.origins, "input contributors")
     _require_match(reference.values, observed.values, "values")

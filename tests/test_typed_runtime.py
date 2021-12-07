@@ -8,8 +8,11 @@ from msccl import (
     Topology,
     compile_plan,
     export_msccl_xml,
+    pad_custom_plan,
     read_msccl_xml,
     simulate_runtime_message,
+    stock_request,
+    verify_runtime_replay,
 )
 
 
@@ -19,6 +22,50 @@ def runtime_program(collective, *, protocol="Simple"):
 
 
 class TypedRuntimeTests(unittest.TestCase):
+    def test_reference_and_runtime_infer_one_byte_width_for_a_datatype(self):
+        topology = Topology.preset("line", 2)
+        plan = compile_plan(topology, Request("allreduce", 1))
+        runtime = read_msccl_xml(export_msccl_xml(plan, protocol="LL128"))
+        inputs = ((2048, 2050), (1, 1))
+        comparison = verify_runtime_replay(
+            plan, runtime, inputs, elements_per_chunk=2, dtype="float16"
+        )
+        self.assertEqual(comparison.reference.values, ((2048.0, 2052.0),) * 2)
+        self.assertEqual(comparison.runtime.values, comparison.reference.values)
+        self.assertEqual(comparison.runtime.message_bytes, 4)
+        with self.assertRaisesRegex(ValueError, "float16 replay requires 2 bytes"):
+            verify_runtime_replay(
+                plan,
+                runtime,
+                inputs,
+                elements_per_chunk=2,
+                dtype="float16",
+                element_bytes=4,
+            )
+
+    def test_typed_padded_paths_preserve_contributors_and_physical_bytes(self):
+        for ranks in (1, 2):
+            with self.subTest(ranks=ranks):
+                plan = compile_plan(
+                    Topology.preset("line", ranks),
+                    stock_request("gather", ranks, root=ranks - 1),
+                )
+                padded = pad_custom_plan(plan)
+                runtime = (
+                    padded.plan
+                    if ranks == 1
+                    else read_msccl_xml(export_msccl_xml(padded.plan))
+                )
+                inputs = tuple((1 + (2 * rank + 1) * 2.0**-8,) for rank in range(ranks))
+                expected = ((),) * (ranks - 1) + ((1.0, 1.0 + 2.0**-6)[:ranks],)
+                result = verify_runtime_replay(
+                    plan, runtime, inputs, layout=padded.layout, dtype="bfloat16"
+                )
+                self.assertEqual(result.reference.values, expected)
+                self.assertEqual(result.runtime.values, expected)
+                self.assertEqual(result.runtime.message_bytes, 2 * ranks)
+                self.assertEqual(result.runtime.origins, result.reference.origins)
+
     def test_ll128_runtime_rounds_each_scalar_in_its_aligned_chunk(self):
         program = runtime_program("allreduce", protocol="LL128")
         inputs = ((2**24, 2**24 + 2), (1, 1))

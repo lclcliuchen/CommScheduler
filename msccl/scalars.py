@@ -113,3 +113,15 @@ class _Arithmetic:
 
     def sum_chunks(self, chunks):
         return tuple(self._sum(values) for values in zip(*chunks, strict=True))
+
+
+def _element_bytes(dtype, requested):
+    if dtype is None:
+        return 4 if requested is None else requested
+    arithmetic = _Arithmetic(dtype)
+    width = arithmetic.element_bytes
+    if requested is not None and requested != width:
+        raise ValueError(
+            f"{arithmetic.dtype} replay requires {width} bytes per element"
+        )
+    return width
