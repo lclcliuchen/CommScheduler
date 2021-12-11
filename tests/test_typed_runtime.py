@@ -1,4 +1,9 @@
+import json
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from msccl import (
     CatalogQuery,
@@ -14,6 +19,7 @@ from msccl import (
     stock_request,
     verify_runtime_replay,
 )
+from msccl.io import plan_document
 
 
 def runtime_program(collective, *, protocol="Simple"):
@@ -22,6 +28,42 @@ def runtime_program(collective, *, protocol="Simple"):
 
 
 class TypedRuntimeTests(unittest.TestCase):
+    def test_cli_datatype_sets_both_the_arithmetic_and_message_size(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "plan.json"
+            xml = Path(folder) / "program.xml"
+            source.write_text(json.dumps(plan_document(plan)))
+            xml.write_text(export_msccl_xml(plan))
+            args = [
+                sys.executable,
+                "-m",
+                "msccl",
+                "replay",
+                str(source),
+                "--xml",
+                str(xml),
+                "--inputs",
+                "-",
+                "--dtype",
+                "float16",
+            ]
+            run = subprocess.run(
+                args, input="[[2048], [1]]", check=True, text=True, capture_output=True
+            )
+            report = json.loads(run.stdout)
+            self.assertEqual(report["dtype"], "float16")
+            self.assertEqual(report["reference"]["values"], [[2048.0], [2048.0]])
+            self.assertEqual(report["runtime"]["message_bytes"], 2)
+            fail = subprocess.run(
+                [*args, "--element-bytes", "4"],
+                input="[[2048], [1]]",
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+            self.assertIn("float16 replay requires 2 bytes", fail.stderr)
+
     def test_reference_and_runtime_infer_one_byte_width_for_a_datatype(self):
         topology = Topology.preset("line", 2)
         plan = compile_plan(topology, Request("allreduce", 1))

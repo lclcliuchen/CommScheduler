@@ -13,6 +13,7 @@ from . import (
     CatalogQuery,
     Collective,
     CustomRequest,
+    DType,
     Request,
     RuntimeProtocol,
     StockCollective,
@@ -740,6 +741,7 @@ def _replay(args):
     inputs = _read(args.inputs)
     options = {
         "elements_per_chunk": args.elements_per_chunk,
+        "dtype": args.dtype,
         "max_work_items": args.max_work_items,
     }
     if args.xml is None and args.padded is None:
@@ -761,7 +763,10 @@ def _replay(args):
             allow_input_writes=args.allow_input_writes,
             **options,
         )
-    _write_json(args.output, asdict(result))
+    report = asdict(result)
+    if args.dtype is not None:
+        report["dtype"] = args.dtype
+    _write_json(args.output, report)
 
 
 def _expand(args):
@@ -1634,7 +1639,16 @@ def _parser():
     artifacts.add_argument("--xml", help="compare with a runtime XML program")
     artifacts.add_argument("--padded", help="compare with an export-padded bundle")
     replay.add_argument("--elements-per-chunk", type=int, default=1)
-    replay.add_argument("--element-bytes", type=int, default=4)
+    replay.add_argument(
+        "--dtype",
+        choices=tuple(DType),
+        help="fixed-width CPU arithmetic for both executions",
+    )
+    replay.add_argument(
+        "--element-bytes",
+        type=int,
+        help="runtime width, inferred from the datatype when supplied",
+    )
     replay.add_argument("--allow-input-writes", action="store_true")
     replay.add_argument(
         "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS

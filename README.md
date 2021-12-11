@@ -668,6 +668,14 @@ printf '%s\n' '[[2], [3], [5]]' | \
 
 Both executions use finite Python arithmetic in their own operand order. The comparison detects a difference in floating-point grouping even when the two results have the same contributors. In Python, use `replay_plan(plan, inputs)` for the reference report and `verify_runtime_replay(plan, runtime, inputs)` for the comparison. Pass `layout` for a padded runtime bundle.
 
+### Set an explicit numeric width
+
+```sh
+msccl replay schedule.json --inputs inputs.json --xml schedule.xml --dtype float16
+```
+
+`--dtype` applies to both the CPU reference and instruction replay. Floating-point inputs and each addition round to the chosen format, with ties to even. Floating-point results that exceed the format's finite range raise an error. Integer input values must fit the selected signed or unsigned width, and arithmetic wraps at that width. The runtime message layout uses the datatype's byte width. An explicit `--element-bytes` must agree with it. The Python replay functions accept the same `dtype` keyword using the `DType` enum from authored schedules.
+
 ### Select a verified runtime program
 
 ```sh
