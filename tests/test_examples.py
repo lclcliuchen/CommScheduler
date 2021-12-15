@@ -128,3 +128,18 @@ class ExampleTests(unittest.TestCase):
                 "outputs": [[7, 11, 13]] * 4,
             },
         )
+
+    def test_float_replay_reports_the_effect_of_datatype(self):
+        self.assertEqual(
+            self.run_example("replay_float_widths"),
+            {
+                "float32": {
+                    "message_bytes": 8,
+                    "values": [[16777216.0, 16777220.0]] * 2,
+                },
+                "float64": {
+                    "message_bytes": 16,
+                    "values": [[16777217.0, 16777219.0]] * 2,
+                },
+            },
+        )
