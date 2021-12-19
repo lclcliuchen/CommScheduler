@@ -19,6 +19,7 @@ from .runtime_reader import (
     read_msccl_xml,
     validate_runtime_program,
 )
+from .scalars import DType, _element_bytes
 
 CATALOG_FORMAT = "msccl.runtime-catalog/v2"
 _MAX_MANIFEST_BYTES = 512 * 1024
@@ -64,6 +65,7 @@ class CatalogQuery:
     topology: Topology | None = None
     protocol: RuntimeProtocol | str | None = None
     allow_input_writes: bool = False
+    dtype: DType | str | None = None
 
     def __post_init__(self):
         if not isinstance(self.collective, str):
@@ -75,6 +77,10 @@ class CatalogQuery:
         _integer(self.ranks, "rank count", 1)
         _integer(self.count, "call count", 1)
         _scalar_width(self.element_bytes)
+        if self.dtype is not None:
+            dtype = DType(self.dtype)
+            _element_bytes(dtype, self.element_bytes)
+            object.__setattr__(self, "dtype", dtype)
         if type(self.inplace) is not bool:
             raise ValueError("inplace must be a Boolean")
         if type(self.allow_input_writes) is not bool:
@@ -116,6 +122,7 @@ class CatalogEntry:
     max_bytes: int | None = None
     request: CustomRequest | None = None
     allow_input_writes: bool = False
+    dtypes: tuple[DType | str, ...] | None = None
     program: RuntimeProgram = field(init=False, repr=False, compare=False)
 
     def __post_init__(self, document):
@@ -131,6 +138,13 @@ class CatalogEntry:
             )
         if sha256(document).hexdigest() != self.sha256:
             raise ValueError(f"catalog XML digest mismatch for {self.id!r}")
+        if self.dtypes is not None:
+            if not isinstance(self.dtypes, (tuple, list)) or not self.dtypes:
+                raise ValueError("catalog dtypes must be a nonempty list")
+            dtypes = tuple(DType(value) for value in self.dtypes)
+            if len(set(dtypes)) != len(dtypes):
+                raise ValueError("catalog dtypes must be unique")
+            object.__setattr__(self, "dtypes", dtypes)
         program = read_msccl_xml(document, allow_input_writes=self.allow_input_writes)
         validate_runtime_program(program, request=self.request)
         stats = program.stats
@@ -158,14 +172,25 @@ class CatalogEntry:
             ),
         )
         object.__setattr__(self, "program", program)
-        if self.first_compatible_bytes(1) is None:
-            raise ValueError(
-                f"catalog entry {self.id!r} has an unreachable byte window"
-            )
+        supported = (None,) if self.dtypes is None else self.dtypes
+        for dtype in supported:
+            width = 1 if dtype is None else _element_bytes(dtype, None)
+            if self.first_compatible_bytes(width, dtype=dtype) is None:
+                suffix = "" if dtype is None else f" for {dtype}"
+                raise ValueError(
+                    f"catalog entry {self.id!r} has an unreachable byte window{suffix}"
+                )
 
-    def first_compatible_bytes(self, element_bytes: int) -> int | None:
-        """Return the first positive aligned byte size in this entry's window."""
+    def first_compatible_bytes(
+        self, element_bytes: int, *, dtype: DType | str | None = None
+    ) -> int | None:
+        """Return the first positive aligned byte size for an eligible datatype."""
         _scalar_width(element_bytes)
+        if dtype is not None:
+            dtype = DType(dtype)
+            _element_bytes(dtype, element_bytes)
+        if self.dtypes is not None and dtype not in self.dtypes:
+            return None
         stats = self.program.stats
         stride = lcm(_multiplier(stats.collective, stats.ranks), stats.chunks_per_loop)
         upper = min(self.max_bytes, stats.supported_max_bytes)
@@ -187,12 +212,29 @@ def _family(entry):
     return stats.collective, stats.ranks, stats.inplace, entry.request
 
 
+def _overlap_width(entry, peer):
+    if entry.dtypes is None and peer.dtypes is None:
+        return 1
+    if entry.dtypes is None:
+        shared = peer.dtypes
+    elif peer.dtypes is None:
+        shared = entry.dtypes
+    else:
+        shared = set(entry.dtypes).intersection(peer.dtypes)
+    # Supported widths are nested powers of two. Any alignment of a larger
+    # common width also aligns to the smallest common width.
+    return min((_element_bytes(dtype, None) for dtype in shared), default=None)
+
+
 def _check_conflicts(entries):
     families = {}
     for entry in entries:
         peers = families.setdefault((*_family(entry), entry.priority), [])
         here = entry.program.stats
         for peer in peers:
+            width = _overlap_width(entry, peer)
+            if width is None:
+                continue
             there = peer.program.stats
             every = lcm(
                 _multiplier(here.collective, here.ranks),
@@ -207,7 +249,7 @@ def _check_conflicts(entries):
                     here.supported_max_bytes,
                     there.supported_max_bytes,
                 ),
-                every,
+                every * width,
             )
             if first is not None:
                 raise ValueError(
@@ -230,6 +272,12 @@ def _incompatibilities(entry, query):
         reasons.append("program writes to its separate input buffer")
     if query.protocol is not None and program.protocol is not query.protocol:
         reasons.append("runtime protocol differs")
+    if entry.dtypes is not None and query.dtype not in entry.dtypes:
+        reasons.append(
+            "program requires a datatype"
+            if query.dtype is None
+            else f"program does not support {query.dtype}"
+        )
     if entry.request != query.request:
         reasons.append("custom provenance contract differs")
     if not entry.min_bytes <= query.message_bytes < entry.max_bytes:
@@ -350,7 +398,14 @@ def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
             value,
             "catalog entry",
             ("id", "xml", "sha256"),
-            ("priority", "min_bytes", "max_bytes", "request", "allow_input_writes"),
+            (
+                "priority",
+                "min_bytes",
+                "max_bytes",
+                "request",
+                "allow_input_writes",
+                "dtypes",
+            ),
         )
         asset = manifest.parent.joinpath(*_asset_parts(entry["xml"])).resolve()
         if not asset.is_relative_to(manifest.parent):
@@ -373,6 +428,9 @@ def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
                 max_bytes=entry.get("max_bytes"),
                 request=contract,
                 allow_input_writes=entry.get("allow_input_writes", False),
+                dtypes=tuple(_array(entry["dtypes"], "catalog dtypes"))
+                if "dtypes" in entry
+                else None,
             )
         )
     return RuntimeCatalog(tuple(loaded))

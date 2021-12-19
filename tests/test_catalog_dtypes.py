@@ -1,0 +1,105 @@
+import json
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from msccl import (
+    CatalogEntry,
+    CatalogQuery,
+    DType,
+    Request,
+    RuntimeCatalog,
+    Topology,
+    compile_plan,
+    export_msccl_xml,
+    load_runtime_catalog,
+)
+
+
+def tagged_entry(name, *, chunks=1, protocol="Simple", **limits):
+    plan = compile_plan(Topology.preset("line", 2), Request("allreduce", chunks))
+    xml = export_msccl_xml(plan, protocol=protocol).encode()
+    return CatalogEntry(name, f"{name}.xml", sha256(xml).hexdigest(), xml, **limits)
+
+
+class DatatypeCatalogTests(unittest.TestCase):
+    def test_equal_priority_datatypes_with_the_same_width_remain_distinct(self):
+        half = tagged_entry("half", protocol="LL128", dtypes=("float16",), priority=5)
+        brain = tagged_entry("brain", dtypes=("bfloat16",), priority=5)
+        fallback = tagged_entry("fallback")
+        catalog = RuntimeCatalog((fallback, half, brain))
+        half_call = CatalogQuery("allreduce", 2, 4, 2, dtype="float16")
+        brain_call = CatalogQuery("allreduce", 2, 4, 2, dtype="bfloat16")
+        self.assertIs(catalog.select(half_call), half)
+        self.assertIs(catalog.select(brain_call), brain)
+        self.assertIs(catalog.select(CatalogQuery("allreduce", 2, 4, 2)), fallback)
+        self.assertEqual(half_call.dtype, DType.FLOAT16)
+        self.assertEqual(half_call.message_bytes, brain_call.message_bytes)
+        self.assertIn(
+            "program does not support bfloat16",
+            next(
+                match.reasons
+                for match in catalog.inspect(brain_call)
+                if match.id == "half"
+            ),
+        )
+        self.assertEqual(half.first_compatible_bytes(2, dtype="float16"), 2)
+        self.assertIsNone(half.first_compatible_bytes(2, dtype="bfloat16"))
+        self.assertIsNone(half.first_compatible_bytes(2))
+
+    def test_conflict_requires_both_a_common_datatype_and_aligned_bytes(self):
+        half = tagged_entry("half", dtypes=("float16",), max_bytes=3)
+        wide = tagged_entry("wide", chunks=2, max_bytes=3)
+        RuntimeCatalog((half, wide))
+        promoted = tagged_entry("promoted", chunks=2, max_bytes=5, dtypes=("float16",))
+        with self.assertRaisesRegex(ValueError, "overlap at 4 bytes"):
+            RuntimeCatalog(
+                (
+                    promoted,
+                    tagged_entry("both", dtypes=("bfloat16", "float16"), max_bytes=5),
+                )
+            )
+        with self.assertRaisesRegex(ValueError, "overlap at 2 bytes"):
+            RuntimeCatalog((half, tagged_entry("unknown", max_bytes=3)))
+
+    def test_manifest_retains_typed_entries_and_rejects_bad_datatypes(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
+        document = export_msccl_xml(plan).encode()
+        row = {
+            "id": "fp32",
+            "xml": "width.xml",
+            "sha256": sha256(document).hexdigest(),
+            "dtypes": ["float32"],
+        }
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "width.xml").write_bytes(document)
+            path = root / "catalog.json"
+
+            def reload(value):
+                path.write_text(
+                    json.dumps(
+                        {"format": "msccl.runtime-catalog/v2", "entries": [value]}
+                    )
+                )
+                return load_runtime_catalog(path)
+
+            selected = reload(row).select(
+                CatalogQuery("allreduce", 2, 1, 4, dtype="float32")
+            )
+            self.assertEqual(selected.dtypes, (DType.FLOAT32,))
+            with self.assertRaisesRegex(ValueError, "nonempty list"):
+                reload({**row, "dtypes": []})
+            with self.assertRaisesRegex(ValueError, "must be unique"):
+                reload({**row, "dtypes": ["float32", "float32"]})
+            with self.assertRaisesRegex(ValueError, "not a valid DType"):
+                reload({**row, "dtypes": ["float5"]})
+            with self.assertRaisesRegex(
+                ValueError, "unreachable byte window for float32"
+            ):
+                reload({**row, "max_bytes": 4})
+
+    def test_datatype_requires_its_explicit_element_width(self):
+        with self.assertRaisesRegex(ValueError, "float16 replay requires 2 bytes"):
+            CatalogQuery("allreduce", 2, 1, 4, dtype="float16")
