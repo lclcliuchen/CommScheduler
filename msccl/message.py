@@ -2,7 +2,7 @@
 
 """Replay aligned runtime messages as contiguous host scalar chunks."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .catalog import CatalogQuery, RuntimeCatalog
 from .check import _numeric_sum
@@ -108,19 +108,21 @@ def simulate_runtime_message(
     stride. In-place programs are replayed with internal aliasing.
 
     Arithmetic follows the runtime reader's reduction order. An optional
-    dtype selects fixed-width CPU arithmetic and must agree with the query's
-    element width. The element width determines buffer sizes, byte windows,
-    and protocol grid boundaries. Device arithmetic follows the runtime
-    datatype and hardware.
+    dtype selects fixed-width CPU arithmetic and eligibility for catalog
+    entries. The query may carry the same datatype. The element width
+    determines buffer sizes, byte windows, and protocol grid boundaries.
+    Device arithmetic follows the runtime datatype and hardware.
     """
     if not isinstance(query, CatalogQuery):
         raise ValueError("message replay requires a CatalogQuery")
     _integer(max_work_items, "message work item budget", 1)
-    arithmetic = _Arithmetic(dtype) if dtype is not None else None
-    if arithmetic is not None and query.element_bytes != arithmetic.element_bytes:
-        raise ValueError(
-            f"{arithmetic.dtype} replay requires {arithmetic.element_bytes} bytes per element"
-        )
+    if dtype is not None:
+        dtype = DType(dtype)
+        if query.dtype is None:
+            query = replace(query, dtype=dtype)
+        elif query.dtype is not dtype:
+            raise ValueError("runtime replay datatype differs from the query datatype")
+    arithmetic = _Arithmetic(query.dtype) if query.dtype is not None else None
     catalog_id = None
     if isinstance(source, RuntimeCatalog):
         entry = source.select(query)

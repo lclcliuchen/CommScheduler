@@ -14,6 +14,7 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     load_runtime_catalog,
+    simulate_runtime_message,
 )
 
 
@@ -24,6 +25,27 @@ def tagged_entry(name, *, chunks=1, protocol="Simple", **limits):
 
 
 class DatatypeCatalogTests(unittest.TestCase):
+    def test_datatype_selects_the_program_and_its_cpu_arithmetic(self):
+        half = tagged_entry("half", protocol="LL128", dtypes=("float16",), priority=5)
+        brain = tagged_entry("brain", dtypes=("bfloat16",), priority=5)
+        fallback = tagged_entry("fallback")
+        catalog = RuntimeCatalog((brain, half, fallback))
+        query = CatalogQuery("allreduce", 2, 1, 2)
+        typed = CatalogQuery("allreduce", 2, 1, 2, dtype="bfloat16")
+        inputs = ((1 + 2.0**-8,), (0.0,))
+        float16 = simulate_runtime_message(catalog, query, inputs, dtype="float16")
+        bfloat16 = simulate_runtime_message(catalog, typed, inputs)
+        unspecified = simulate_runtime_message(catalog, query, inputs)
+        self.assertEqual(
+            (float16.catalog_id, bfloat16.catalog_id, unspecified.catalog_id),
+            ("half", "brain", "fallback"),
+        )
+        self.assertEqual(float16.values, ((1 + 2.0**-8,),) * 2)
+        self.assertEqual(bfloat16.values, ((1.0,),) * 2)
+        self.assertEqual(float16.origins, bfloat16.origins)
+        with self.assertRaisesRegex(ValueError, "differs from the query datatype"):
+            simulate_runtime_message(catalog, typed, inputs, dtype="float16")
+
     def test_equal_priority_datatypes_with_the_same_width_remain_distinct(self):
         half = tagged_entry("half", protocol="LL128", dtypes=("float16",), priority=5)
         brain = tagged_entry("brain", dtypes=("bfloat16",), priority=5)
