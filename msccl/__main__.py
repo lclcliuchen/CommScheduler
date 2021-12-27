@@ -104,6 +104,7 @@ from .performance import DEFAULT_COST_WORK_ITEMS
 from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, replan_collective
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
+from .scalars import _element_bytes
 from .workload import DEFAULT_WORKLOAD_WORK_ITEMS
 
 _STOCK_NAMES = tuple(kind.value for kind in StockCollective)
@@ -882,6 +883,8 @@ def _runtime(args):
 
 
 def _catalog_query(args):
+    if args.dtype is None and args.element_bytes is None:
+        raise ValueError("provide --element-bytes or --dtype")
     request = (
         read_custom_collective(_read(args.spec)) if args.spec is not None else None
     )
@@ -892,12 +895,13 @@ def _catalog_query(args):
         args.collective,
         args.ranks,
         args.count,
-        args.element_bytes,
+        _element_bytes(args.dtype, args.element_bytes),
         inplace=args.inplace,
         request=request,
         topology=topology,
         protocol=args.protocol,
         allow_input_writes=args.allow_input_writes,
+        dtype=args.dtype,
     )
 
 
@@ -911,18 +915,18 @@ def _select_runtime(args):
         (entry for entry, match in zip(catalog.entries, matches) if match.selected),
         None,
     )
-    _write_json(
-        "-",
-        {
-            "message_bytes": query.message_bytes,
-            "selected": (
-                {"id": selected.id, "asset": selected.asset, "sha256": selected.sha256}
-                if selected is not None
-                else None
-            ),
-            "matches": [asdict(match) for match in matches],
-        },
-    )
+    report = {
+        "message_bytes": query.message_bytes,
+        "selected": (
+            {"id": selected.id, "asset": selected.asset, "sha256": selected.sha256}
+            if selected is not None
+            else None
+        ),
+        "matches": [asdict(match) for match in matches],
+    }
+    if query.dtype is not None:
+        report["dtype"] = query.dtype.value
+    _write_json("-", report)
 
 
 def _simulate_message(args):
@@ -937,7 +941,10 @@ def _simulate_message(args):
     result = simulate_runtime_message(
         source, query, _read(args.inputs), max_work_items=args.max_work_items
     )
-    _write_json("-", asdict(result))
+    report = asdict(result)
+    if query.dtype is not None:
+        report["dtype"] = query.dtype.value
+    _write_json("-", report)
 
 
 def _xml_content(plan, args):
@@ -1175,7 +1182,12 @@ def _runtime_query_arguments(parser):
     parser.add_argument("collective", help="collective name or custom")
     parser.add_argument("--ranks", type=int, required=True)
     parser.add_argument("--count", type=int, required=True, help="call element count")
-    parser.add_argument("--element-bytes", type=int, required=True)
+    parser.add_argument("--element-bytes", type=int, help="call scalar width in bytes")
+    parser.add_argument(
+        "--dtype",
+        choices=tuple(DType),
+        help="infer scalar width and check catalog datatype eligibility",
+    )
     parser.add_argument("--inplace", action="store_true")
     _input_write_argument(parser)
     parser.add_argument(

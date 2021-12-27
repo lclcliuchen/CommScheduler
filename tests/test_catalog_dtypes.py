@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import unittest
 from hashlib import sha256
 from pathlib import Path
@@ -25,6 +27,74 @@ def tagged_entry(name, *, chunks=1, protocol="Simple", **limits):
 
 
 class DatatypeCatalogTests(unittest.TestCase):
+    def test_cli_infers_the_width_and_selects_the_requested_datatype(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
+        xml = export_msccl_xml(plan).encode()
+        digest = sha256(xml).hexdigest()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "program.xml").write_bytes(xml)
+            manifest = root / "catalog.json"
+            entries = [
+                {"id": dtype, "xml": "program.xml", "sha256": digest, "dtypes": [dtype]}
+                for dtype in ("float16", "bfloat16")
+            ]
+            manifest.write_text(
+                json.dumps({"format": "msccl.runtime-catalog/v2", "entries": entries})
+            )
+            selection = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "msccl",
+                    "select-runtime",
+                    str(manifest),
+                    "allreduce",
+                    "--ranks",
+                    "2",
+                    "--count",
+                    "1",
+                    "--dtype",
+                    "float16",
+                ],
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            result = json.loads(selection.stdout)
+            self.assertEqual(
+                (result["dtype"], result["message_bytes"], result["selected"]["id"]),
+                ("float16", 2, "float16"),
+            )
+            replay = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "msccl",
+                    "simulate-message",
+                    "allreduce",
+                    "--catalog",
+                    str(manifest),
+                    "--inputs",
+                    "-",
+                    "--ranks",
+                    "2",
+                    "--count",
+                    "1",
+                    "--dtype",
+                    "bfloat16",
+                ],
+                input="[[1.00390625], [0]]",
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            result = json.loads(replay.stdout)
+            self.assertEqual(
+                (result["dtype"], result["catalog_id"], result["values"]),
+                ("bfloat16", "bfloat16", [[1.0], [1.0]]),
+            )
+
     def test_datatype_selects_the_program_and_its_cpu_arithmetic(self):
         half = tagged_entry("half", protocol="LL128", dtypes=("float16",), priority=5)
         brain = tagged_entry("brain", dtypes=("bfloat16",), priority=5)

@@ -701,6 +701,15 @@ For legacy input accumulators, opt in at the catalog entry with
 `"allow_input_writes": true` and at selection or message replay with
 `--allow-input-writes` (Python `CatalogQuery(allow_input_writes=True, ...)`).
 
+An entry can declare `"dtypes": ["float16", "bfloat16"]` to limit the
+program to those datatypes. Pass `--dtype` to `select-runtime` or
+`simulate-message` to choose by datatype and infer the byte width. The
+datatype also sets the CPU replay arithmetic. A call described only by
+`--element-bytes` can use entries without datatype qualifiers.
+Entries with equal priority can share a byte window when they share no
+eligible datatype or aligned message size. In Python, use
+`CatalogQuery(..., dtype="float16")` with its two-byte element width.
+
 ### Replay a full aligned message
 
 Supply one flat scalar input buffer per rank. The per-call element count
