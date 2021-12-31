@@ -25,6 +25,7 @@ from msccl import (
     export_cost_portfolio_catalog,
     load_runtime_catalog,
     read_cost_portfolio,
+    read_performance_profile,
     select_portfolio_plan,
     simulate_runtime_message,
     synthesize_cost_portfolio,
@@ -51,6 +52,54 @@ def _broadcast(sizes=_SIZES, chunks=(1, 2, 3), **kwargs):
 
 
 class PortfolioContracts(unittest.TestCase):
+    @unittest.skipUnless(find_spec("z3"), "typed portfolio export requires z3-solver")
+    def test_exported_portfolio_selects_only_qualified_datatypes(self):
+        profile = read_performance_profile(
+            json.loads(
+                (_REPO / "examples/performance-allgather-profile.json").read_text()
+            )
+        )
+        portfolio = synthesize_cost_portfolio(
+            Request("allgather", 1),
+            profile,
+            message_bytes=(16, 32),
+            chunk_counts=(1, 2),
+            element_bytes=2,
+            max_rounds=2,
+            timeout_ms=2500,
+        )
+        manifest, assets = export_cost_portfolio_catalog(
+            portfolio, dtypes=("float16", "bfloat16")
+        )
+        self.assertEqual(
+            [row["dtypes"] for row in manifest["entries"]],
+            [["float16", "bfloat16"]] * 2,
+        )
+        with self.assertRaisesRegex(ValueError, "float32 replay requires 4 bytes"):
+            export_cost_portfolio_catalog(portfolio, dtypes=("float32",))
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, asset in assets.items():
+                (root / name).write_bytes(asset)
+            doc = root / "catalog.json"
+            doc.write_text(json.dumps(manifest))
+            catalog = load_runtime_catalog(doc)
+        for dtype in ("float16", "bfloat16"):
+            with self.subTest(dtype=dtype):
+                query = CatalogQuery("allgather", 2, 4, 2, dtype=dtype)
+                self.assertEqual(catalog.select(query).id, "message-16")
+                result = simulate_runtime_message(
+                    catalog, query, ((1, 3, 5, 7), (11, 13, 17, 19))
+                )
+                self.assertEqual(
+                    result.values, ((1.0, 3.0, 5.0, 7.0, 11.0, 13.0, 17.0, 19.0),) * 2
+                )
+        self.assertIsNone(
+            catalog.select(CatalogQuery("allgather", 2, 2, 4, dtype="float32"))
+        )
+        self.assertIsNone(catalog.select(CatalogQuery("allgather", 2, 4, 2)))
+
     def test_local_stable_ties_sort_and_unaligned_point_without_solver(self):
         profile = PerformanceProfile(Topology(1, ()), ())
         plan = synthesize_cost_portfolio(

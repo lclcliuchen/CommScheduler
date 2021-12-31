@@ -42,6 +42,17 @@ def _signed_priority(value):
         raise ValueError("catalog priority must be a signed 32-bit integer")
 
 
+def _catalog_dtypes(value):
+    if value is None:
+        return None
+    if not isinstance(value, (tuple, list)) or not value:
+        raise ValueError("catalog dtypes must be a nonempty list")
+    dtypes = tuple(DType(item) for item in value)
+    if len(set(dtypes)) != len(dtypes):
+        raise ValueError("catalog dtypes must be unique")
+    return dtypes
+
+
 def _multiplier(collective, ranks):
     return ranks if collective in _RANK_MULTIPLIED else 1
 
@@ -138,13 +149,7 @@ class CatalogEntry:
             )
         if sha256(document).hexdigest() != self.sha256:
             raise ValueError(f"catalog XML digest mismatch for {self.id!r}")
-        if self.dtypes is not None:
-            if not isinstance(self.dtypes, (tuple, list)) or not self.dtypes:
-                raise ValueError("catalog dtypes must be a nonempty list")
-            dtypes = tuple(DType(value) for value in self.dtypes)
-            if len(set(dtypes)) != len(dtypes):
-                raise ValueError("catalog dtypes must be unique")
-            object.__setattr__(self, "dtypes", dtypes)
+        object.__setattr__(self, "dtypes", _catalog_dtypes(self.dtypes))
         program = read_msccl_xml(document, allow_input_writes=self.allow_input_writes)
         validate_runtime_program(program, request=self.request)
         stats = program.stats

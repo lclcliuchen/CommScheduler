@@ -12,6 +12,7 @@ from .catalog import (
     CatalogEntry,
     CatalogQuery,
     RuntimeCatalog,
+    _catalog_dtypes,
     _multiplier,
 )
 from .cost_portfolio import CostPortfolio, validate_cost_portfolio
@@ -19,20 +20,27 @@ from .io import custom_collective_document
 from .model import CustomRequest
 from .performance import DEFAULT_COST_WORK_ITEMS
 from .runtime_xml import export_msccl_xml
+from .scalars import DType, _element_bytes
 
 
 def export_cost_portfolio_catalog(
     portfolio: CostPortfolio,
     *,
     channels: int = 1,
+    dtypes: tuple[DType | str, ...] | None = None,
     max_work_items: int = DEFAULT_COST_WORK_ITEMS,
 ) -> tuple[dict, dict[str, bytes]]:
     """Return a local XML catalog manifest and its relative XML assets.
 
     Queries use the portfolio's declared element width. Each verified entry
     matches a single byte size. All points must have a proven, XML-capable plan.
+    Datatype qualifiers must match the portfolio's element width.
     """
     validate_cost_portfolio(portfolio, max_work_items=max_work_items)
+    dtypes = _catalog_dtypes(dtypes)
+    call_types = (None,) if dtypes is None else dtypes
+    for dtype in call_types:
+        _element_bytes(dtype, portfolio.element_bytes)
     plans = dict(portfolio.plans)
     assets = {}
     manifest = {"format": CATALOG_FORMAT, "entries": []}
@@ -61,20 +69,26 @@ def export_cost_portfolio_catalog(
             min_bytes=message,
             max_bytes=message + 1,
             request=custom,
+            dtypes=dtypes,
         )
         kind = entry.program.stats.collective
         ranks = plan.topology.ranks
         count = message // (portfolio.element_bytes * _multiplier(kind, ranks))
-        queries.append(
-            CatalogQuery(
-                kind,
-                ranks,
-                count,
-                portfolio.element_bytes,
-                request=custom,
-                topology=plan.topology,
+        for dtype in call_types:
+            queries.append(
+                (
+                    entry,
+                    CatalogQuery(
+                        kind,
+                        ranks,
+                        count,
+                        portfolio.element_bytes,
+                        request=custom,
+                        topology=plan.topology,
+                        dtype=dtype,
+                    ),
+                )
             )
-        )
         entries.append(entry)
         assets[filename] = xml
         row = {
@@ -86,9 +100,11 @@ def export_cost_portfolio_catalog(
         }
         if custom is not None:
             row["request"] = custom_collective_document(custom)
+        if dtypes is not None:
+            row["dtypes"] = [dtype.value for dtype in dtypes]
         manifest["entries"].append(row)
     catalog = RuntimeCatalog(tuple(entries))
-    for entry, query in zip(entries, queries, strict=True):
+    for entry, query in queries:
         if catalog.select(query) is not entry:
             raise ValueError(
                 f"runtime catalog cannot select the plan at {query.message_bytes} bytes"
