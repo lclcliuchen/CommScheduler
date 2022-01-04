@@ -700,7 +700,10 @@ def _export_portfolio_catalog(args):
         _read(args.portfolio), max_work_items=args.max_work_items
     )
     manifest, assets = export_cost_portfolio_catalog(
-        portfolio, channels=args.channels, max_work_items=args.max_work_items
+        portfolio,
+        channels=args.channels,
+        dtypes=tuple(args.dtype) if args.dtype is not None else None,
+        max_work_items=args.max_work_items,
     )
     output = Path(args.directory)
     output.mkdir()
@@ -1591,6 +1594,12 @@ def _parser():
         "directory", help="new directory for the manifest and XML assets"
     )
     portfolio_catalog.add_argument("--channels", type=int, default=1)
+    portfolio_catalog.add_argument(
+        "--dtype",
+        choices=tuple(DType),
+        action="append",
+        help="restrict catalog entries to a datatype. Repeat to allow more",
+    )
     portfolio_catalog.add_argument(
         "--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS
     )

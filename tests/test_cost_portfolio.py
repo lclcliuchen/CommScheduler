@@ -53,6 +53,52 @@ def _broadcast(sizes=_SIZES, chunks=(1, 2, 3), **kwargs):
 
 class PortfolioContracts(unittest.TestCase):
     @unittest.skipUnless(find_spec("z3"), "typed portfolio export requires z3-solver")
+    def test_cli_exports_qualified_entries_and_rejects_wrong_width_before_writing(self):
+        profile = read_performance_profile(
+            json.loads(
+                (_REPO / "examples/performance-allgather-profile.json").read_text()
+            )
+        )
+        portfolio = synthesize_cost_portfolio(
+            Request("allgather", 1),
+            profile,
+            message_bytes=(16,),
+            chunk_counts=(1, 2),
+            element_bytes=2,
+            max_rounds=2,
+            timeout_ms=2500,
+        )
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            source = directory / "portfolio.json"
+            source.write_text(json.dumps(cost_portfolio_document(portfolio)))
+            output = directory / "valid"
+            base = [
+                sys.executable,
+                "-m",
+                "msccl",
+                "export-portfolio-catalog",
+                str(source),
+            ]
+            subprocess.run(
+                [*base, str(output), "--dtype", "float16", "--dtype", "bfloat16"],
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            manifest = json.loads((output / "catalog.json").read_text())
+            self.assertEqual(manifest["entries"][0]["dtypes"], ["float16", "bfloat16"])
+            excluded = directory / "invalid"
+            status = subprocess.run(
+                [*base, str(excluded), "--dtype", "float32"],
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+            self.assertIn("float32 replay requires 4 bytes", status.stderr)
+            self.assertFalse(excluded.exists())
+
+    @unittest.skipUnless(find_spec("z3"), "typed portfolio export requires z3-solver")
     def test_exported_portfolio_selects_only_qualified_datatypes(self):
         profile = read_performance_profile(
             json.loads(

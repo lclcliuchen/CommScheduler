@@ -206,6 +206,8 @@ msccl select-runtime allgather-runtime/catalog.json allgather --ranks 2 --count 
 
 Catalog export uses exact half-open byte windows, one per listed size, and checks every entry with the runtime reader and selector. Use the portfolio's scalar width in catalog queries. All sizes need a proven plan compatible with the legacy XML exporter. Fixed-root broadcast remains available through `select-portfolio`. The catalog carries schedules based on the configured cost model. Its export and checks run on the CPU.
 
+Pass `--dtype` to `export-portfolio-catalog` to qualify every entry. Repeat it for each allowed datatype. The width must match the byte width modeled in the portfolio. A two-byte portfolio can carry `--dtype float16 --dtype bfloat16`. Use the corresponding datatype in `select-runtime` after export.
+
 ## Collectives and chunk order
 
 | Collective | Inputs per rank | Outputs per rank |
