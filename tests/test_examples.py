@@ -143,3 +143,22 @@ class ExampleTests(unittest.TestCase):
                 },
             },
         )
+
+    def test_runtime_catalog_distinguishes_equal_width_datatypes(self):
+        self.assertEqual(
+            self.run_example("select_catalog_dtype"),
+            {
+                "float16": {
+                    "entry": "float16",
+                    "protocol": "LL128",
+                    "message_bytes": 2,
+                    "values": [[1.00390625], [1.00390625]],
+                },
+                "bfloat16": {
+                    "entry": "bfloat16",
+                    "protocol": "Simple",
+                    "message_bytes": 2,
+                    "values": [[1.0], [1.0]],
+                },
+            },
+        )
