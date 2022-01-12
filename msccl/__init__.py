@@ -20,6 +20,7 @@ from .bounds import (
     certify_bounds,
     validate_bounds,
 )
+from .buffers import decode_scalars, encode_scalars
 from .catalog import (
     CatalogEntry,
     CatalogMatch,
@@ -246,7 +247,9 @@ __all__ = (
     "compile_workload",
     "compose_plans",
     "cost_portfolio_document",
+    "decode_scalars",
     "distributed_alltoall_document",
+    "encode_scalars",
     "estimate_plan_cost",
     "expand_fused_reduction",
     "expand_plan_instances",
