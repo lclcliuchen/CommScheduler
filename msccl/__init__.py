@@ -20,7 +20,7 @@ from .bounds import (
     certify_bounds,
     validate_bounds,
 )
-from .buffers import decode_scalars, encode_scalars
+from .buffers import RankBuffers, decode_scalars, encode_scalars, load_rank_buffers
 from .catalog import (
     CatalogEntry,
     CatalogMatch,
@@ -202,6 +202,7 @@ __all__ = (
     "PlanCost",
     "PlanReplayResult",
     "PlanStats",
+    "RankBuffers",
     "RankGroup",
     "ReceiveCopy",
     "ReceiveReduce",
@@ -258,6 +259,7 @@ __all__ = (
     "export_msccl_xml",
     "find_topology_isomorphism",
     "fused_reduction_document",
+    "load_rank_buffers",
     "load_runtime_catalog",
     "materialize_pipeline",
     "pack_padded_inputs",

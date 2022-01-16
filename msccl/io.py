@@ -3,6 +3,7 @@
 """Versioned JSON documents and human-readable schedule projections."""
 
 import csv
+import json
 from collections import Counter
 from dataclasses import asdict
 from io import StringIO
@@ -40,6 +41,41 @@ def _array(value, name):
     if not isinstance(value, list):
         raise ValueError(f"{name} must be an array")
     return value
+
+
+def _local_asset_parts(asset, suffix, label):
+    if (
+        not isinstance(asset, str)
+        or not asset.isprintable()
+        or not asset.endswith(suffix)
+        or ":" in asset
+        or "\\" in asset
+        or any(part in {"", ".", ".."} for part in asset.split("/"))
+    ):
+        raise ValueError(f"{label} must be a relative local {suffix} path")
+    return tuple(asset.split("/"))
+
+
+def _read_local_file(path, maximum, label):
+    if not path.is_file():
+        raise ValueError(f"{label} must be a regular local file: {path.name}")
+    with path.open("rb") as stream:
+        data = stream.read(maximum + 1)
+    if len(data) > maximum:
+        raise ValueError(f"{label} exceeds its size limit: {path.name}")
+    return data
+
+
+def _decode_unique_json(data, label):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{label} JSON repeats key {key!r}")
+            result[key] = value
+        return result
+
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
 
 
 def topology_document(topology):

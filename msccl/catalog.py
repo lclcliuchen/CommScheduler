@@ -2,7 +2,6 @@
 
 """Verify and select local runtime XML programs by explicit message contracts."""
 
-import json
 import re
 from dataclasses import KW_ONLY, InitVar, dataclass, field, replace
 from hashlib import sha256
@@ -10,7 +9,14 @@ from math import lcm
 from pathlib import Path
 from types import MappingProxyType
 
-from .io import _array, _record, read_custom_collective
+from .io import (
+    _array,
+    _decode_unique_json,
+    _local_asset_parts,
+    _read_local_file,
+    _record,
+    read_custom_collective,
+)
 from .model import CustomRequest, Topology, _integer
 from .runtime_protocol import RuntimeProtocol, _runtime_protocol
 from .runtime_reader import (
@@ -353,42 +359,14 @@ class RuntimeCatalog:
 
 
 def _asset_parts(asset):
-    if (
-        not isinstance(asset, str)
-        or not asset.isprintable()
-        or not asset.endswith(".xml")
-        or ":" in asset
-        or "\\" in asset
-        or any(part in {"", ".", ".."} for part in asset.split("/"))
-    ):
-        raise ValueError("catalog XML asset must be a relative local .xml path")
-    return tuple(asset.split("/"))
-
-
-def _read_file(path, maximum):
-    if not path.is_file():
-        raise ValueError(f"catalog file must be a regular local file: {path.name}")
-    with path.open("rb") as stream:
-        data = stream.read(maximum + 1)
-    if len(data) > maximum:
-        raise ValueError(f"catalog file exceeds its size limit: {path.name}")
-    return data
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"catalog JSON repeats key {key!r}")
-        result[key] = value
-    return result
+    return _local_asset_parts(asset, ".xml", "catalog XML asset")
 
 
 def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
     """Read a local manifest and verify each relative XML asset before selection."""
     manifest = Path(path).resolve()
-    raw = _read_file(manifest, _MAX_MANIFEST_BYTES)
-    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    raw = _read_local_file(manifest, _MAX_MANIFEST_BYTES, "catalog file")
+    data = _decode_unique_json(raw, "catalog")
     spec = _record(data, "runtime catalog", ("format", "entries"))
     if spec["format"] != CATALOG_FORMAT:
         raise ValueError(f"expected catalog format {CATALOG_FORMAT}")
@@ -415,7 +393,7 @@ def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
         asset = manifest.parent.joinpath(*_asset_parts(entry["xml"])).resolve()
         if not asset.is_relative_to(manifest.parent):
             raise ValueError("catalog XML asset escapes the manifest directory")
-        document = _read_file(asset, MAX_XML_BYTES)
+        document = _read_local_file(asset, MAX_XML_BYTES, "catalog file")
         total_bytes += len(document)
         if total_bytes > _MAX_ASSET_BYTES:
             raise ValueError("catalog XML assets exceed the total byte limit")

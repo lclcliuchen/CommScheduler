@@ -2,13 +2,25 @@
 
 """Read and write fixed-width scalar bytes for CPU replay."""
 
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
 from struct import Struct
 
 from .check import _finite_number
+from .io import (
+    _array,
+    _decode_unique_json,
+    _local_asset_parts,
+    _read_local_file,
+    _record,
+)
 from .message import DEFAULT_MESSAGE_WORK_ITEMS
 from .model import _integer
 from .scalars import DType, _Arithmetic
 
+RANK_BUFFER_FORMAT = "msccl.rank-buffers/v2"
+_MAX_MANIFEST_BYTES = 512 * 1024
 _CODES = {
     DType.INT8: "b",
     DType.UINT8: "B",
@@ -91,3 +103,77 @@ def decode_scalars(
     if any(not _finite_number(value) for value in values):
         raise ValueError("decoded scalars must be finite numbers")
     return values
+
+
+@dataclass(frozen=True, slots=True)
+class RankBuffers:
+    """Per-rank scalar rows with a common datatype and chunk width."""
+
+    dtype: DType | str
+    byte_order: str
+    elements_per_chunk: int
+    values: tuple[tuple[int | float, ...], ...]
+
+    def __post_init__(self):
+        arithmetic, _ = _scalar_format(self.dtype, self.byte_order)
+        object.__setattr__(self, "dtype", arithmetic.dtype)
+        _integer(self.elements_per_chunk, "elements per chunk", 1)
+        if (
+            not isinstance(self.values, tuple)
+            or not self.values
+            or any(not isinstance(row, tuple) for row in self.values)
+        ):
+            raise TypeError("rank buffers require a nonempty tuple of rank tuples")
+        if any(len(row) % self.elements_per_chunk for row in self.values):
+            raise ValueError("rank buffers do not contain whole chunks")
+
+
+def load_rank_buffers(
+    path: str | Path, *, max_values: int = DEFAULT_MESSAGE_WORK_ITEMS
+) -> RankBuffers:
+    """Load a local manifest and check every byte count and SHA-256 digest."""
+    manifest = Path(path).resolve()
+    encoded = _read_local_file(manifest, _MAX_MANIFEST_BYTES, "rank buffer manifest")
+    fields = _record(
+        _decode_unique_json(encoded, "rank buffer manifest"),
+        "rank buffer manifest",
+        ("format", "dtype", "byte_order", "elements_per_chunk", "ranks"),
+    )
+    if fields["format"] != RANK_BUFFER_FORMAT:
+        raise ValueError(f"expected rank buffer format {RANK_BUFFER_FORMAT}")
+    byte_order, chunk_width = fields["byte_order"], fields["elements_per_chunk"]
+    arithmetic, format_ = _scalar_format(fields["dtype"], byte_order)
+    _integer(chunk_width, "elements per chunk", 1)
+    files = []
+    counts = 0
+    for rank, row in enumerate(_array(fields["ranks"], "rank buffer entries")):
+        entry = _record(row, "rank buffer entry", ("asset", "sha256", "elements"))
+        count = entry["elements"]
+        _integer(count, f"rank {rank} element count", 0)
+        if count % chunk_width:
+            raise ValueError(f"rank {rank} does not contain whole chunks")
+        counts += count
+        _check_scalar_count(counts, max_values)
+        names = _local_asset_parts(entry["asset"], ".bin", "rank buffer asset")
+        asset = manifest.parent.joinpath(*names).resolve()
+        if not asset.is_relative_to(manifest.parent):
+            raise ValueError("rank buffer asset escapes the manifest directory")
+        files.append((asset, count * format_.size, entry["sha256"]))
+    if not files:
+        raise ValueError("rank buffer manifest requires at least one rank")
+
+    rows = []
+    for rank, (asset, size, digest) in enumerate(files):
+        raw = _read_local_file(asset, size, f"rank {rank} buffer")
+        if len(raw) != size:
+            raise ValueError(
+                f"rank {rank} buffer has {len(raw)} bytes, expected {size}"
+            )
+        if sha256(raw).hexdigest() != digest:
+            raise ValueError(f"rank {rank} buffer SHA-256 digest mismatch")
+        rows.append(
+            decode_scalars(
+                raw, arithmetic.dtype, byte_order=byte_order, max_values=max_values
+            )
+        )
+    return RankBuffers(arithmetic.dtype, byte_order, chunk_width, tuple(rows))
