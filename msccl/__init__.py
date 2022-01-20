@@ -20,7 +20,13 @@ from .bounds import (
     certify_bounds,
     validate_bounds,
 )
-from .buffers import RankBuffers, decode_scalars, encode_scalars, load_rank_buffers
+from .buffers import (
+    RankBuffers,
+    decode_scalars,
+    encode_scalars,
+    load_rank_buffers,
+    write_rank_buffers,
+)
 from .catalog import (
     CatalogEntry,
     CatalogMatch,
@@ -309,4 +315,5 @@ __all__ = (
     "verify_cost_portfolio",
     "verify_runtime_replay",
     "workload_schedule_document",
+    "write_rank_buffers",
 )

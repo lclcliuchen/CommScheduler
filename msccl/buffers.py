@@ -2,6 +2,7 @@
 
 """Read and write fixed-width scalar bytes for CPU replay."""
 
+import json
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -177,3 +178,66 @@ def load_rank_buffers(
             )
         )
     return RankBuffers(arithmetic.dtype, byte_order, chunk_width, tuple(rows))
+
+
+def write_rank_buffers(
+    buffers: RankBuffers,
+    directory: str | Path,
+    *,
+    max_values: int = DEFAULT_MESSAGE_WORK_ITEMS,
+) -> Path:
+    """Publish rank files and their digest manifest in a new directory."""
+    if not isinstance(buffers, RankBuffers):
+        raise TypeError("buffer output requires RankBuffers")
+    # Each rank's SHA-256 alone takes 64 bytes in the manifest.
+    if 64 * len(buffers.values) > _MAX_MANIFEST_BYTES:
+        raise ValueError("rank buffer manifest exceeds its size limit")
+    _check_scalar_count(sum(map(len, buffers.values)), max_values)
+    encoded = tuple(
+        encode_scalars(
+            row, buffers.dtype, byte_order=buffers.byte_order, max_values=max_values
+        )
+        for row in buffers.values
+    )
+    entries = [
+        {
+            "asset": f"rank-{rank}.bin",
+            "sha256": sha256(payload).hexdigest(),
+            "elements": len(row),
+        }
+        for rank, (row, payload) in enumerate(zip(buffers.values, encoded, strict=True))
+    ]
+    document = {
+        "format": RANK_BUFFER_FORMAT,
+        "dtype": buffers.dtype.value,
+        "byte_order": buffers.byte_order,
+        "elements_per_chunk": buffers.elements_per_chunk,
+        "ranks": entries,
+    }
+    manifest_bytes = (json.dumps(document, indent=2) + "\n").encode()
+    if len(manifest_bytes) > _MAX_MANIFEST_BYTES:
+        raise ValueError("rank buffer manifest exceeds its size limit")
+    target = Path(directory)
+    target.mkdir()
+    manifest = target / "buffers.json"
+    staged = target / ".buffers.json.tmp"
+    written = []
+    try:
+        for entry, payload in zip(entries, encoded, strict=True):
+            path = target / entry["asset"]
+            with path.open("xb") as stream:
+                written.append(path)
+                stream.write(payload)
+        with staged.open("xb") as stream:
+            written.append(staged)
+            stream.write(manifest_bytes)
+        staged.replace(manifest)
+    except OSError as error:
+        try:
+            for path in written:
+                path.unlink(missing_ok=True)
+            target.rmdir()
+        except OSError as cleanup:
+            error.add_note(f"rank buffer cleanup failed ({cleanup})")
+        raise
+    return manifest

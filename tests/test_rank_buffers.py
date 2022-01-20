@@ -4,8 +4,9 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from msccl import DType, RankBuffers, load_rank_buffers
+from msccl import DType, RankBuffers, load_rank_buffers, write_rank_buffers
 
 
 def row_document(path, payload, elements):
@@ -28,6 +29,50 @@ def manifest_document(rows):
 
 
 class RankBufferTests(unittest.TestCase):
+    def test_writer_sets_exact_digest_metadata_and_keeps_existing_directory(self):
+        with TemporaryDirectory() as folder:
+            target = Path(folder) / "payloads"
+            expected = RankBuffers("int32", "little", 2, ((1, -3), (), (17, 19)))
+            manifest = write_rank_buffers(expected, target)
+            self.assertEqual(load_rank_buffers(manifest), expected)
+            original = manifest.read_bytes()
+            document = json.loads(original)
+            for rank, payload in enumerate(
+                (struct.pack("<ii", 1, -3), b"", struct.pack("<ii", 17, 19))
+            ):
+                row = document["ranks"][rank]
+                self.assertEqual((target / row["asset"]).read_bytes(), payload)
+                self.assertEqual(row["sha256"], sha256(payload).hexdigest())
+            with self.assertRaises(FileExistsError):
+                write_rank_buffers(expected, target)
+            self.assertEqual(manifest.read_bytes(), original)
+
+    def test_writer_preflights_invalid_values_and_cleans_interrupted_output(self):
+        valid = RankBuffers("uint8", "little", 1, ((3,), (9,)))
+        invalid = RankBuffers("uint8", "little", 1, ((256,),))
+        with TemporaryDirectory() as folder:
+            target = Path(folder) / "payloads"
+            with self.assertRaisesRegex(ValueError, "uint8 replay inputs"):
+                write_rank_buffers(invalid, target)
+            self.assertFalse(target.exists())
+            with self.assertRaisesRegex(ValueError, "budget of 1 scalar values"):
+                write_rank_buffers(valid, target, max_values=1)
+            self.assertFalse(target.exists())
+
+            original = Path.open
+
+            def fail_late(path, *args, **kwargs):
+                if path.name == "rank-1.bin":
+                    raise OSError("fixture write failed")
+                return original(path, *args, **kwargs)
+
+            with (
+                patch.object(Path, "open", fail_late),
+                self.assertRaisesRegex(OSError, "fixture write failed"),
+            ):
+                write_rank_buffers(valid, target)
+            self.assertFalse(target.exists())
+
     def test_loads_big_endian_binary_and_preserves_empty_ranks(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
