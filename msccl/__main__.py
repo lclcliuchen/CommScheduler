@@ -42,6 +42,7 @@ from . import (
     export_msccl_xml,
     find_topology_isomorphism,
     fused_reduction_document,
+    load_rank_buffers,
     load_runtime_catalog,
     materialize_pipeline,
     pad_custom_plan,
@@ -739,13 +740,36 @@ def _simulate(args):
 
 
 def _replay(args):
-    if (args.schedule, args.inputs, args.xml, args.padded).count("-") > 1:
+    if (args.schedule, args.inputs, args.binary_inputs, args.xml, args.padded).count(
+        "-"
+    ) > 1:
         raise ValueError("only one input document can come from standard input")
     plan = read_plan(_read(args.schedule))
-    inputs = _read(args.inputs)
+    binary = None
+    dtype, width = args.dtype, args.elements_per_chunk
+    if args.binary_inputs is None:
+        inputs = _read(args.inputs)
+        width = 1 if width is None else width
+    else:
+        if args.binary_inputs == "-":
+            raise ValueError(
+                "a binary buffer manifest requires a path for its relative assets"
+            )
+        binary = load_rank_buffers(args.binary_inputs, max_values=args.max_work_items)
+        if dtype is not None and dtype != binary.dtype:
+            raise ValueError(
+                "requested datatype differs from the binary input manifest"
+            )
+        if width is not None and width != binary.elements_per_chunk:
+            raise ValueError(
+                "requested chunk width differs from the binary input manifest"
+            )
+        dtype, width = binary.dtype, binary.elements_per_chunk
+        _element_bytes(dtype, args.element_bytes)
+        inputs = binary.values
     options = {
-        "elements_per_chunk": args.elements_per_chunk,
-        "dtype": args.dtype,
+        "elements_per_chunk": width,
+        "dtype": dtype,
         "max_work_items": args.max_work_items,
     }
     if args.xml is None and args.padded is None:
@@ -768,8 +792,10 @@ def _replay(args):
             **options,
         )
     report = asdict(result)
-    if args.dtype is not None:
-        report["dtype"] = args.dtype
+    if dtype is not None:
+        report["dtype"] = dtype
+    if binary is not None:
+        report["input_byte_order"] = binary.byte_order
     _write_json(args.output, report)
 
 
@@ -1653,13 +1679,21 @@ def _parser():
         help="run the CPU reference and optionally check runtime values and origins",
     )
     replay.add_argument("schedule")
-    replay.add_argument(
-        "--inputs", required=True, help="per-rank input arrays in flat scalar order"
+    replay_inputs = replay.add_mutually_exclusive_group(required=True)
+    replay_inputs.add_argument(
+        "--inputs", help="per-rank input arrays in flat scalar order"
+    )
+    replay_inputs.add_argument(
+        "--binary-inputs", help="manifest of checked per-rank binary buffers"
     )
     artifacts = replay.add_mutually_exclusive_group()
     artifacts.add_argument("--xml", help="compare with a runtime XML program")
     artifacts.add_argument("--padded", help="compare with an export-padded bundle")
-    replay.add_argument("--elements-per-chunk", type=int, default=1)
+    replay.add_argument(
+        "--elements-per-chunk",
+        type=int,
+        help="scalar values per chunk, inferred from binary input metadata",
+    )
     replay.add_argument(
         "--dtype",
         choices=tuple(DType),

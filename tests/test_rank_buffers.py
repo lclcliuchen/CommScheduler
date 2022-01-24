@@ -1,12 +1,24 @@
 import json
 import struct
+import subprocess
+import sys
 import unittest
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import DType, RankBuffers, load_rank_buffers, write_rank_buffers
+from msccl import (
+    DType,
+    RankBuffers,
+    Request,
+    Topology,
+    compile_plan,
+    export_msccl_xml,
+    load_rank_buffers,
+    write_rank_buffers,
+)
+from msccl.io import plan_document
 
 
 def row_document(path, payload, elements):
@@ -29,6 +41,57 @@ def manifest_document(rows):
 
 
 class RankBufferTests(unittest.TestCase):
+    def test_cli_replays_the_manifest_with_its_datatype_and_chunk_width(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allgather", 1))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            schedule = root / "plan.json"
+            schedule.write_text(json.dumps(plan_document(plan)))
+            xml = root / "program.xml"
+            xml.write_text(export_msccl_xml(plan))
+            manifest = write_rank_buffers(
+                RankBuffers("int32", "big", 2, ((1, -2), (17, 19))), root / "input"
+            )
+            args = [
+                sys.executable,
+                "-m",
+                "msccl",
+                "replay",
+                str(schedule),
+                "--binary-inputs",
+                str(manifest),
+                "--xml",
+                str(xml),
+            ]
+            run = subprocess.run(args, check=True, text=True, capture_output=True)
+            parsed = json.loads(run.stdout)
+            self.assertEqual(
+                (
+                    parsed["dtype"],
+                    parsed["input_byte_order"],
+                    parsed["runtime"]["message_bytes"],
+                ),
+                ("int32", "big", 16),
+            )
+            self.assertEqual(parsed["runtime"]["values"], [[1, -2, 17, 19]] * 2)
+            self.assertEqual(
+                parsed["runtime"]["origins"], parsed["reference"]["origins"]
+            )
+            mismatch = subprocess.run(
+                [*args, "--dtype", "float32"],
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+            self.assertIn("requested datatype differs", mismatch.stderr)
+            mismatch = subprocess.run(
+                [*args, "--elements-per-chunk", "1"],
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+            self.assertIn("requested chunk width differs", mismatch.stderr)
+
     def test_writer_sets_exact_digest_metadata_and_keeps_existing_directory(self):
         with TemporaryDirectory() as folder:
             target = Path(folder) / "payloads"
