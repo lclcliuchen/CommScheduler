@@ -41,6 +41,52 @@ def manifest_document(rows):
 
 
 class RankBufferTests(unittest.TestCase):
+    def test_cli_writes_computed_rank_buffers_and_avoids_report_collisions(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            schedule = root / "plan.json"
+            schedule.write_text(json.dumps(plan_document(plan)))
+            manifest = write_rank_buffers(
+                RankBuffers("int32", "big", 2, ((1, -2), (17, 19))), root / "input"
+            )
+            target = root / "output"
+            args = [
+                sys.executable,
+                "-m",
+                "msccl",
+                "replay",
+                str(schedule),
+                "--binary-inputs",
+                str(manifest),
+                "--binary-output",
+                str(target),
+            ]
+            collision = subprocess.run(
+                [*args, "-o", str(target / "buffers.json")],
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+            self.assertIn("report path conflicts", collision.stderr)
+            self.assertFalse(target.exists())
+            completed = subprocess.run(args, check=True, text=True, capture_output=True)
+            report = json.loads(completed.stdout)
+            decoded = load_rank_buffers(report["binary_manifest"])
+            self.assertEqual(
+                decoded, RankBuffers("int32", "big", 2, ((18, 17), (18, 17)))
+            )
+            self.assertEqual(
+                (target / "rank-1.bin").read_bytes(), struct.pack(">ii", 18, 17)
+            )
+            self.assertEqual(
+                report["origins"][0],
+                [
+                    [{"rank": 0, "index": 0}, {"rank": 1, "index": 0}],
+                    [{"rank": 0, "index": 1}, {"rank": 1, "index": 1}],
+                ],
+            )
+
     def test_cli_replays_the_manifest_with_its_datatype_and_chunk_width(self):
         plan = compile_plan(Topology.preset("line", 2), Request("allgather", 1))
         with TemporaryDirectory() as folder:

@@ -14,6 +14,7 @@ from . import (
     Collective,
     CustomRequest,
     DType,
+    RankBuffers,
     Request,
     RuntimeProtocol,
     StockCollective,
@@ -82,6 +83,7 @@ from . import (
     verify_cost_portfolio,
     verify_runtime_replay,
     workload_schedule_document,
+    write_rank_buffers,
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
@@ -772,8 +774,13 @@ def _replay(args):
         "dtype": dtype,
         "max_work_items": args.max_work_items,
     }
+    if args.binary_output is not None and dtype is None:
+        raise ValueError("binary output requires a datatype")
+    if args.output_byte_order is not None and args.binary_output is None:
+        raise ValueError("output byte order requires a binary output directory")
     if args.xml is None and args.padded is None:
         result = replay_plan(plan, inputs, **options)
+        values = result.values
     else:
         if args.padded is None:
             layout = None
@@ -791,11 +798,35 @@ def _replay(args):
             allow_input_writes=args.allow_input_writes,
             **options,
         )
+        values = result.runtime.values
     report = asdict(result)
     if dtype is not None:
         report["dtype"] = dtype
     if binary is not None:
         report["input_byte_order"] = binary.byte_order
+    if args.binary_output is not None:
+        directory = Path(args.binary_output)
+        if args.output != "-":
+            output_path = Path(args.output).resolve()
+            root = directory.resolve()
+            reserved = {
+                "buffers.json",
+                ".buffers.json.tmp",
+                *(f"rank-{rank}.bin" for rank in range(len(values))),
+            }
+            if output_path == root or (
+                output_path.parent == root and output_path.name in reserved
+            ):
+                raise ValueError(
+                    "the replay report path conflicts with the binary output"
+                )
+        order = args.output_byte_order or (
+            "little" if binary is None else binary.byte_order
+        )
+        buffers = RankBuffers(dtype, order, width, values)
+        report["binary_manifest"] = str(
+            write_rank_buffers(buffers, directory, max_values=args.max_work_items)
+        )
     _write_json(args.output, report)
 
 
@@ -1705,6 +1736,14 @@ def _parser():
         help="runtime width, inferred from the datatype when supplied",
     )
     replay.add_argument("--allow-input-writes", action="store_true")
+    replay.add_argument(
+        "--binary-output", help="new directory for typed result buffers"
+    )
+    replay.add_argument(
+        "--output-byte-order",
+        choices=("little", "big"),
+        help="byte order for binary results",
+    )
     replay.add_argument(
         "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
     )
