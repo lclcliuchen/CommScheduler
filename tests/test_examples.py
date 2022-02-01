@@ -162,3 +162,14 @@ class ExampleTests(unittest.TestCase):
                 },
             },
         )
+
+    def test_binary_buffers_feed_replay_and_round_trip_in_a_different_byte_order(self):
+        self.assertEqual(
+            self.run_example("replay_rank_buffers"),
+            {
+                "input_byte_order": "big",
+                "output_byte_order": "little",
+                "rank_zero_bytes": "1200000011000000",
+                "values": [[18, 17], [18, 17]],
+            },
+        )
