@@ -9,6 +9,7 @@ from itertools import chain, groupby
 from xml.etree import ElementTree as XML
 
 from .check import validate
+from .exact import DEFAULT_EXACT_TIMEOUT_MS, _exact_deadline
 from .model import Collective, CustomRequest, Plan, Reduce, Slot, Transfer
 from .runtime_protocol import (
     _MAX_NATIVE_COUNT,
@@ -17,6 +18,7 @@ from .runtime_protocol import (
     _runtime_protocol,
 )
 from .runtime_reader import read_msccl_xml, validate_runtime_program
+from .scratch import ScratchAllocationError, _exact_offsets, _greedy_offsets, _Lifetime
 
 DEFAULT_XML_MAX_BYTES = 128 * 1024 * 1024
 _MAX_CHANNELS = 32
@@ -496,7 +498,7 @@ class _ScratchRegion:
     accesses: set[int]
 
 
-def _rank_scratch_mapping(blocks):
+def _rank_scratch_lifetimes(blocks):
     prerequisites, instructions = {}, {}
     reduction_runs = {}
     for block, steps in sorted(blocks.items()):
@@ -550,51 +552,62 @@ def _rank_scratch_mapping(blocks):
         else:
             regions.append(_ScratchRegion(start, end, {index}))
 
-    extent = 0
-    mapping = {}
-    allocated = []
+    lifetimes = []
     for region in sorted(regions, key=lambda item: (min(item.accesses), item.start)):
-        size = region.end - region.start
         # A topological order is only an enumeration. Reuse needs all prior
         # accesses to happen before every new access in the dependency graph.
         before = -1
         for index in region.accesses:
             before &= ancestors[index]
         visited = sum(1 << index for index in region.accesses)
-        for index, (offset, capacity, last_accesses) in enumerate(allocated):
-            if size <= capacity and not last_accesses & ~before:
-                allocated[index] = (offset, capacity, visited)
-                break
-        else:
-            offset = extent
-            allocated.append((offset, size, visited))
-            extent += size
-        mapping.update((region.start + index, offset + index) for index in range(size))
-    return mapping, extent
+        lifetimes.append(
+            _Lifetime(region.start, region.end - region.start, visited, before)
+        )
+    return lifetimes
 
 
-def _reuse_scratch_chunks(blocks, ranks):
+def _reuse_scratch_chunks(blocks, ranks, *, limit, deadline):
     by_rank = defaultdict(dict)
     for block, steps in blocks.items():
         by_rank[block.rank][block] = steps
-    maps, scratch = zip(
-        *(_rank_scratch_mapping(by_rank[rank]) for rank in range(ranks)),
-        strict=True,
-    )
+    maps, scratch = [], []
+    for rank in range(ranks):
+        lifetimes = _rank_scratch_lifetimes(by_rank[rank])
+        if deadline is None:
+            offsets, extent = _greedy_offsets(lifetimes)
+        else:
+            try:
+                offsets, extent = _exact_offsets(lifetimes, limit, deadline)
+            except ScratchAllocationError as error:
+                raise ScratchAllocationError(
+                    error.reason, f"rank {rank}: {error}"
+                ) from error
+        maps.append(
+            {
+                item.start + index: offset + index
+                for offset, item in zip(offsets, lifetimes, strict=True)
+                for index in range(item.size)
+            }
+        )
+        scratch.append(extent)
     updated = {}
     for block, steps in blocks.items():
         mapping = maps[block.rank]
-
-        def remap(address):
-            if address is None or address.buffer != "s":
-                return address
-            return _Address("s", mapping[address.offset])
-
         updated[block] = [
-            replace(step, source=remap(step.source), target=remap(step.target))
+            replace(
+                step,
+                source=_remap_scratch(step.source, mapping),
+                target=_remap_scratch(step.target, mapping),
+            )
             for step in steps
         ]
     return updated, scratch
+
+
+def _remap_scratch(address, mapping):
+    if address is None or address.buffer != "s":
+        return address
+    return _Address("s", mapping[address.offset])
 
 
 def _render(
@@ -718,11 +731,15 @@ def export_msccl_xml(
     compact: bool = False,
     reuse_scratch: bool = False,
     max_scratch_slots: int | None = None,
+    exact_scratch: bool = False,
+    scratch_timeout_ms: int | None = None,
 ) -> str:
     """Export a program for the legacy MSCCL runtime.
 
     Reuse scratch only where the existing whole-instruction order separates
     lifetimes. The scratch limit, if supplied, applies to each rank separately.
+    Exact scratch proves minimum contiguous storage for the same dependencies
+    and contiguous accesses. It uses a deadline across all ranks.
     Set batch to combine contiguous LL and LL128 copies and transfers.
     Supply max_bytes to widen their default window up to the grid flag limit.
     In-place LL and LL128 AllReduce publishes results after local input reads.
@@ -744,6 +761,18 @@ def export_msccl_xml(
         raise ValueError("MSCCL XML batch must be a boolean")
     if type(reuse_scratch) is not bool:
         raise ValueError("MSCCL XML reuse_scratch must be a boolean")
+    if type(exact_scratch) is not bool:
+        raise ValueError("MSCCL XML exact_scratch must be a boolean")
+    if scratch_timeout_ms is not None and not exact_scratch:
+        raise ValueError("MSCCL XML scratch_timeout_ms requires exact_scratch")
+    deadline = None
+    if exact_scratch:
+        timeout = (
+            DEFAULT_EXACT_TIMEOUT_MS
+            if scratch_timeout_ms is None
+            else scratch_timeout_ms
+        )
+        deadline = _exact_deadline(timeout)
     if max_scratch_slots is not None and (
         type(max_scratch_slots) is not int
         or not 0 <= max_scratch_slots <= _MAX_BUFFER_CHUNKS
@@ -779,8 +808,10 @@ def export_msccl_xml(
         lowered = _Lowering(plan, inputs, channels, protocol, inplace, batch)
         lowered.lower()
         blocks, scratch = lowered.blocks, lowered.scratch
-        if reuse_scratch:
-            blocks, scratch = _reuse_scratch_chunks(blocks, len(inputs))
+        if reuse_scratch or exact_scratch:
+            blocks, scratch = _reuse_scratch_chunks(
+                blocks, len(inputs), limit=max_scratch_slots, deadline=deadline
+            )
     if max_scratch_slots is not None:
         for rank, count in enumerate(scratch):
             if count > max_scratch_slots:
@@ -790,7 +821,7 @@ def export_msccl_xml(
     document = _render(
         blocks, scratch, kind, chunks, inputs, outputs, max_bytes, protocol, inplace
     )
-    if reuse_scratch or low_latency:
+    if reuse_scratch or exact_scratch or low_latency:
         request = plan.request if isinstance(plan.request, CustomRequest) else None
         validate_runtime_program(read_msccl_xml(document), request=request)
     return document

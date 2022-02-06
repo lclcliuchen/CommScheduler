@@ -150,6 +150,7 @@ from .runtime_reader import (
     validate_runtime_program,
 )
 from .runtime_xml import export_msccl_xml
+from .scratch import ScratchAllocationError
 from .topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
 from .workload import (
     WorkloadJob,
@@ -226,6 +227,7 @@ __all__ = (
     "RuntimeResult",
     "RuntimeStats",
     "ScheduleProgram",
+    "ScratchAllocationError",
     "Send",
     "Slot",
     "StockCollective",

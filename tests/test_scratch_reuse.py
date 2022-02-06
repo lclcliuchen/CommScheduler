@@ -1,5 +1,6 @@
 import json
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
@@ -9,6 +10,7 @@ from msccl import (
     RankGroup,
     Reduce,
     Request,
+    ScratchAllocationError,
     Slot,
     Topology,
     Transfer,
@@ -21,6 +23,7 @@ from msccl import (
     simulate,
     simulate_runtime_program,
     validate_runtime_program,
+    verify_runtime_replay,
 )
 from msccl.catalog import CatalogQuery
 from msccl.io import read_topology
@@ -49,6 +52,51 @@ def _signature_without_scratch_addresses(document):
 
 
 class ScratchReuseTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("z3"), "exact scratch allocation requires z3-solver")
+    def test_exact_scratch_fits_a_tighter_batched_reduce_scatter_budget(self):
+        plan = compile_plan(
+            Topology.preset("line", 4, capacity=2), Request("reduce-scatter", 3)
+        )
+        options = {"channels": 2, "protocol": "LL128", "batch": True}
+        original = export_msccl_xml(plan, **options)
+        greedy = export_msccl_xml(plan, reuse_scratch=True, **options)
+        exact = export_msccl_xml(
+            plan, exact_scratch=True, max_scratch_slots=18, **options
+        )
+        expected = {
+            original: (3, 24, 24, 3),
+            greedy: (3, 19, 17, 3),
+            exact: (3, 18, 17, 3),
+        }
+        inputs = [[rank * 73 - index * 7 for index in range(24)] for rank in range(4)]
+        for xml, sizes in expected.items():
+            with self.subTest(scratch=sizes):
+                self.assertEqual(
+                    _signature_without_scratch_addresses(xml),
+                    _signature_without_scratch_addresses(original),
+                )
+                program = read_msccl_xml(xml)
+                self.assertEqual(program.stats.scratch_chunks, sizes)
+                result = verify_runtime_replay(
+                    plan, program, inputs, elements_per_chunk=2, dtype="int32"
+                )
+                values = tuple(
+                    tuple(
+                        sum(row[offset] for row in inputs)
+                        for offset in range(rank * 6, (rank + 1) * 6)
+                    )
+                    for rank in range(4)
+                )
+                self.assertEqual(result.runtime.values, values)
+
+        with self.assertRaisesRegex(ValueError, "rank 1 needs 19"):
+            export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=18, **options)
+        with self.assertRaisesRegex(
+            ScratchAllocationError, "rank 1.*proven bound of 18"
+        ) as error:
+            export_msccl_xml(plan, exact_scratch=True, max_scratch_slots=17, **options)
+        self.assertEqual(error.exception.reason, "infeasible")
+
     def test_batched_multichannel_reuses_scratch_without_changing_communication_or_waits(
         self,
     ):
