@@ -606,6 +606,30 @@ msccl check-xml reuse.xml
 
 Use `export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=32)` in Python.
 
+Use `--exact-scratch` to prove the minimum scratch extent on each rank for the
+lowered instruction order. It can split the space from a retired batch among
+multiple live ranges while keeping each source and destination contiguous.
+The proof uses the existing local threadblock dependencies, including waits,
+and the same instruction counts. The optional `msccl-planner[exact]` extra is
+needed for bounds that require search. `--scratch-timeout-ms` sets one time
+budget across ranks. If an allocation cannot be proved within that budget,
+export reports the timeout and leaves the destination file untouched.
+
+```sh
+msccl topology line --ranks 4 --capacity 2 -o topology.json
+msccl plan reduce-scatter --topology topology.json --chunks 3 -o reduce-scatter.json
+msccl export reduce-scatter.json --format msccl-xml --channels 2 \
+  --exact-scratch --scratch-timeout-ms 2000 --max-scratch-slots 18 -o bounded.xml
+msccl check-xml bounded.xml
+```
+
+For this four-rank ReduceScatter, greedy reuse needs 19 scratch slots on
+rank 1, and the exact layout proves that 18 suffice. In Python, pass
+`exact_scratch=True` and optionally `scratch_timeout_ms=2000` to
+`export_msccl_xml`. If there is an error, `ScratchAllocationError.reason`
+distinguishes an `infeasible` cap from `timeout`, `model-limit`,
+`solver-unknown`, and a missing optional `dependency`.
+
 ### Export an asymmetric collective with explicit padding
 
 ```sh

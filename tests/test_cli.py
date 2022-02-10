@@ -15,6 +15,7 @@ def command(*args, stdin=None):
         input=stdin,
         text=True,
         capture_output=True,
+        check=False,
         timeout=10,
     )
 
@@ -545,6 +546,87 @@ class CLITests(unittest.TestCase):
         )
         self.assertEqual(unexpected_roots.returncode, 2)
         self.assertIn("--roots applies to multiroot", unexpected_roots.stderr)
+
+    @unittest.skipUnless(find_spec("z3"), "exact scratch allocation requires z3-solver")
+    def test_exact_scratch_export_enforces_a_proven_cap_before_writing(self):
+        topology = self.assert_success(
+            command("topology", "line", "--ranks", 4, "--capacity", 2)
+        )
+        schedule = self.assert_success(
+            command(
+                "plan",
+                "reduce-scatter",
+                "--chunks",
+                3,
+                "--topology",
+                "-",
+                stdin=topology,
+            )
+        )
+        flags = (
+            "export",
+            "-",
+            "--format",
+            "msccl-xml",
+            "--channels",
+            2,
+            "--exact-scratch",
+            "--scratch-timeout-ms",
+            2000,
+        )
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary) / "schedule.xml"
+            self.assert_success(
+                command(*flags, "--max-scratch-slots", 18, "-o", output, stdin=schedule)
+            )
+            saved = output.read_text(encoding="utf-8")
+            self.assertEqual(
+                [int(gpu.get("s_chunks")) for gpu in XML.fromstring(saved)],
+                [3, 18, 17, 3],
+            )
+            failed = command(
+                *flags, "--max-scratch-slots", 17, "-o", output, stdin=schedule
+            )
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn("rank 1", failed.stderr)
+            self.assertIn("proven bound of 18", failed.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), saved)
+
+        mismatch = command(
+            "export", "-", "--format", "csv", "--exact-scratch", stdin=schedule
+        )
+        self.assertEqual(mismatch.returncode, 2)
+        self.assertIn("require msccl-xml format", mismatch.stderr)
+        deadline_only = command(
+            "export",
+            "-",
+            "--format",
+            "msccl-xml",
+            "--scratch-timeout-ms",
+            2000,
+            stdin=schedule,
+        )
+        self.assertEqual(deadline_only.returncode, 2)
+        self.assertIn("scratch_timeout_ms requires exact_scratch", deadline_only.stderr)
+
+    def test_exact_scratch_compiles_the_zero_scratch_ring(self):
+        xml = self.assert_success(
+            command(
+                "compile",
+                "examples/ring-program.json",
+                "--topology",
+                "examples/ring-shared-topology.json",
+                "--format",
+                "msccl-xml",
+                "--compact",
+                "--exact-scratch",
+                "--max-scratch-slots",
+                0,
+            )
+        )
+        self.assertEqual(
+            [gpu.get("s_chunks") for gpu in XML.fromstring(xml)], ["0", "0", "0"]
+        )
 
     def test_padded_cli_replays_asymmetric_logical_buffers(self):
         topology = self.assert_success(command("topology", "line", "--ranks", 3))
