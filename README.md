@@ -630,6 +630,10 @@ rank 1, and the exact layout proves that 18 suffice. In Python, pass
 distinguishes an `infeasible` cap from `timeout`, `model-limit`,
 `solver-unknown`, and a missing optional `dependency`.
 
+Run `python examples/fit_hierarchical_scratch_budget.py` to fit a two-host
+AllReduce into eight scratch slots per rank and check every output's value
+and contributors by CPU replay. The greedy layout peaks at nine slots.
+
 ### Export an asymmetric collective with explicit padding
 
 ```sh

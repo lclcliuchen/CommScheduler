@@ -35,6 +35,18 @@ class ExampleTests(unittest.TestCase):
             {"rounds": 6, "outputs": [[10, 49, 131]] * 3},
         )
 
+    @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
+    def test_hierarchical_allreduce_fits_scratch_budget(self):
+        self.assertEqual(
+            self.run_example("fit_hierarchical_scratch_budget"),
+            {
+                "greedy_scratch_slots": [9, 4, 9, 0],
+                "bounded_scratch_slots": [8, 4, 8, 0],
+                "values": [[16, 17, 18, 19]] * 4,
+                "contributors_per_scalar": 4,
+            },
+        )
+
     def test_multiroot_gather(self):
         result = self.run_example("gather_with_padding")
         self.assertEqual(
