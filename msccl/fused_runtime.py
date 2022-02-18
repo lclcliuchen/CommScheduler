@@ -23,9 +23,12 @@ from .runtime_xml import (
     DEFAULT_XML_MAX_BYTES,
     _Address,
     _Block,
+    _check_scratch_cap,
     _choose_channels,
     _Reference,
     _render,
+    _reuse_scratch_chunks,
+    _scratch_deadline,
     _Step,
 )
 
@@ -36,13 +39,22 @@ def export_fused_reduction_xml(
     channels: int = 1,
     max_bytes: int = DEFAULT_XML_MAX_BYTES,
     max_work_items: int = DEFAULT_FUSED_WORK_ITEMS,
+    reuse_scratch: bool = False,
+    exact_scratch: bool = False,
+    max_scratch_slots: int | None = None,
+    scratch_timeout_ms: int | None = None,
 ) -> str:
     """Emit a peer send paired with a receive or receive-reduce-copy.
 
     The receiver reads its old accumulator and writes a different address.
     Separate send and receive blocks retain a dependency on each old version.
+    Scratch reuse can assign the same address to noninterfering versions.
+    Exact mode proves the minimum extent under those dependency constraints.
     """
     validate_fused_reduction(trace, max_work_items=max_work_items)
+    deadline = _scratch_deadline(
+        reuse_scratch, exact_scratch, scratch_timeout_ms, max_scratch_slots
+    )
     ranks = trace.topology.ranks
     lanes = _shape(trace.topology, trace.request)
     if ranks > _MAX_RANKS or lanes > _MAX_BUFFER_CHUNKS:
@@ -107,6 +119,12 @@ def export_fused_reduction_xml(
     for slot, address in final.items():
         if slots[slot] != address:
             emit(_Block(slot.rank), "cpy", slot, address)
+
+    if reuse_scratch or exact_scratch:
+        steps, scratch = _reuse_scratch_chunks(
+            steps, ranks, limit=max_scratch_slots, deadline=deadline
+        )
+    _check_scratch_cap(scratch, max_scratch_slots)
 
     document = _render(
         steps,

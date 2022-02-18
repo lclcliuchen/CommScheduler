@@ -610,6 +610,43 @@ def _remap_scratch(address, mapping):
     return _Address("s", mapping[address.offset])
 
 
+def _scratch_deadline(
+    reuse_scratch, exact_scratch, scratch_timeout_ms, max_scratch_slots
+):
+    if type(reuse_scratch) is not bool:
+        raise ValueError("MSCCL XML reuse_scratch must be a boolean")
+    if type(exact_scratch) is not bool:
+        raise ValueError("MSCCL XML exact_scratch must be a boolean")
+    if scratch_timeout_ms is not None and not exact_scratch:
+        raise ValueError("MSCCL XML scratch_timeout_ms requires exact_scratch")
+    deadline = None
+    if exact_scratch:
+        timeout = (
+            DEFAULT_EXACT_TIMEOUT_MS
+            if scratch_timeout_ms is None
+            else scratch_timeout_ms
+        )
+        deadline = _exact_deadline(timeout)
+    if max_scratch_slots is not None and (
+        type(max_scratch_slots) is not int
+        or not 0 <= max_scratch_slots <= _MAX_BUFFER_CHUNKS
+    ):
+        raise ValueError(
+            f"MSCCL XML max_scratch_slots must be an integer from 0 to {_MAX_BUFFER_CHUNKS}"
+        )
+    return deadline
+
+
+def _check_scratch_cap(scratch_counts, limit):
+    if limit is None:
+        return
+    for rank, count in enumerate(scratch_counts):
+        if count > limit:
+            raise ValueError(
+                f"rank {rank} needs {count} MSCCL XML scratch slots, exceeding the budget of {limit}"
+            )
+
+
 def _render(
     block_steps,
     scratch_counts,
@@ -759,27 +796,9 @@ def export_msccl_xml(
         raise ValueError("MSCCL XML inplace must be a boolean")
     if type(batch) is not bool:
         raise ValueError("MSCCL XML batch must be a boolean")
-    if type(reuse_scratch) is not bool:
-        raise ValueError("MSCCL XML reuse_scratch must be a boolean")
-    if type(exact_scratch) is not bool:
-        raise ValueError("MSCCL XML exact_scratch must be a boolean")
-    if scratch_timeout_ms is not None and not exact_scratch:
-        raise ValueError("MSCCL XML scratch_timeout_ms requires exact_scratch")
-    deadline = None
-    if exact_scratch:
-        timeout = (
-            DEFAULT_EXACT_TIMEOUT_MS
-            if scratch_timeout_ms is None
-            else scratch_timeout_ms
-        )
-        deadline = _exact_deadline(timeout)
-    if max_scratch_slots is not None and (
-        type(max_scratch_slots) is not int
-        or not 0 <= max_scratch_slots <= _MAX_BUFFER_CHUNKS
-    ):
-        raise ValueError(
-            f"MSCCL XML max_scratch_slots must be an integer from 0 to {_MAX_BUFFER_CHUNKS}"
-        )
+    deadline = _scratch_deadline(
+        reuse_scratch, exact_scratch, scratch_timeout_ms, max_scratch_slots
+    )
     if plan.topology.ranks > _MAX_RANKS:
         raise ValueError(f"MSCCL XML supports at most {_MAX_RANKS} ranks per algorithm")
     low_latency = protocol is not RuntimeProtocol.SIMPLE
@@ -812,12 +831,7 @@ def export_msccl_xml(
             blocks, scratch = _reuse_scratch_chunks(
                 blocks, len(inputs), limit=max_scratch_slots, deadline=deadline
             )
-    if max_scratch_slots is not None:
-        for rank, count in enumerate(scratch):
-            if count > max_scratch_slots:
-                raise ValueError(
-                    f"rank {rank} needs {count} MSCCL XML scratch slots, exceeding the budget of {max_scratch_slots}"
-                )
+    _check_scratch_cap(scratch, max_scratch_slots)
     document = _render(
         blocks, scratch, kind, chunks, inputs, outputs, max_bytes, protocol, inplace
     )
