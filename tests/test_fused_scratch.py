@@ -1,5 +1,8 @@
+import json
 import unittest
 from xml.etree import ElementTree as XML
+
+from test_cli import command
 
 from msccl import (
     FusedReductionTrace,
@@ -12,6 +15,7 @@ from msccl import (
     Topology,
     expand_fused_reduction,
     export_fused_reduction_xml,
+    fused_reduction_document,
     read_msccl_xml,
     verify_runtime_replay,
 )
@@ -78,3 +82,25 @@ class FusedScratchTests(unittest.TestCase):
         ) as error:
             export_fused_reduction_xml(trace, exact_scratch=True, max_scratch_slots=1)
         self.assertEqual(error.exception.reason, "infeasible")
+
+    def test_fused_xml_command_accepts_the_same_scratch_options(self):
+        trace = json.dumps(fused_reduction_document(serial_fused_star()))
+        completed = command(
+            "export-fused",
+            "-",
+            "--exact-scratch",
+            "--scratch-timeout-ms",
+            2000,
+            "--max-scratch-slots",
+            2,
+            stdin=trace,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            read_msccl_xml(completed.stdout).stats.scratch_chunks, (2, 0, 0, 0, 0)
+        )
+        schedule = command(
+            "export-fused", "-", "--format", "schedule", "--reuse-scratch", stdin=trace
+        )
+        self.assertEqual(schedule.returncode, 2)
+        self.assertIn("require --format msccl-xml", schedule.stderr)

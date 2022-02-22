@@ -342,6 +342,12 @@ The host partition covers every rank. A directed handoff between hosts carries t
 
 The example proves three dependency steps and two fabric transfers for one chunk. With `--chunks 2 --max-fabric-transfers 4 --max-wire-rounds 3`, both chunks finish in three dependency steps and three wire rounds. `check-fused` reports the fabric transfer count for partitioned plans. Python exposes the same options through `hosts` and `max_fabric_transfers` on `compile_fused_reduction`.
 
+Add `--reuse-scratch` or `--exact-scratch` to `export-fused` to reuse
+retired accumulator storage while preserving every `rrc` operation's two
+distinct addresses. `--max-scratch-slots` applies per rank. These options
+also work when `plan-fused` emits XML directly. In Python, pass
+`exact_scratch=True` to `export_fused_reduction_xml`.
+
 ### Compose AllToAll across hosts
 
 ```sh

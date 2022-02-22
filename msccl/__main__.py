@@ -250,15 +250,12 @@ def _plan(args):
 
 
 def _write_fused(args, trace):
+    options = _scratch_export_options(args)
+    if args.channels is not None:
+        options["channels"] = args.channels
+    if args.max_bytes is not None:
+        options["max_bytes"] = args.max_bytes
     if args.format == "msccl-xml":
-        options = {
-            name: value
-            for name, value in (
-                ("channels", args.channels),
-                ("max_bytes", args.max_bytes),
-            )
-            if value is not None
-        }
         _write(
             args.output,
             export_fused_reduction_xml(
@@ -266,7 +263,7 @@ def _write_fused(args, trace):
             ),
         )
         return
-    if args.channels is not None or args.max_bytes is not None:
+    if options:
         raise ValueError("fused XML options require --format msccl-xml")
     document = (
         fused_reduction_document(trace)
@@ -1007,8 +1004,21 @@ def _simulate_message(args):
     _write_json("-", report)
 
 
+def _scratch_export_options(args):
+    return {
+        key: value
+        for key, value in (
+            ("reuse_scratch", args.reuse_scratch or None),
+            ("exact_scratch", args.exact_scratch or None),
+            ("max_scratch_slots", args.max_scratch_slots),
+            ("scratch_timeout_ms", args.scratch_timeout_ms),
+        )
+        if value is not None
+    }
+
+
 def _xml_content(plan, args):
-    options = {}
+    options = _scratch_export_options(args)
     if args.channels is not None:
         options["channels"] = args.channels
     if args.max_bytes is not None:
@@ -1021,14 +1031,6 @@ def _xml_content(plan, args):
         options["batch"] = True
     if args.compact:
         options["compact"] = True
-    if args.reuse_scratch:
-        options["reuse_scratch"] = True
-    if args.max_scratch_slots is not None:
-        options["max_scratch_slots"] = args.max_scratch_slots
-    if args.exact_scratch:
-        options["exact_scratch"] = True
-    if args.scratch_timeout_ms is not None:
-        options["scratch_timeout_ms"] = args.scratch_timeout_ms
     return export_msccl_xml(plan, **options)
 
 
@@ -1160,6 +1162,7 @@ def _fused_export_arguments(parser, choices, default):
         "--max-bytes", type=int, help="exclusive XML message byte limit"
     )
     parser.add_argument("--max-work-items", type=int, default=DEFAULT_FUSED_WORK_ITEMS)
+    _scratch_arguments(parser)
     _output_argument(parser)
 
 
@@ -1195,6 +1198,10 @@ def _xml_arguments(parser, *, allow_inplace=False):
         type=int,
         help="exclusive MSCCL XML message size limit (default: 128 MiB)",
     )
+    _scratch_arguments(parser)
+
+
+def _scratch_arguments(parser):
     parser.add_argument(
         "--reuse-scratch",
         action="store_true",
