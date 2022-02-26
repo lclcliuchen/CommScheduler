@@ -53,6 +53,46 @@ class CLITests(unittest.TestCase):
             )
         self.assertEqual(json.loads(actual), expected)
 
+    def test_standalone_replay_commands_keep_legacy_invocations(self):
+        inputs = "[[2], [3]]"
+        topology = self.assert_success(command("topology", "line", "--ranks", 2))
+        schedule = self.assert_success(
+            command("plan", "gather", "--root", 1, "--topology", "-", stdin=topology)
+        )
+        artifact = self.assert_success(command("export-padded", "-", stdin=schedule))
+        with TemporaryDirectory() as temporary:
+            padded = Path(temporary) / "padded.json"
+            padded.write_text(artifact, encoding="utf-8")
+            cases = (
+                ("xml", ("examples/runtime-catalog/basic.xml", "--inputs", "-")),
+                (
+                    "message",
+                    (
+                        "allreduce",
+                        "--xml",
+                        "examples/runtime-catalog/basic.xml",
+                        "--ranks",
+                        2,
+                        "--count",
+                        1,
+                        "--element-bytes",
+                        4,
+                        "--inputs",
+                        "-",
+                    ),
+                ),
+                ("padded", (padded, "--inputs", "-")),
+            )
+            for method, arguments in cases:
+                with self.subTest(method=method):
+                    replay = self.assert_success(
+                        command(f"replay-{method}", *arguments, stdin=inputs)
+                    )
+                    before = self.assert_success(
+                        command(f"simulate-{method}", *arguments, stdin=inputs)
+                    )
+                    self.assertEqual(json.loads(replay), json.loads(before))
+
     def test_cli_explains_loop_alignment_and_catalog_misses(self):
         arguments = (
             "select-runtime",

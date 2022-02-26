@@ -1842,16 +1842,18 @@ def _parser():
     _output_argument(composition)
 
     check_xml = subcommands.add_parser("check-xml", help="verify an MSCCL XML program")
-    simulate_xml = subcommands.add_parser(
-        "simulate-xml", help="replay one MSCCL XML iteration on a CPU"
+    replay_xml = subcommands.add_parser(
+        "replay-xml",
+        aliases=("simulate-xml",),
+        help="replay one MSCCL XML iteration on a CPU",
     )
-    for command in (check_xml, simulate_xml):
+    for command in (check_xml, replay_xml):
         command.add_argument("xml", help="MSCCL runtime XML file or - for stdin")
         command.add_argument("--spec", help="v2 custom collective specification")
         _input_write_argument(command)
         command.set_defaults(handler=_runtime, inputs=None)
         _output_argument(command)
-    simulate_xml.add_argument(
+    replay_xml.add_argument(
         "--inputs", required=True, help="JSON array of per-rank numeric inputs"
     )
 
@@ -1863,7 +1865,8 @@ def _parser():
     selection.set_defaults(handler=_select_runtime)
 
     message = subcommands.add_parser(
-        "simulate-message",
+        "replay-message",
+        aliases=("simulate-message",),
         help="replay aligned per-rank scalar buffers in an MSCCL program",
     )
     _runtime_query_arguments(message)
@@ -1897,18 +1900,20 @@ def _parser():
     _xml_arguments(padded)
     padded.set_defaults(handler=_export_padded)
     _output_argument(padded)
-    padded_sim = subcommands.add_parser(
-        "simulate-padded", help="replay a padded bundle with logical inputs"
+    padded_replay = subcommands.add_parser(
+        "replay-padded",
+        aliases=("simulate-padded",),
+        help="replay a padded bundle with logical inputs",
     )
-    padded_sim.add_argument("artifact")
-    padded_sim.add_argument("--inputs", required=True)
-    padded_sim.add_argument("--elements-per-chunk", type=int, default=1)
-    padded_sim.add_argument("--element-bytes", type=int, default=4)
-    padded_sim.add_argument(
+    padded_replay.add_argument("artifact")
+    padded_replay.add_argument("--inputs", required=True)
+    padded_replay.add_argument("--elements-per-chunk", type=int, default=1)
+    padded_replay.add_argument("--element-bytes", type=int, default=4)
+    padded_replay.add_argument(
         "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
     )
-    padded_sim.set_defaults(handler=_simulate_padded)
-    _output_argument(padded_sim)
+    padded_replay.set_defaults(handler=_simulate_padded)
+    _output_argument(padded_replay)
     return parser
 
 

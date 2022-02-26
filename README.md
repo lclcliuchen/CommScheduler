@@ -646,7 +646,7 @@ and contributors by CPU replay. The greedy layout peaks at nine slots.
 msccl topology line --ranks 3 -o topology.json
 msccl plan gather --root 1 --topology topology.json -o gather.json
 msccl export-padded gather.json -o gather-runtime.json
-printf '%s\n' '[[2], [3], [5]]' | msccl simulate-padded gather-runtime.json --inputs -
+printf '%s\n' '[[2], [3], [5]]' | msccl replay-padded gather-runtime.json --inputs -
 ```
 
 The bundle stores the logical layout and its runtime program together. The host
@@ -662,7 +662,7 @@ layout transformation and host-buffer contract.
 
 ```sh
 msccl check-xml schedule.xml
-msccl simulate-xml schedule.xml --inputs chunks.json -o runtime-results.json
+msccl replay-xml schedule.xml --inputs chunks.json -o runtime-results.json
 ```
 
 The XML reader accepts allgather, alltoall, allreduce, and reduce-scatter.
@@ -751,7 +751,7 @@ For legacy input accumulators, opt in at the catalog entry with
 
 An entry can declare `"dtypes": ["float16", "bfloat16"]` to limit the
 program to those datatypes. Pass `--dtype` to `select-runtime` or
-`simulate-message` to choose by datatype and infer the byte width. The
+`replay-message` to choose by datatype and infer the byte width. The
 datatype also sets the CPU replay arithmetic. A call described only by
 `--element-bytes` can use entries without datatype qualifiers.
 Entries with equal priority can share a byte window when they share no
@@ -769,7 +769,7 @@ program directly with `--xml`.
 
 ```sh
 printf '%s\n' '[[1,2,3,4,5,6,7,8],[8,7,6,5,4,3,2,1]]' | \
-  msccl simulate-message allreduce --catalog examples/runtime-catalog/catalog.json \
+  msccl replay-message allreduce --catalog examples/runtime-catalog/catalog.json \
     --ranks 2 --count 8 --element-bytes 4 --inputs -
 ```
 
@@ -780,6 +780,11 @@ fresh buffers. Reduction uses finite host numerics in program order. In
 Python, call `simulate_runtime_message(program_or_catalog, query, inputs)`.
 
 ## Migration
+
+`simulate-xml`, `simulate-message`, and `simulate-padded` remain available as
+aliases for `replay-xml`, `replay-message`, and `replay-padded`. `simulate`
+continues to return the Plan's values as arrays. `replay` adds original input
+offsets and statistics, and can also compare XML execution with the Plan.
 
 The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command accepts named dataflow programs and produces portable schedules for planning, inspection, and CPU replay. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration belong to the runtime integration.
 
