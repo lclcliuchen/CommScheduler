@@ -17,81 +17,12 @@ msccl export schedule.json --format dot -o links.dot
 
 The CPU reference report gives `[[6, 60], [6, 60], [6, 60]]` in `values` and lists each output's original input offsets in `origins`. `check` reports round counts, transfers, local reductions, peak link load, and storage slots per rank. Output defaults to standard output. Use `python -m msccl` to run directly from a source checkout.
 
-## Topology and operation formats
+## Topology, rank placement, and repair
 
-Topology documents declare `msccl.topology/v2`. Each directed link has a positive `capacity` in chunks per round and a positive `cost` for route selection. The directed ring, bidirectional line, and complete graph are built in. [Weighted topology example](examples/weighted-topology.json)
-
-To model links that share a switch, NIC, or half-duplex connection, add an optional `capacity_groups` array to the topology document. Each entry has a unique `name`, a positive integer `capacity` in chunks per round, and a list of existing directed `links` as `[source, target]` pairs. For example, this group limits the aggregate traffic in both directions between ranks 0 and 1 to one chunk per round.
-
-```json
-{
-  "capacity_groups": [
-    {"name": "half-duplex", "capacity": 1, "links": [[0, 1], [1, 0]]}
-  ]
-}
-```
-
-A transfer uses one unit of capacity on its link and one unit in every group that contains that link. The compiler schedules transfers against all applicable limits while retaining minimum-cost routes. The verifier checks each limit independently, and `msccl check` reports a `capacity_group_peaks` object with the highest observed load for every configured group.
-
-Plans use `msccl.schedule/v2`. A plan embeds its topology and collective request, lists the operations in each round, and lists result slots by rank. Operations read values available at the start of a round and publish new slots at the end. The compiler uses minimum-cost paths for exchanges and directed distribution and reduction trees for the other collectives. Edge capacity constrains scheduling directly. Reported rounds describe this abstract execution model.
-
-The verifier independently propagates the identity and multiplicity of each input chunk through the schedule. Every output must have exactly the collective's expected provenance. It checks missing links, link capacity, reads before writes, and attempts to overwrite slots before exposing results.
-
-### Import an NVIDIA topology capture
-
-```sh
-nvidia-smi topo -m > gpu-topology.txt
-msccl import-topology gpu-topology.txt -o topology.json
-```
-
-The importer reads a saved capture or standard input with `msccl import-topology -`. Planner ranks follow the GPU column order, so a header starting with `GPU2 GPU0` assigns rank 0 to `GPU2` and rank 1 to `GPU0`. The Python function `parse_nvidia_smi_topology(text)` returns the graph and that mapping in `gpu_labels`. NIC and affinity fields are parsed for alignment.
-
-Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capacity 1, with costs 2 through 6 for `PIX`, `PXB`, `PHB`, `NODE`, and `SYS`, respectively. These model weights support offline planning. Configure shared capacity groups explicitly and use hardware measurements for bandwidth and peer-access evaluation. [NVIDIA topology command reference](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
-
-### Move a verified plan to equivalent ranks
-
-```sh
-msccl match-topology examples/isomorphism-source-topology.json examples/isomorphism-target-topology.json
-msccl plan allgather --topology examples/isomorphism-source-topology.json -o source.json
-msccl transplant source.json examples/isomorphism-target-topology.json -o target.json
-```
-
-The mapping lists the target rank for each source rank in order. Matching
-checks directed edges, their capacities and costs, and the full membership of
-each shared capacity group. Search returns `incomplete` if it exhausts its
-state budget. Supply a known mapping with `--mapping` to verify and use it
-directly. Transplanting relabels stock collective layouts as well as operations
-and checks the new plan's output provenance.
-
-### Repair a schedule after a topology change
-
-```sh
-msccl plan broadcast --root 0 --chunks 4 \
-  --topology examples/replan-base-topology.json -o original.json
-msccl replan original.json examples/replan-failed-topology.json -o repaired.json
-msccl check repaired.json
-```
-
-Repair preserves the longest executable prefix and each original result slot.
-Later rounds respect the new link and shared capacity limits. A transfer that
-lost its link can use an available directed path while retaining its logical
-destination. Use `--details` to include the first conflict, preserved rounds,
-and transfer counts. Use `--allow-relabel` when the physical change is a rank
-renumbering and apply the verified rank mapping to the caller's buffers.
-
-Use `--exact-suffix` with the optional `.[exact]` solver dependency to prove
-the fewest remaining transfers, then the fewest suffix rounds among those
-schedules. It retains the same longest executable prefix and can use its
-resident copies and partial sums. For reductions, the search preserves each
-original output's ordered expression, including grouping and operand order.
-It can relocate a reduction or route its result to new slots.
-
-`--max-rounds` bounds the whole plan and `--max-extra-transfers` bounds
-traffic above the previous suffix. `--timeout-ms` defaults to 10,000.
-`--details` includes the proved counts and the prefix-produced slots used by
-the new suffix or exposed in its results. The proof covers schedules built
-from the original output expressions. Infeasible budgets, solver limits,
-and unfinished searches return errors.
+- <a name="topology-and-operation-formats"></a>[Topology and operation formats](docs/topology.md#topology-and-operation-formats)
+- <a name="import-an-nvidia-topology-capture"></a>[Import an NVIDIA topology capture](docs/topology.md#import-an-nvidia-topology-capture)
+- <a name="move-a-verified-plan-to-equivalent-ranks"></a>[Move a verified plan to equivalent ranks](docs/topology.md#move-a-verified-plan-to-equivalent-ranks)
+- <a name="repair-a-schedule-after-a-topology-change"></a>[Repair a schedule after a topology change](docs/topology.md#repair-a-schedule-after-a-topology-change)
 
 ## Compare routing strategies
 
