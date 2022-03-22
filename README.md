@@ -93,131 +93,13 @@ Run `python -m unittest discover -s tests -v` for the offline suite.
 
 To reproduce the CI coverage gate, install `coverage==7.18.0` and run `python -m coverage run -m unittest discover -s tests`, `python -m coverage combine`, and `python -m coverage report`. The gate requires 90% Python line coverage and includes subprocesses launched by CLI tests.
 
-## Export an MSCCL runtime program
+## Runtime XML export
 
-```sh
-msccl topology line --ranks 3 -o topology.json
-msccl plan allreduce --topology topology.json --chunks 2 -o schedule.json
-msccl export schedule.json --format msccl-xml --channels 2 --max-bytes 16777216 -o schedule.xml
-```
-
-The legacy MSCCL/NCCL XML exporter defaults to `Simple` and uses separate input and output buffers. It supports `allgather`, `alltoall`, `allreduce`, and `reduce-scatter`. Custom programs can use the legacy custom-collective entry point when every nonempty input and output buffer uses the same chunk count. Use a matching communicator and `ncclSum` for plans with sum reductions. The exporter rejects broadcast plans because broadcast requires root-aware runtime registration. [Pinned runtime selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc)
-
-The exporter verifies the plan before assigning input, output, and scratch offsets. It pairs each transfer on a directed peer channel, combines contiguous transfers into bounded runs, and emits waits for values published by other threadblocks. Sender and receiver steps use the same chunk count. Local sums accumulate with copy and reduction steps. Copies initialize any outputs that use local input slots or repeat a logical result. The Python entry point is `export_msccl_xml(plan, channels=1, max_bytes=134217728)`.
-
-The caller's message must divide evenly into the declared loop chunks. The exclusive `--max-bytes` limit determines how much scratch the legacy runtime reserves and defaults to 128 MiB for `Simple`. The exporter checks the pinned runtime's offset, peer, threadblock, and step limits. CPU replay verifies FIFO pairing, cross-block dependencies, and buffer results. The XML retains data dependencies and per-peer order. Device execution can overlap independent ranks, so physical timing and hardware bandwidth require a GPU run. [Pinned runtime XML parser](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc)
-
-### Export a low-latency XML program
-
-```sh
-msccl export schedule.json --format msccl-xml --protocol LL128 --max-bytes 16777216 -o schedule-ll128.xml
-msccl check-xml schedule-ll128.xml
-```
-
-`LL` and `LL128` support multi-rank XML and default to unit instructions.
-The checker uses eight step credits per directed peer FIFO for these
-protocols. The pinned default buffers carry up to 32,768 bytes per chunk
-in an `LL` grid iteration and 576,000 bytes in an `LL128` grid iteration.
-Longer aligned chunks keep their full buffer stride across successive grid
-offsets, including the shorter final slice. The default export window
-covers one grid. Set `--max-bytes` to allow larger messages. Export and
-whole-message replay enforce the 65,536-iteration space in the pinned
-dependency flags. Imported XML byte windows still apply. Use
-`protocol=RuntimeProtocol.LL128` and `max_bytes=16777216` in Python.
-Compact export uses `Simple`. CPU replay checks buffer order, numeric values,
-and contributors. Device timing and selecting protocols on a GPU depend on
-the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
-
-Add `--inplace` for an `LL` or `LL128` AllReduce export that uses the same
-input and output buffer on each rank. The exporter stages intermediate values
-in scratch and waits for each rank's input readers before overwriting its
-buffer. Verification requires local threadblock order or publishing waits for
-aliased reads and writes. Use `--inplace` when selecting or replaying this
-program. Python export takes `inplace=True`. [Pinned in-place selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L309-L371) · [AllReduce dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_reduce.h#L426-L451)
-
-Add `--batch` or pass `batch=True` to combine contiguous sends, receives,
-and local copies into XML instructions with `cnt` up to 71. The native
-interpreter splits each instruction according to the payload bytes it can
-carry per step and the full logical chunk size. A logical chunk wider than
-one grid uses one chunk per primitive, including at its tail. The verifier
-checks send and receive subgroup sizes and FIFO progress across every
-admitted size class in the XML window. Batched programs use local ordering
-for buffer reads and writes. Reduction and fused instructions retain
-unit counts. [Runtime subgroup limit](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/enqueue.cc#L669-L712) · [Proxy steps](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/proxy.cc#L403-L435)
-
-### Fuse a one-channel program
-
-```sh
-msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json \
-  --format msccl-xml --compact -o ring-compact.xml
-```
-
-Use `--compact` on either XML command or pass `compact=True` to `export_msccl_xml`. The exporter can fuse a receive with a binary sum against a local input, a forward, or both. Fusion uses a single send and receive peer per rank and writes materialized results directly to their output offsets. The compiler checks message identities and progress with the pinned Simple interpreter's two-chunk peer window. It uses regular lowering for incompatible schedules, multiple channels, and candidates that exceed interpreter limits. [Pinned Simple interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h) · [Pinned transport constants](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/include/msccl.h)
-
-On the authored three-rank ring, compact XML uses one threadblock and zero scratch chunks per rank. The plan still models six rounds, and every rank's input buffer remains separate from its result. The offline replay checks the same result and exact contribution counts across overlapping interpreter iterations.
-
-### Reuse scratch slots
-
-Add `--reuse-scratch` to `msccl export` or `msccl compile --format msccl-xml`.
-The exporter derives scratch lifetimes from the actual threadblock order and
-the dependencies in the emitted instructions. It keeps contiguous instruction
-batches intact and replays the optimized XML to check its provenance before
-returning it. Use `--max-scratch-slots` to cap the declared allocation on each
-rank. A program that cannot satisfy the bound produces an error before export.
-
-```sh
-msccl export schedule.json --format msccl-xml --channels 2 \
-  --reuse-scratch --max-scratch-slots 32 -o reuse.xml
-msccl check-xml reuse.xml
-```
-
-Use `export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=32)` in Python.
-
-Use `--exact-scratch` to prove the minimum scratch extent on each rank for the
-lowered instruction order. It can split the space from a retired batch among
-multiple live ranges while keeping each source and destination contiguous.
-The proof uses the existing local threadblock dependencies, including waits,
-and the same instruction counts. The optional `msccl-planner[exact]` extra is
-needed for bounds that require search. `--scratch-timeout-ms` sets one time
-budget across ranks. If an allocation cannot be proved within that budget,
-export reports the timeout and leaves the destination file untouched.
-
-```sh
-msccl topology line --ranks 4 --capacity 2 -o topology.json
-msccl plan reduce-scatter --topology topology.json --chunks 3 -o reduce-scatter.json
-msccl export reduce-scatter.json --format msccl-xml --channels 2 \
-  --exact-scratch --scratch-timeout-ms 2000 --max-scratch-slots 18 -o bounded.xml
-msccl check-xml bounded.xml
-```
-
-For this four-rank ReduceScatter, greedy reuse needs 19 scratch slots on
-rank 1, and the exact layout proves that 18 suffice. In Python, pass
-`exact_scratch=True` and optionally `scratch_timeout_ms=2000` to
-`export_msccl_xml`. If there is an error, `ScratchAllocationError.reason`
-distinguishes an `infeasible` cap from `timeout`, `model-limit`,
-`solver-unknown`, and a missing optional `dependency`.
-
-Run `python examples/fit_hierarchical_scratch_budget.py` to fit a two-host
-AllReduce into eight scratch slots per rank and check every output's value
-and contributors by CPU replay. The greedy layout peaks at nine slots.
-
-### Export an asymmetric collective with explicit padding
-
-```sh
-msccl topology line --ranks 3 -o topology.json
-msccl plan gather --root 1 --topology topology.json -o gather.json
-msccl export-padded gather.json -o gather-runtime.json
-printf '%s\n' '[[2], [3], [5]]' | msccl replay-padded gather-runtime.json --inputs -
-```
-
-The bundle stores the logical layout and its runtime program together. The host
-places each logical input in the prefix of a uniform per-rank buffer and fills
-the padding with zeros. Logical outputs keep their original indices and discard
-the physical padding. The exported schedule keeps the same directed transfers
-and rounds. The bundle for a single rank uses a host plan. Set
-`--elements-per-chunk` to replay several scalars per logical chunk. In Python,
-`pad_custom_plan`, `pack_padded_inputs`, and `unpack_padded_outputs` expose the
-layout transformation and host-buffer contract.
+- <a name="export-an-msccl-runtime-program"></a>[Export an MSCCL runtime program](docs/runtime.md#export-an-msccl-runtime-program)
+- <a name="export-a-low-latency-xml-program"></a>[Export a low-latency XML program](docs/runtime.md#export-a-low-latency-xml-program)
+- <a name="fuse-a-one-channel-program"></a>[Fuse a one-channel program](docs/runtime.md#fuse-a-one-channel-program)
+- <a name="reuse-scratch-slots"></a>[Reuse scratch slots](docs/runtime.md#reuse-scratch-slots)
+- <a name="export-an-asymmetric-collective-with-explicit-padding"></a>[Export an asymmetric collective with explicit padding](docs/runtime.md#export-an-asymmetric-collective-with-explicit-padding)
 
 ## Inspect and replay runtime XML
 
