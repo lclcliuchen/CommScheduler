@@ -20,6 +20,12 @@ def _headings(document, minimum=1):
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_python_examples_appear_in_the_readme(self):
+        index = _README.read_text(encoding="utf-8")
+        for script in sorted((_ROOT / "examples").glob("*.py")):
+            with self.subTest(script=script.name):
+                self.assertIn(f"](examples/{script.name})", index)
+
     def test_repository_links_and_fragments_resolve(self):
         for path in (_README, *sorted((_ROOT / "docs").glob("*.md"))):
             for href in _LINK.findall(path.read_text(encoding="utf-8")):

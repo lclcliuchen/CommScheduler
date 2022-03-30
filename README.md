@@ -1,6 +1,6 @@
 # MSCCL Planner
 
-MSCCL Planner compiles collective communication schedules for directed network topologies. You can inspect which links carry each chunk, verify the result symbolically, and run small numerical examples entirely on a CPU. It requires Python 3.11 or later and uses the standard library at runtime.
+MSCCL Planner compiles collective communication schedules for directed network topologies. Inspect which links carry each chunk, verify its input contributors, and replay result values on a CPU. The package requires Python 3.11 or later. Install `.[exact]` to run bounded proofs with the optional Z3 solver.
 
 ## Build and check a plan
 
@@ -16,6 +16,26 @@ msccl export schedule.json --format dot -o links.dot
 ```
 
 The CPU reference report gives `[[6, 60], [6, 60], [6, 60]]` in `values` and lists each output's original input offsets in `origins`. `check` reports round counts, transfers, local reductions, peak link load, and storage slots per rank. Output defaults to standard output. Use `python -m msccl` to run directly from a source checkout.
+
+Export a supported plan and compare every scalar and original input offset with the CPU reference.
+
+```sh
+msccl export schedule.json --format msccl-xml -o schedule.xml
+msccl check-xml schedule.xml
+msccl replay schedule.json --inputs inputs.json --xml schedule.xml
+```
+
+Planner rounds describe dependency and capacity constraints. The XML checker follows the emitted threadblock order and directed peer FIFOs. Runtime latency, bandwidth, and clustered execution require measurement on the target hardware.
+
+## Work with schedule artifacts
+
+| Artifact | Create or inspect it |
+| --- | --- |
+| Directed topology and shared capacities | Build presets with `topology`, or use `import-topology` with an NVIDIA capture. [Topology guide](docs/topology.md) |
+| Portable Plan | Use `plan`, `plan-custom`, or `compile` to create a schedule. Use `check` for capacity and provenance. [Collective guide](docs/collectives.md) |
+| Fused trace | Use `plan-fused` for a receive-and-reduce trace with its dependency and wire rounds. Use `check-fused` to verify the trace and `export-fused` to lower it. [Multi-host guide](docs/distributed.md) |
+| Repeated pattern or workload witness | Use `solve-pipeline` or `plan-workload` to preserve route choices and operation placements for verification. [Workload guide](docs/workloads.md) |
+| Runtime XML, padded bundle, or exact-size catalog | Use `export`, `export-padded`, or `export-portfolio-catalog`. [Export guide](docs/runtime.md) · [Replay guide](docs/replay.md) |
 
 ## Topology, rank placement, and repair
 
@@ -61,38 +81,6 @@ The CPU reference report gives `[[6, 60], [6, 60], [6, 60]]` in `values` and lis
 - <a name="synthesize-routes-together"></a>[Synthesize routes together](docs/workloads.md#synthesize-routes-together)
 - <a name="reserve-an-existing-schedule"></a>[Reserve an existing schedule](docs/workloads.md#reserve-an-existing-schedule)
 
-## Python and verification
-
-```python
-from msccl import Request, Topology, compile_plan, replay_plan, validate
-
-plan = compile_plan(Topology.preset("line", 3), Request("allgather", 1))
-assert validate(plan).ranks == 3
-assert replay_plan(plan, [[1], [2], [3]]).values == ((1, 2, 3),) * 3
-```
-
-Run these examples with `python examples/<script>.py` after installing the package. The examples marked exact use the `.[exact]` dependency. Each script prints its results as JSON.
-
-| Script | Result |
-| --- | --- |
-| [author_ring.py](examples/author_ring.py) | Compile hand-authored transfers and sums, then replay compact XML. All three ranks get `[10, 49, 131]`. |
-| [distribute_alltoall.py](examples/distribute_alltoall.py) | Plan a two-host exchange in five rounds and replay the transposed values (exact). |
-| [fused_allreduce.py](examples/fused_allreduce.py) | Sum four ranks with two fabric transfers and replay the fused XML (exact). |
-| [gather_with_padding.py](examples/gather_with_padding.py) | Gather to repeated roots with unequal output sizes, recovering logical values and input offsets from the packed XML. |
-| [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
-| [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link and keep the first two executable rounds of a broadcast. |
-| [replay_float_widths.py](examples/replay_float_widths.py) | Compare binary32 and binary64 rounding of the same aligned AllReduce. |
-| [replay_rank_buffers.py](examples/replay_rank_buffers.py) | Read big-endian rank inputs, replay AllReduce, and verify the published little-endian results. |
-| [reserve_checkpoint.py](examples/reserve_checkpoint.py) | Keep a checkpoint in its assigned round while routing a new broadcast through the other relay (exact). |
-| [route_periodic_broadcast.py](examples/route_periodic_broadcast.py) | Choose a different relay to launch every round and verify the three repeated messages (exact). |
-| [select_broadcast_route.py](examples/select_broadcast_route.py) | Use a one-round shortcut for 384 bytes and a two-round relay for 4,800 bytes under a configured cost profile. |
-| [select_catalog_dtype.py](examples/select_catalog_dtype.py) | Load a catalog with equal-width FP16 and BF16 entries and check their selected protocols and values. |
-| [verify_runtime_chunks.py](examples/verify_runtime_chunks.py) | Keep an AllReduce's values and input offsets while using smaller runtime XML chunks. |
-
-Run `python -m unittest discover -s tests -v` for the offline suite.
-
-To reproduce the CI coverage gate, install `coverage==7.18.0` and run `python -m coverage run -m unittest discover -s tests`, `python -m coverage combine`, and `python -m coverage report`. The gate requires 90% Python line coverage and includes subprocesses launched by CLI tests.
-
 ## Runtime XML export
 
 - <a name="export-an-msccl-runtime-program"></a>[Export an MSCCL runtime program](docs/runtime.md#export-an-msccl-runtime-program)
@@ -109,6 +97,39 @@ To reproduce the CI coverage gate, install `coverage==7.18.0` and run `python -m
 - <a name="read-per-rank-binary-buffers"></a>[Read per-rank binary buffers](docs/replay.md#read-per-rank-binary-buffers)
 - <a name="select-a-verified-runtime-program"></a>[Select a verified runtime program](docs/replay.md#select-a-verified-runtime-program)
 - <a name="replay-a-full-aligned-message"></a>[Replay a full aligned message](docs/replay.md#replay-a-full-aligned-message)
+
+## Python and verification
+
+```python
+from msccl import Request, Topology, compile_plan, replay_plan, validate
+
+plan = compile_plan(Topology.preset("line", 3), Request("allgather", 1))
+assert validate(plan).ranks == 3
+assert replay_plan(plan, [[1], [2], [3]]).values == ((1, 2, 3),) * 3
+```
+
+Run these examples with `python examples/<script>.py` after installing the package. The examples marked exact use the `.[exact]` dependency. Each script prints its results as JSON.
+
+| Script | Result |
+| --- | --- |
+| [author_ring.py](examples/author_ring.py) | Compile hand-authored transfers and sums, then replay compact XML. All three ranks get `[10, 49, 131]`. |
+| [distribute_alltoall.py](examples/distribute_alltoall.py) | Plan a two-host exchange in five rounds and replay the transposed values (exact). |
+| [fit_hierarchical_scratch_budget.py](examples/fit_hierarchical_scratch_budget.py) | Export a two-host AllReduce under an eight-slot budget and replay each rank's result (exact). |
+| [fused_allreduce.py](examples/fused_allreduce.py) | Sum four ranks with two fabric transfers and replay the fused XML (exact). |
+| [gather_with_padding.py](examples/gather_with_padding.py) | Gather to repeated roots with unequal output sizes, recovering logical values and input offsets from the packed XML. |
+| [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
+| [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link and keep the first two executable rounds of a broadcast. |
+| [replay_float_widths.py](examples/replay_float_widths.py) | Compare binary32 and binary64 rounding of the same aligned AllReduce. |
+| [replay_rank_buffers.py](examples/replay_rank_buffers.py) | Read big-endian rank inputs, replay AllReduce, and verify the published little-endian results. |
+| [reserve_checkpoint.py](examples/reserve_checkpoint.py) | Keep a checkpoint in its assigned round while routing a new broadcast through the other relay (exact). |
+| [route_periodic_broadcast.py](examples/route_periodic_broadcast.py) | Choose a different relay to launch every round and verify the three repeated messages (exact). |
+| [select_broadcast_route.py](examples/select_broadcast_route.py) | Use a one-round shortcut for 384 bytes and a two-round relay for 4,800 bytes under a configured cost profile. |
+| [select_catalog_dtype.py](examples/select_catalog_dtype.py) | Load a catalog with equal-width FP16 and BF16 entries and check their selected protocols and values. |
+| [verify_runtime_chunks.py](examples/verify_runtime_chunks.py) | Keep an AllReduce's values and input offsets while using smaller runtime XML chunks. |
+
+Run `python -m unittest discover -s tests -v` for the offline suite.
+
+To reproduce the CI coverage gate, install `coverage==7.18.0` and run `python -m coverage run -m unittest discover -s tests`, `python -m coverage combine`, and `python -m coverage report`. The gate requires 90% Python line coverage and includes subprocesses launched by CLI tests.
 
 ## Migration
 
