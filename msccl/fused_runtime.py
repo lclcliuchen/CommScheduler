@@ -2,7 +2,7 @@
 
 """Lower immutable receive-and-reduce traces to out-of-place Simple XML."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from operator import attrgetter
 
 from .fused_reduction import (
@@ -33,6 +33,28 @@ from .runtime_xml import (
 )
 
 
+def _output_accumulators(trace, final):
+    readers, previous = Counter(), {}
+    for phase in trace.steps:
+        for operation in phase:
+            readers[operation.source] += 1
+            if not isinstance(operation, ReceiveCopy):
+                readers[operation.accumulator] += 1
+                previous[operation.target] = operation.accumulator
+
+    addresses = dict(final)
+    for slot, address in final.items():
+        while slot in previous:
+            prior = previous[slot]
+            # The consuming reduction orders its own read and replacement.
+            # An additional reader needs the old version in separate storage.
+            if prior not in previous or prior in final or readers[prior] != 1:
+                break
+            addresses[prior] = address
+            slot = prior
+    return addresses
+
+
 def export_fused_reduction_xml(
     trace: FusedReductionTrace,
     *,
@@ -43,15 +65,19 @@ def export_fused_reduction_xml(
     exact_scratch: bool = False,
     max_scratch_slots: int | None = None,
     scratch_timeout_ms: int | None = None,
+    accumulate_in_output: bool = False,
 ) -> str:
     """Emit a peer send paired with a receive or receive-reduce-copy.
 
-    The receiver reads its old accumulator and writes a different address.
-    Separate send and receive blocks retain a dependency on each old version.
+    Receivers default to writing each accumulator to a fresh address. With
+    accumulate_in_output, a chain of versions consumed only by the next
+    reduction can share the final output address. Each version keeps its waits.
     Scratch reuse can assign the same address to noninterfering versions.
     Exact mode proves the minimum extent under those dependency constraints.
     """
     validate_fused_reduction(trace, max_work_items=max_work_items)
+    if type(accumulate_in_output) is not bool:
+        raise ValueError("fused XML accumulate_in_output must be a boolean")
     deadline = _scratch_deadline(
         reuse_scratch, exact_scratch, scratch_timeout_ms, max_scratch_slots
     )
@@ -80,6 +106,9 @@ def export_fused_reduction_xml(
         for rank, row in enumerate(trace.outputs)
         for offset, index in enumerate(row)
     }
+    output_addresses = (
+        _output_accumulators(trace, final) if accumulate_in_output else final
+    )
     writers = {}
     steps = defaultdict(list)
     scratch = [0] * ranks
@@ -99,7 +128,7 @@ def export_fused_reduction_xml(
     for phase in trace.steps:
         for op in sorted(phase, key=attrgetter("wire_round")):
             source, target = op.source.rank, op.target.rank
-            out = final.get(op.target)
+            out = output_addresses.get(op.target)
             if out is None:
                 if scratch[target] == _MAX_BUFFER_CHUNKS:
                     raise ValueError(

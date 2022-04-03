@@ -40,6 +40,27 @@ def serial_fused_star():
     )
 
 
+def branching_fused_star():
+    trace = serial_fused_star()
+    phases = (
+        trace.steps[0],
+        (
+            ReceiveReduce(0, Slot(4, 0), Slot(0, 1), Slot(0, 2)),
+            ReceiveReduce(0, Slot(0, 1), Slot(4, 0), Slot(4, 1)),
+        ),
+        (ReceiveReduce(0, Slot(2, 0), Slot(0, 2), Slot(0, 3)),),
+        (ReceiveReduce(0, Slot(3, 0), Slot(0, 3), Slot(0, 4)),),
+        (*trace.steps[-1][:-1], ReceiveCopy(0, Slot(0, 4), Slot(4, 2))),
+    )
+    return FusedReductionTrace(
+        trace.topology,
+        trace.request,
+        phases,
+        ((4,), (1,), (1,), (1,), (2,)),
+        trace.hosts,
+    )
+
+
 class FusedScratchTests(unittest.TestCase):
     def test_reuses_retired_fused_accumulators_and_preserves_live_operands(self):
         trace = serial_fused_star()
@@ -104,3 +125,57 @@ class FusedScratchTests(unittest.TestCase):
         )
         self.assertEqual(schedule.returncode, 2)
         self.assertIn("require --format msccl-xml", schedule.stderr)
+
+    def test_fused_accumulator_chain_can_reuse_the_output_without_scratch(self):
+        trace = serial_fused_star()
+        xml = export_fused_reduction_xml(
+            trace, accumulate_in_output=True, max_scratch_slots=0
+        )
+        program = read_msccl_xml(xml)
+        original = read_msccl_xml(export_fused_reduction_xml(trace))
+        self.assertEqual(program.stats.scratch_chunks, (0,) * 5)
+        self.assertEqual(program.stats.traffic, original.stats.traffic)
+        self.assertEqual(program.stats.instructions, original.stats.instructions)
+        root_steps = XML.fromstring(xml).findall("./gpu[@id='0']/tb/step[@type='rrc']")
+        self.assertEqual(
+            [step.get("srcbuf") for step in root_steps], ["i", "o", "o", "o"]
+        )
+        self.assertEqual([step.get("dstbuf") for step in root_steps], ["o"] * 4)
+        self.assertFalse(program.stats.mutates_inputs)
+        checked = verify_runtime_replay(
+            expand_fused_reduction(trace),
+            program,
+            ((2,), (3,), (5,), (7,), (11,)),
+            dtype="int32",
+        )
+        self.assertEqual(checked.runtime.values, ((28,),) * 5)
+
+    def test_output_accumulation_keeps_a_version_sent_to_a_peer(self):
+        trace = branching_fused_star()
+        xml = export_fused_reduction_xml(
+            trace, accumulate_in_output=True, exact_scratch=True
+        )
+        self.assertEqual(read_msccl_xml(xml).stats.scratch_chunks, (1, 0, 0, 0, 1))
+        outbound = XML.fromstring(xml).findall(
+            "./gpu[@id='0']/tb[@send='4']/step[@type='s']"
+        )
+        self.assertEqual([step.get("srcbuf") for step in outbound], ["s", "o"])
+        operands = ((2, -7), (3, -11), (5, -13), (7, -17), (11, -19))
+        checked = verify_runtime_replay(
+            expand_fused_reduction(trace),
+            read_msccl_xml(xml),
+            operands,
+            elements_per_chunk=2,
+            dtype="int32",
+        )
+        self.assertEqual(checked.runtime.values, ((28, -67),) * 5)
+        self.assertEqual(checked.runtime.origins, checked.reference.origins)
+        with self.assertRaisesRegex(
+            ScratchAllocationError, "rank 0.*proven bound of 1"
+        ):
+            export_fused_reduction_xml(
+                trace,
+                accumulate_in_output=True,
+                exact_scratch=True,
+                max_scratch_slots=0,
+            )
