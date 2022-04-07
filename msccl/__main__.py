@@ -255,6 +255,8 @@ def _write_fused(args, trace):
         options["channels"] = args.channels
     if args.max_bytes is not None:
         options["max_bytes"] = args.max_bytes
+    if args.accumulate_in_output:
+        options["accumulate_in_output"] = True
     if args.format == "msccl-xml":
         _write(
             args.output,
@@ -1160,6 +1162,11 @@ def _fused_export_arguments(parser, choices, default):
     parser.add_argument("--channels", type=int, help="maximum Simple XML channels")
     parser.add_argument(
         "--max-bytes", type=int, help="exclusive XML message byte limit"
+    )
+    parser.add_argument(
+        "--accumulate-in-output",
+        action="store_true",
+        help="use the final output for fused accumulators with a single reader",
     )
     parser.add_argument("--max-work-items", type=int, default=DEFAULT_FUSED_WORK_ITEMS)
     _scratch_arguments(parser)

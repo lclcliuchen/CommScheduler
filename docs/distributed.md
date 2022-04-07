@@ -89,6 +89,14 @@ distinct addresses. `--max-scratch-slots` applies per rank. These options
 also work when `plan-fused` emits XML directly. In Python, pass
 `exact_scratch=True` to `export_fused_reduction_xml`.
 
+Use `--accumulate-in-output` to store a fused reduction chain in its final
+output slot when each intermediate accumulator is read only by the next
+reduction. An intermediate value that also supplies a peer transfer keeps
+its own storage. Each receive keeps its data dependency, and all caller
+inputs stay read-only. Combine this with `--max-scratch-slots` to enforce a
+per-rank budget on the intermediates that still need scratch. In Python,
+use `accumulate_in_output=True`.
+
 ### Compose AllToAll across hosts
 
 ```sh

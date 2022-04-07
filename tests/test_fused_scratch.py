@@ -150,6 +150,29 @@ class FusedScratchTests(unittest.TestCase):
         )
         self.assertEqual(checked.runtime.values, ((28,),) * 5)
 
+    def test_fused_cli_can_accumulate_in_output_under_zero_scratch_cap(self):
+        request = json.dumps(fused_reduction_document(serial_fused_star()))
+        xml = command(
+            "export-fused",
+            "-",
+            "--accumulate-in-output",
+            "--max-scratch-slots",
+            0,
+            stdin=request,
+        )
+        self.assertEqual(xml.returncode, 0, xml.stderr)
+        self.assertEqual(read_msccl_xml(xml.stdout).stats.scratch_chunks, (0,) * 5)
+        schedule = command(
+            "export-fused",
+            "-",
+            "--format",
+            "schedule",
+            "--accumulate-in-output",
+            stdin=request,
+        )
+        self.assertEqual(schedule.returncode, 2)
+        self.assertIn("require --format msccl-xml", schedule.stderr)
+
     def test_output_accumulation_keeps_a_version_sent_to_a_peer(self):
         trace = branching_fused_star()
         xml = export_fused_reduction_xml(
