@@ -116,6 +116,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [distribute_alltoall.py](examples/distribute_alltoall.py) | Plan a two-host exchange in five rounds and replay the transposed values (exact). |
 | [fit_hierarchical_scratch_budget.py](examples/fit_hierarchical_scratch_budget.py) | Export a two-host AllReduce under an eight-slot budget and replay each rank's result (exact). |
 | [fused_allreduce.py](examples/fused_allreduce.py) | Sum four ranks with two fabric transfers and replay the fused XML (exact). |
+| [fused_reduce_scatter_without_scratch.py](examples/fused_reduce_scatter_without_scratch.py) | Accumulate each final ReduceScatter value in the owner's output with zero scratch slots. |
 | [gather_with_padding.py](examples/gather_with_padding.py) | Gather to repeated roots with unequal output sizes, recovering logical values and input offsets from the packed XML. |
 | [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
 | [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link and keep the first two executable rounds of a broadcast. |

@@ -35,6 +35,17 @@ class ExampleTests(unittest.TestCase):
             {"rounds": 6, "outputs": [[10, 49, 131]] * 3},
         )
 
+    def test_fused_reduce_scatter_accumulates_without_scratch(self):
+        self.assertEqual(
+            self.run_example("fused_reduce_scatter_without_scratch"),
+            {
+                "original_scratch_slots": [2] * 4,
+                "output_accumulation_scratch_slots": [0] * 4,
+                "values": [[60], [64], [68], [72]],
+                "contributors_per_scalar": 4,
+            },
+        )
+
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_hierarchical_allreduce_fits_scratch_budget(self):
         self.assertEqual(

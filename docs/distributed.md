@@ -97,6 +97,10 @@ inputs stay read-only. Combine this with `--max-scratch-slots` to enforce a
 per-rank budget on the intermediates that still need scratch. In Python,
 use `accumulate_in_output=True`.
 
+Run `python examples/fused_reduce_scatter_without_scratch.py` for a four-rank
+ReduceScatter with three receives into each output. It fits a zero-slot budget
+and checks all four values and their original contributors with CPU replay.
+
 ### Compose AllToAll across hosts
 
 ```sh
