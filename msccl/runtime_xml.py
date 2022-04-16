@@ -637,14 +637,41 @@ def _scratch_deadline(
     return deadline
 
 
-def _check_scratch_cap(scratch_counts, limit):
-    if limit is None:
-        return
-    for rank, count in enumerate(scratch_counts):
-        if count > limit:
-            raise ValueError(
-                f"rank {rank} needs {count} MSCCL XML scratch slots, exceeding the budget of {limit}"
+def _scratch_reservation_limit(slots, reserved_bytes, max_bytes, loop_chunks):
+    if reserved_bytes is None:
+        return slots, ""
+    if type(reserved_bytes) is not int or not 0 <= reserved_bytes < 1 << 64:
+        raise ValueError(
+            "MSCCL XML max_scratch_bytes must be an unsigned 64-bit integer"
+        )
+    # Legacy registration uses floor(maxBytes * slots / nchunksPerLoop).
+    # A valid product is strictly less than (reserved_bytes + 1) * loop_chunks.
+    byte_limit = ((reserved_bytes + 1) * loop_chunks - 1) // max_bytes
+    if slots is not None and slots < byte_limit:
+        return slots, ""
+    detail = f" (reservation limit of {reserved_bytes} bytes per rank at maxBytes={max_bytes})"
+    return min(_MAX_BUFFER_CHUNKS, byte_limit), detail
+
+
+def _fit_scratch(blocks, scratch, *, reuse, deadline, limit, limit_detail):
+    if reuse and any(scratch):
+        try:
+            blocks, scratch = _reuse_scratch_chunks(
+                blocks, len(scratch), limit=limit, deadline=deadline
             )
+        except ScratchAllocationError as error:
+            if limit_detail:
+                raise ScratchAllocationError(
+                    error.reason, f"{error}{limit_detail}"
+                ) from error
+            raise
+    if limit is not None:
+        for rank, count in enumerate(scratch):
+            if count > limit:
+                raise ValueError(
+                    f"rank {rank} needs {count} MSCCL XML scratch slots, exceeding the budget of {limit}{limit_detail}"
+                )
+    return blocks, scratch
 
 
 def _render(
@@ -770,6 +797,7 @@ def export_msccl_xml(
     max_scratch_slots: int | None = None,
     exact_scratch: bool = False,
     scratch_timeout_ms: int | None = None,
+    max_scratch_bytes: int | None = None,
 ) -> str:
     """Export a program for the legacy MSCCL runtime.
 
@@ -777,6 +805,7 @@ def export_msccl_xml(
     lifetimes. The scratch limit, if supplied, applies to each rank separately.
     Exact scratch proves minimum contiguous storage for the same dependencies
     and contiguous accesses. It uses a deadline across all ranks.
+    A byte cap bounds the reservation at the emitted max_bytes window.
     Set batch to combine contiguous LL and LL128 copies and transfers.
     Supply max_bytes to widen their default window up to the grid flag limit.
     In-place LL and LL128 AllReduce publishes results after local input reads.
@@ -819,6 +848,9 @@ def export_msccl_xml(
         raise ValueError(
             "MSCCL XML max_bytes must exceed the loop chunk count to permit a nonempty message"
         )
+    limit, limit_detail = _scratch_reservation_limit(
+        max_scratch_slots, max_scratch_bytes, max_bytes, chunks
+    )
     validate(plan)
     blocks = _compact_blocks(plan, inputs) if compact and channels == 1 else None
     if blocks is not None:
@@ -827,11 +859,14 @@ def export_msccl_xml(
         lowered = _Lowering(plan, inputs, channels, protocol, inplace, batch)
         lowered.lower()
         blocks, scratch = lowered.blocks, lowered.scratch
-        if reuse_scratch or exact_scratch:
-            blocks, scratch = _reuse_scratch_chunks(
-                blocks, len(inputs), limit=max_scratch_slots, deadline=deadline
-            )
-    _check_scratch_cap(scratch, max_scratch_slots)
+    blocks, scratch = _fit_scratch(
+        blocks,
+        scratch,
+        reuse=reuse_scratch or exact_scratch,
+        deadline=deadline,
+        limit=limit,
+        limit_detail=limit_detail,
+    )
     document = _render(
         blocks, scratch, kind, chunks, inputs, outputs, max_bytes, protocol, inplace
     )

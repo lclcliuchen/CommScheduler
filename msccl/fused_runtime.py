@@ -23,12 +23,12 @@ from .runtime_xml import (
     DEFAULT_XML_MAX_BYTES,
     _Address,
     _Block,
-    _check_scratch_cap,
     _choose_channels,
+    _fit_scratch,
     _Reference,
     _render,
-    _reuse_scratch_chunks,
     _scratch_deadline,
+    _scratch_reservation_limit,
     _Step,
 )
 
@@ -66,6 +66,7 @@ def export_fused_reduction_xml(
     max_scratch_slots: int | None = None,
     scratch_timeout_ms: int | None = None,
     accumulate_in_output: bool = False,
+    max_scratch_bytes: int | None = None,
 ) -> str:
     """Emit a peer send paired with a receive or receive-reduce-copy.
 
@@ -74,6 +75,7 @@ def export_fused_reduction_xml(
     reduction can share the final output address. Each version keeps its waits.
     Scratch reuse can assign the same address to noninterfering versions.
     Exact mode proves the minimum extent under those dependency constraints.
+    A byte cap applies to the scratch reservation at the declared max_bytes.
     """
     validate_fused_reduction(trace, max_work_items=max_work_items)
     if type(accumulate_in_output) is not bool:
@@ -91,6 +93,9 @@ def export_fused_reduction_xml(
     _integer(max_bytes, "fused XML max_bytes", lanes + 1)
     if max_bytes >= 1 << 63:
         raise ValueError("fused XML max_bytes exceeds the signed 64-bit range")
+    limit, limit_detail = _scratch_reservation_limit(
+        max_scratch_slots, max_scratch_bytes, max_bytes, lanes
+    )
 
     used_edges = {
         (op.source.rank, op.target.rank) for step in trace.steps for op in step
@@ -149,11 +154,14 @@ def export_fused_reduction_xml(
         if slots[slot] != address:
             emit(_Block(slot.rank), "cpy", slot, address)
 
-    if reuse_scratch or exact_scratch:
-        steps, scratch = _reuse_scratch_chunks(
-            steps, ranks, limit=max_scratch_slots, deadline=deadline
-        )
-    _check_scratch_cap(scratch, max_scratch_slots)
+    steps, scratch = _fit_scratch(
+        steps,
+        scratch,
+        reuse=reuse_scratch or exact_scratch,
+        deadline=deadline,
+        limit=limit,
+        limit_detail=limit_detail,
+    )
 
     document = _render(
         steps,
