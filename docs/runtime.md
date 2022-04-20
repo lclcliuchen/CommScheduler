@@ -108,6 +108,21 @@ rank 1, and the exact layout proves that 18 suffice. In Python, pass
 distinguishes an `infeasible` cap from `timeout`, `model-limit`,
 `solver-unknown`, and a missing optional `dependency`.
 
+Use `--max-scratch-bytes` to budget each rank's legacy registration
+reservation at the exported message window. In the same example, 18
+scratch slots and 12 loop chunks at `--max-bytes 97` reserve 145 bytes on
+the busiest rank. A 144-byte cap rejects this window. Set both a slot and a
+byte cap to enforce both limits.
+
+```sh
+msccl export reduce-scatter.json --format msccl-xml --channels 2 \
+  --exact-scratch --max-bytes 97 --max-scratch-bytes 145 -o bounded-bytes.xml
+```
+
+`export-fused` supports the same option. Pass `max_scratch_bytes` on either
+Python XML exporter. The budget applies to the effective protocol window
+that appears in the XML.
+
 Run `python examples/fit_hierarchical_scratch_budget.py` to fit a two-host
 AllReduce into eight scratch slots per rank and check every output's value
 and contributors by CPU replay. The greedy layout peaks at nine slots.

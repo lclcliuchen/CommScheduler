@@ -1,6 +1,10 @@
+import json
 import unittest
 from importlib.util import find_spec
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from test_cli import command
 from test_fused_scratch import serial_fused_star
 
 from msccl import (
@@ -10,8 +14,10 @@ from msccl import (
     compile_plan,
     export_fused_reduction_xml,
     export_msccl_xml,
+    fused_reduction_document,
     read_msccl_xml,
 )
+from msccl.io import plan_document
 
 
 def _reservation(xml):
@@ -88,3 +94,53 @@ class ScratchByteBudgetTests(unittest.TestCase):
         self.assertEqual(
             export_msccl_xml(plan, max_scratch_bytes=0), export_msccl_xml(plan)
         )
+
+    @unittest.skipUnless(find_spec("z3"), "exact scratch allocation requires z3-solver")
+    def test_cli_applies_byte_budget_before_publishing_the_xml(self):
+        plan = compile_plan(
+            Topology.preset("line", 4, capacity=2), Request("reduce-scatter", 3)
+        )
+        document = json.dumps(plan_document(plan))
+        options = (
+            "export",
+            "-",
+            "--format",
+            "msccl-xml",
+            "--channels",
+            2,
+            "--exact-scratch",
+            "--max-bytes",
+            97,
+        )
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "bounded.xml"
+            result = command(
+                *options, "--max-scratch-bytes", 145, "-o", output, stdin=document
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved = output.read_text(encoding="utf-8")
+            self.assertEqual(max(_reservation(saved)), 145)
+            denied = command(
+                *options, "--max-scratch-bytes", 144, "-o", output, stdin=document
+            )
+            self.assertEqual(denied.returncode, 2)
+            self.assertIn("reservation limit of 144 bytes", denied.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), saved)
+
+        incompatible = command(
+            "export", "-", "--format", "csv", "--max-scratch-bytes", 145, stdin=document
+        )
+        self.assertEqual(incompatible.returncode, 2)
+        self.assertIn(
+            "--max-scratch-bytes requires msccl-xml format", incompatible.stderr
+        )
+
+    def test_fused_cli_checks_byte_budget_with_scratch_reuse(self):
+        trace = json.dumps(fused_reduction_document(serial_fused_star()))
+        options = ("export-fused", "-", "--reuse-scratch", "--max-bytes", 11)
+        allowed = command(*options, "--max-scratch-bytes", 22, stdin=trace)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertEqual(max(_reservation(allowed.stdout)), 22)
+        denied = command(*options, "--max-scratch-bytes", 21, stdin=trace)
+        self.assertEqual(denied.returncode, 2)
+        self.assertIn("reservation limit of 21 bytes", denied.stderr)

@@ -1013,6 +1013,7 @@ def _scratch_export_options(args):
             ("reuse_scratch", args.reuse_scratch or None),
             ("exact_scratch", args.exact_scratch or None),
             ("max_scratch_slots", args.max_scratch_slots),
+            ("max_scratch_bytes", args.max_scratch_bytes),
             ("scratch_timeout_ms", args.scratch_timeout_ms),
         )
         if value is not None
@@ -1039,6 +1040,8 @@ def _xml_content(plan, args):
 def _check_xml_options(args):
     if args.format == "msccl-xml":
         return
+    if args.max_scratch_bytes is not None:
+        raise ValueError("--max-scratch-bytes requires msccl-xml format")
     if args.exact_scratch or args.scratch_timeout_ms is not None:
         raise ValueError(
             "--exact-scratch and --scratch-timeout-ms require msccl-xml format"
@@ -1218,6 +1221,11 @@ def _scratch_arguments(parser):
         "--max-scratch-slots",
         type=int,
         help="upper bound on allocated scratch slots per rank",
+    )
+    parser.add_argument(
+        "--max-scratch-bytes",
+        type=int,
+        help="per-rank scratch reservation budget at the emitted XML message window",
     )
     parser.add_argument(
         "--exact-scratch",
