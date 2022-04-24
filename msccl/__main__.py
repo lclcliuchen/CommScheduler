@@ -706,6 +706,7 @@ def _export_portfolio_catalog(args):
         channels=args.channels,
         dtypes=tuple(args.dtype) if args.dtype is not None else None,
         max_work_items=args.max_work_items,
+        **_scratch_export_options(args),
     )
     output = Path(args.directory)
     output.mkdir()
@@ -1700,6 +1701,7 @@ def _parser():
     portfolio_catalog.add_argument(
         "--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS
     )
+    _scratch_arguments(portfolio_catalog)
     portfolio_catalog.set_defaults(handler=_export_portfolio_catalog)
 
     authored = subcommands.add_parser(

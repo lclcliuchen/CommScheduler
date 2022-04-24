@@ -8,14 +8,23 @@ from test_cli import command
 from test_fused_scratch import serial_fused_star
 
 from msccl import (
+    CatalogQuery,
+    LinkPerformance,
+    PerformanceProfile,
+    ReductionPerformance,
     Request,
     ScratchAllocationError,
     Topology,
     compile_plan,
+    cost_portfolio_document,
+    export_cost_portfolio_catalog,
     export_fused_reduction_xml,
     export_msccl_xml,
     fused_reduction_document,
+    load_runtime_catalog,
     read_msccl_xml,
+    simulate_runtime_message,
+    synthesize_cost_portfolio,
 )
 from msccl.io import plan_document
 
@@ -25,6 +34,27 @@ def _reservation(xml):
     return tuple(
         stats.max_bytes * slots // stats.chunks_per_loop
         for slots in stats.scratch_chunks
+    )
+
+
+def _two_size_allreduce():
+    topology = Topology.preset("line", 2)
+    profile = PerformanceProfile(
+        topology,
+        (
+            LinkPerformance(0, 1, 1, 1_000_000_000),
+            LinkPerformance(1, 0, 1, 1_000_000_000),
+        ),
+        reduction=ReductionPerformance(1, 1_000_000_000),
+    )
+    return synthesize_cost_portfolio(
+        Request("allreduce", 1),
+        profile,
+        message_bytes=(16, 32),
+        chunk_counts=(1,),
+        element_bytes=4,
+        max_rounds=2,
+        timeout_ms=2000,
     )
 
 
@@ -144,3 +174,50 @@ class ScratchByteBudgetTests(unittest.TestCase):
         denied = command(*options, "--max-scratch-bytes", 21, stdin=trace)
         self.assertEqual(denied.returncode, 2)
         self.assertIn("reservation limit of 21 bytes", denied.stderr)
+
+
+@unittest.skipUnless(find_spec("z3"), "sizing portfolio requires z3-solver")
+class PortfolioScratchByteBudgetTests(unittest.TestCase):
+    def test_catalog_requires_each_exact_size_to_fit_the_byte_cap(self):
+        portfolio = _two_size_allreduce()
+        manifest, files = export_cost_portfolio_catalog(
+            portfolio, exact_scratch=True, max_scratch_bytes=33
+        )
+        entries = {
+            (entry["min_bytes"], entry["max_bytes"]): _reservation(files[entry["xml"]])
+            for entry in manifest["entries"]
+        }
+        self.assertEqual(entries, {(16, 17): (17, 17), (32, 33): (33, 33)})
+        with self.assertRaisesRegex(
+            ScratchAllocationError, "entry at 32 bytes.*reservation limit of 32 bytes"
+        ) as error:
+            export_cost_portfolio_catalog(
+                portfolio, exact_scratch=True, max_scratch_bytes=32
+            )
+        self.assertEqual(error.exception.reason, "infeasible")
+
+    def test_catalog_cli_creates_no_assets_when_the_larger_size_cannot_fit(self):
+        document = json.dumps(cost_portfolio_document(_two_size_allreduce()))
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "catalog"
+            options = (
+                "export-portfolio-catalog",
+                "-",
+                output,
+                "--exact-scratch",
+                "--dtype",
+                "int32",
+            )
+            failed = command(*options, "--max-scratch-bytes", 32, stdin=document)
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn("entry at 32 bytes", failed.stderr)
+            self.assertFalse(output.exists())
+            allowed = command(*options, "--max-scratch-bytes", 33, stdin=document)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            catalog = load_runtime_catalog(output / "catalog.json")
+            query = CatalogQuery("allreduce", 2, 8, 4, dtype="int32")
+            replay = simulate_runtime_message(
+                catalog, query, (tuple(range(8)), (1,) * 8)
+            )
+            self.assertEqual(replay.values, (tuple(range(1, 9)),) * 2)
+            self.assertEqual(catalog.select(query).id, "message-32")

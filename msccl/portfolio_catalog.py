@@ -21,6 +21,7 @@ from .model import CustomRequest
 from .performance import DEFAULT_COST_WORK_ITEMS
 from .runtime_xml import export_msccl_xml
 from .scalars import DType, _element_bytes
+from .scratch import ScratchAllocationError
 
 
 def export_cost_portfolio_catalog(
@@ -29,12 +30,19 @@ def export_cost_portfolio_catalog(
     channels: int = 1,
     dtypes: tuple[DType | str, ...] | None = None,
     max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+    reuse_scratch: bool = False,
+    exact_scratch: bool = False,
+    max_scratch_slots: int | None = None,
+    max_scratch_bytes: int | None = None,
+    scratch_timeout_ms: int | None = None,
 ) -> tuple[dict, dict[str, bytes]]:
     """Return a local XML catalog manifest and its relative XML assets.
 
     Queries use the portfolio's declared element width. Each verified entry
     matches a single byte size. All points must have a proven, XML-capable plan.
     Datatype qualifiers must match the portfolio's element width.
+    Scratch limits apply to each rank and entry at that entry's XML window.
+    Exact scratch search uses a separate time budget for each emitted program.
     """
     validate_cost_portfolio(portfolio, max_work_items=max_work_items)
     dtypes = _catalog_dtypes(dtypes)
@@ -56,7 +64,26 @@ def export_cost_portfolio_catalog(
         identity = f"message-{message}"
         filename = f"{identity}.xml"
         custom = plan.request if isinstance(plan.request, CustomRequest) else None
-        xml = export_msccl_xml(plan, channels=channels, max_bytes=message + 1).encode()
+        try:
+            xml = export_msccl_xml(
+                plan,
+                channels=channels,
+                max_bytes=message + 1,
+                reuse_scratch=reuse_scratch,
+                exact_scratch=exact_scratch,
+                max_scratch_slots=max_scratch_slots,
+                max_scratch_bytes=max_scratch_bytes,
+                scratch_timeout_ms=scratch_timeout_ms,
+            ).encode()
+        except ScratchAllocationError as error:
+            raise ScratchAllocationError(
+                error.reason,
+                f"runtime catalog entry at {message} bytes failed. {error}",
+            ) from error
+        except ValueError as error:
+            raise ValueError(
+                f"runtime catalog entry at {message} bytes failed. {error}"
+            ) from error
         total += len(xml)
         if total > _MAX_ASSET_BYTES:
             raise ValueError("cost portfolio XML assets exceed the catalog byte limit")
