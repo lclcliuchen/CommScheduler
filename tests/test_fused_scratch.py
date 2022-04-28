@@ -1,5 +1,7 @@
 import json
+import sys
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as XML
 
 from test_cli import command
@@ -21,21 +23,38 @@ from msccl import (
 )
 
 
-def serial_fused_star():
+def serial_fused_star(lanes=1):
     ranks = 5
-    root_result = Slot(0, ranks - 1)
     reductions = tuple(
-        (ReceiveReduce(0, Slot(rank, 0), Slot(0, rank - 1), Slot(0, rank)),)
+        tuple(
+            ReceiveReduce(
+                lane,
+                Slot(rank, lane),
+                Slot(0, lanes * (rank - 1) + lane),
+                Slot(0, lanes * rank + lane),
+                wire_round=lane,
+            )
+            for lane in range(lanes)
+        )
         for rank in range(1, ranks)
     )
+    root_results = tuple(lanes * (ranks - 1) + lane for lane in range(lanes))
+    leaf_results = tuple(lanes + lane for lane in range(lanes))
     broadcast = tuple(
-        ReceiveCopy(0, root_result, Slot(rank, 1)) for rank in range(1, ranks)
+        ReceiveCopy(
+            lane,
+            Slot(0, root_results[lane]),
+            Slot(rank, leaf_results[lane]),
+            wire_round=lane,
+        )
+        for lane in range(lanes)
+        for rank in range(1, ranks)
     )
     return FusedReductionTrace(
         Topology.preset("complete", ranks),
-        Request("allreduce", 1),
+        Request("allreduce", lanes),
         (*reductions, broadcast),
-        ((root_result.index,), *((1,),) * (ranks - 1)),
+        (root_results,) + (leaf_results,) * (ranks - 1),
         tuple(RankGroup(rank, (rank,)) for rank in range(ranks)),
     )
 
@@ -93,6 +112,37 @@ class FusedScratchTests(unittest.TestCase):
             source_address = (step.get("srcbuf"), step.get("srcoff"))
             target_address = (step.get("dstbuf"), step.get("dstoff"))
             self.assertNotEqual(source_address, target_address)
+
+    def test_uniform_fused_lanes_exceed_integer_solver_model_without_optional_solver(
+        self,
+    ):
+        trace = serial_fused_star(lanes=160)
+        original = read_msccl_xml(export_fused_reduction_xml(trace))
+        self.assertEqual(original.stats.scratch_chunks, (480, 0, 0, 0, 0))
+        with patch.dict(sys.modules, {"z3": None}):
+            xml = export_fused_reduction_xml(
+                trace,
+                exact_scratch=True,
+                max_scratch_slots=162,
+                scratch_timeout_ms=3000,
+            )
+            with self.assertRaisesRegex(ScratchAllocationError, "proven bound of 162"):
+                export_fused_reduction_xml(
+                    trace, exact_scratch=True, max_scratch_slots=161
+                )
+        runtime = read_msccl_xml(xml)
+        self.assertEqual(runtime.stats.scratch_chunks, (162, 0, 0, 0, 0))
+        inputs = tuple(tuple(rank + lane for lane in range(160)) for rank in range(5))
+        checked = verify_runtime_replay(
+            expand_fused_reduction(trace),
+            runtime,
+            inputs,
+            dtype="int32",
+            max_work_items=4_000_000,
+        )
+        self.assertEqual(
+            checked.runtime.values, (tuple(10 + lane * 5 for lane in range(160)),) * 5
+        )
 
     def test_fused_cap_applies_to_default_storage_and_exact_proof(self):
         trace = serial_fused_star()

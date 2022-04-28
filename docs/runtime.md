@@ -88,10 +88,12 @@ Use `--exact-scratch` to prove the minimum scratch extent on each rank for the
 lowered instruction order. It can split the space from a retired batch among
 multiple live ranges while keeping each source and destination contiguous.
 The proof uses the existing local threadblock dependencies, including waits,
-and the same instruction counts. The optional `msccl-planner[exact]` extra is
-needed for bounds that require search. `--scratch-timeout-ms` sets one time
-budget across ranks. If an allocation cannot be proved within that budget,
-export reports the timeout and leaves the destination file untouched.
+and the same instruction counts. Equal-width lifetimes use a minimum chain
+cover and a matching set of mutually unordered ranges to verify its extent.
+The optional `msccl-planner[exact]` solver handles mixed-width cases that
+need search. `--scratch-timeout-ms` sets one time budget across ranks. If an
+allocation cannot be proved within that budget, export reports the timeout
+and leaves the destination file untouched.
 
 ```sh
 msccl topology line --ranks 4 --capacity 2 -o topology.json

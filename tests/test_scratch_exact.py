@@ -102,6 +102,48 @@ class ExactScratchBoundaryTests(unittest.TestCase):
                 export_msccl_xml(plan, **kwargs)
 
 
+class UniformScratchTests(unittest.TestCase):
+    def test_chain_cover_matches_exhaustive_offsets_for_four_lifetime_dags(self):
+        widths = (2, 2, 2, 2)
+        pairs = tuple(combinations(range(4), 2))
+        with patch.dict(sys.modules, {"z3": None}):
+            for edges in product((False, True), repeat=len(pairs)):
+                before = [set() for _ in widths]
+                for (source, target), selected in zip(pairs, edges, strict=True):
+                    if selected:
+                        before[target].add(source)
+                        before[target].update(before[source])
+                regions = _lifetimes(widths, before)
+                expected = next(
+                    size
+                    for size in range(2, 9)
+                    if _enumerate_placements(widths, before, size) is not None
+                )
+                with self.subTest(predecessors=before):
+                    self.assertEqual(
+                        _exact_offsets(regions, None, _exact_deadline(2000))[1],
+                        expected,
+                    )
+
+    def test_large_disjoint_groups_need_an_augmenting_path_each(self):
+        groups = 150
+        predecessors = tuple(
+            before
+            for index in range(0, 4 * groups, 4)
+            for before in (set(), set(), {index, index + 1}, {index})
+        )
+        regions = _lifetimes((2,) * (4 * groups), predecessors)
+        self.assertEqual(_greedy_offsets(regions)[1], 6 * groups)
+        with patch.dict(sys.modules, {"z3": None}):
+            _, extent = _exact_offsets(regions, 4 * groups, _exact_deadline(2000))
+            self.assertEqual(extent, 4 * groups)
+            with self.assertRaisesRegex(
+                ScratchAllocationError, "proven bound of 600"
+            ) as error:
+                _exact_offsets(regions, 4 * groups - 1, _exact_deadline(2000))
+            self.assertEqual(error.exception.reason, "infeasible")
+
+
 @unittest.skipUnless(find_spec("z3"), "exact scratch allocation requires z3-solver")
 class ExactScratchSolverTests(unittest.TestCase):
     def test_placement_matches_exhaustive_bound_for_weighted_partial_orders(self):

@@ -2,10 +2,13 @@
 
 """Allocate contiguous scratch ranges under a fixed happens-before graph."""
 
+from collections import deque
 from dataclasses import dataclass
 from itertools import combinations
 
 from .exact import _MAX_MODEL_TERMS, _budget_ms, _ExactUnproved, _search
+
+_MAX_CHAIN_PAIRS = 400_000
 
 
 class ScratchAllocationError(ValueError):
@@ -63,6 +66,84 @@ def _interference_graph(lifetimes, deadline):
             neighbors &= adjacency[member]
         lower = max(lower, width)
     return pairs, lower
+
+
+def _match_lifetimes(ordered, deadline):
+    """Find a maximum matching over the left and right copies of the poset."""
+    successors, predecessors = [None] * len(ordered), [None] * len(ordered)
+    for root in range(len(ordered)):
+        reached = {}
+        queue = deque((root,))
+        while queue:
+            _budget_ms(deadline)
+            left = queue.popleft()
+            for right in ordered[left]:
+                if right in reached:
+                    continue
+                reached[right] = left
+                matched = predecessors[right]
+                if matched is not None:
+                    queue.append(matched)
+                    continue
+                # Reverse the matching along this alternating path.
+                while right is not None:
+                    left = reached[right]
+                    displaced = successors[left]
+                    successors[left], predecessors[right] = right, left
+                    right = displaced
+                queue.clear()
+                break
+    return successors, predecessors
+
+
+def _matching_antichain(ordered, successors, predecessors, deadline):
+    # In a maximum matching, reachable left copies and unreachable right
+    # copies give the complement of a minimum vertex cover.
+    left_reached = {index for index, match in enumerate(successors) if match is None}
+    right_reached = set()
+    queue = deque(sorted(left_reached))
+    while queue:
+        _budget_ms(deadline)
+        left = queue.popleft()
+        for right in ordered[left]:
+            if right == successors[left] or right in right_reached:
+                continue
+            right_reached.add(right)
+            matched = predecessors[right]
+            if matched is None:
+                raise RuntimeError("scratch lifetime matching has an augmenting path")
+            if matched not in left_reached:
+                left_reached.add(matched)
+                queue.append(matched)
+    return left_reached - right_reached
+
+
+def _uniform_offsets(lifetimes, width, deadline):
+    ordered = []
+    for index, item in enumerate(lifetimes):
+        _budget_ms(deadline)
+        ordered.append(
+            tuple(
+                right
+                for right in range(index + 1, len(lifetimes))
+                if not item.accesses & ~lifetimes[right].before
+            )
+        )
+    successors, predecessors = _match_lifetimes(ordered, deadline)
+    antichain = _matching_antichain(ordered, successors, predecessors, deadline)
+    heads = [index for index, previous in enumerate(predecessors) if previous is None]
+    if len(antichain) != len(heads) or any(
+        not lifetimes[left].interferes(lifetimes[right])
+        for left, right in combinations(antichain, 2)
+    ):
+        raise RuntimeError("scratch chain count lacks a matching antichain certificate")
+
+    offsets = [-1] * len(lifetimes)
+    for chain, slot in enumerate(heads):
+        while slot is not None:
+            offsets[slot] = chain * width
+            slot = successors[slot]
+    return tuple(offsets), len(heads) * width
 
 
 class _ScratchEncoding:
@@ -163,7 +244,11 @@ def _solve_offsets(lifetimes, cap, deadline):
             f"scratch budget of {cap} is below the proven bound of {lower}",
         )
     size = len(lifetimes)
-    if size * (size - 1) // 2 + 3 * size > _MAX_MODEL_TERMS:
+    uniform = all(item.size == lower for item in lifetimes)
+    pairs = size * (size - 1) // 2
+    terms = pairs if uniform else pairs + 3 * size
+    limit = _MAX_CHAIN_PAIRS if uniform else _MAX_MODEL_TERMS
+    if terms > limit:
         raise ScratchAllocationError(
             "model-limit", "exact scratch allocation exceeds the model size limit"
         )
@@ -171,6 +256,15 @@ def _solve_offsets(lifetimes, cap, deadline):
     greedy = _greedy_offsets(lifetimes)
     if greedy[1] == lower:
         return greedy
+    if uniform:
+        offsets, extent = _uniform_offsets(lifetimes, lower, deadline)
+        if cap is not None and extent > cap:
+            raise ScratchAllocationError(
+                "infeasible",
+                f"scratch budget of {cap} is below the proven bound of {extent}",
+            )
+        _verify_placement(lifetimes, offsets, extent)
+        return offsets, extent
     upper = greedy[1] if cap is None else min(greedy[1], cap)
     pairs, lower = _interference_graph(lifetimes, deadline)
     if lower > upper:
