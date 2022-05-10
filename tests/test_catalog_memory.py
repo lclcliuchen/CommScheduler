@@ -4,8 +4,9 @@ from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
-from msccl.catalog import CatalogEntry, load_runtime_catalog
-from msccl.catalog_memory import entry_scratch
+from msccl import Request, Topology, compile_plan, export_msccl_xml
+from msccl.catalog import CatalogEntry, RuntimeCatalog, load_runtime_catalog
+from msccl.catalog_memory import catalog_scratch, entry_scratch
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
@@ -54,3 +55,49 @@ class EntryScratchTests(unittest.TestCase):
     def test_entry_requires_a_validated_program(self):
         with self.assertRaisesRegex(TypeError, "catalog entry"):
             entry_scratch({"maxBytes": 32})
+
+
+class CatalogScratchTests(unittest.TestCase):
+    def test_registers_every_priority_but_counts_shared_memory_once(self):
+        catalog = load_runtime_catalog(_EXAMPLE / "catalog.json")
+        (report,) = catalog_scratch(catalog)
+        self.assertEqual(report.ranks, 2)
+        self.assertEqual(report.peak_rank_bytes, 128)
+        self.assertEqual(report.total_reserved_bytes, 192)
+        self.assertEqual(tuple(r.rank for r in report.by_rank), (0, 1))
+        self.assertEqual(report.by_rank[0].peak_entries, ("basic",))
+        self.assertEqual(report.by_rank[1].peak_entries, ("wide",))
+
+    def test_tied_high_water_entries_have_stable_priority_order(self):
+        first = _two_chunks("a", 17, (3, 5), priority=1)
+        second = _two_chunks("b", 17, (3, 1), priority=2)
+        one = catalog_scratch(RuntimeCatalog((first, second)))
+        two = catalog_scratch(RuntimeCatalog((second, first)))
+        self.assertEqual(one, two)
+        self.assertEqual(one[0].by_rank[0].peak_entries, ("b", "a"))
+        self.assertEqual(one[0].by_rank[1].peak_entries, ("a",))
+        self.assertEqual(one[0].total_reserved_bytes, 67)
+
+    def test_different_communicator_sizes_remain_independent(self):
+        plan = compile_plan(Topology.preset("complete", 3), Request("allgather", 1))
+        data = export_msccl_xml(plan, max_bytes=16).encode()
+        other = CatalogEntry("three", "three.xml", sha256(data).hexdigest(), data)
+        two = _two_chunks("two", 17)
+        catalog = RuntimeCatalog((other, two))
+        reports = catalog_scratch(catalog)
+        self.assertEqual([r.ranks for r in reports], [2, 3])
+        self.assertEqual(catalog_scratch(catalog, ranks=2), (reports[0],))
+        self.assertEqual(catalog_scratch(catalog, ranks=3), (reports[1],))
+        self.assertEqual(reports[1].total_reserved_bytes, 0)
+        self.assertEqual(reports[1].by_rank[1].peak_entries, ("three",))
+        with self.assertRaisesRegex(ValueError, "no programs"):
+            catalog_scratch(catalog, ranks=4)
+
+    def test_empty_catalog_and_invalid_filters(self):
+        catalog = RuntimeCatalog(())
+        self.assertEqual(catalog_scratch(catalog), ())
+        with self.assertRaisesRegex(TypeError, "RuntimeCatalog"):
+            catalog_scratch([])
+        for invalid in (True, 0, 2.0, -3):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                catalog_scratch(catalog, ranks=invalid)

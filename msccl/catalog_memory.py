@@ -4,7 +4,8 @@
 
 from dataclasses import dataclass
 
-from .catalog import CatalogEntry
+from .catalog import CatalogEntry, RuntimeCatalog
+from .model import _integer
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,3 +56,64 @@ def entry_scratch(entry: CatalogEntry) -> EntryScratch:
         slots=stats.scratch_chunks,
         reserved_bytes=tuple(reserved),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class RankScratch:
+    """Maximum registration and every program attaining it for one rank."""
+
+    rank: int
+    reserved_bytes: int
+    peak_entries: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CommunicatorScratch:
+    """All candidate programs for one communicator size."""
+
+    ranks: int
+    entries: tuple[EntryScratch, ...]
+    by_rank: tuple[RankScratch, ...]
+
+    @property
+    def peak_rank_bytes(self) -> int:
+        return max(item.reserved_bytes for item in self.by_rank)
+
+    @property
+    def total_reserved_bytes(self) -> int:
+        """Sum over ranks, assuming one instance of this communicator."""
+        return sum(item.reserved_bytes for item in self.by_rank)
+
+
+def _communicator(ranks, entries):
+    ordered = tuple(entries)
+    summaries = []
+    for rank in range(ranks):
+        maximum = max(item.reserved_bytes[rank] for item in ordered)
+        leaders = tuple(
+            item.id for item in ordered if item.reserved_bytes[rank] == maximum
+        )
+        summaries.append(RankScratch(rank, maximum, leaders))
+    return CommunicatorScratch(ranks, ordered, tuple(summaries))
+
+
+def catalog_scratch(
+    catalog: RuntimeCatalog, *, ranks: int | None = None
+) -> tuple[CommunicatorScratch, ...]:
+    """Group all registered programs by communicator size in ascending order.
+
+    Registration precedes per-call selection. Even a lower-priority program
+    that never wins a particular query can determine a rank's allocation.
+    """
+    if not isinstance(catalog, RuntimeCatalog):
+        raise TypeError("scratch inspection requires a RuntimeCatalog")
+    if ranks is not None:
+        _integer(ranks, "communicator size", 1)
+    groups: dict[int, list[EntryScratch]] = {}
+    for entry in catalog.entries:
+        size = entry.program.stats.ranks
+        if ranks is None or ranks == size:
+            groups.setdefault(size, []).append(entry_scratch(entry))
+    if ranks is not None and not groups:
+        raise ValueError(f"catalog has no programs for {ranks} ranks")
+    return tuple(_communicator(size, groups[size]) for size in sorted(groups))
