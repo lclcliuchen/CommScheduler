@@ -101,3 +101,48 @@ class CatalogScratchTests(unittest.TestCase):
         for invalid in (True, 0, 2.0, -3):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 catalog_scratch(catalog, ranks=invalid)
+
+
+class ScratchLimitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = load_runtime_catalog(_EXAMPLE / "catalog.json")
+
+    def test_inclusive_cap_and_shortfall_for_every_rank(self):
+        for cap, deficits in ((128, (0, 0)), (127, (1, 0)), (0, (128, 64))):
+            with self.subTest(cap=cap):
+                (report,) = catalog_scratch(self.catalog, max_scratch_bytes=cap)
+                self.assertEqual(report.fits, not any(deficits))
+                self.assertEqual(
+                    tuple(r.excess_bytes for r in report.by_rank), deficits
+                )
+
+    def test_effective_limit_is_the_stricter_rank_or_shared_cap(self):
+        limits = {0: 256, 1: 60}
+        (report,) = catalog_scratch(
+            self.catalog, ranks=2, max_scratch_bytes=100, rank_limits=limits
+        )
+        limits.clear()
+        self.assertEqual(tuple(r.limit_bytes for r in report.by_rank), (100, 60))
+        self.assertEqual(tuple(r.excess_bytes for r in report.by_rank), (28, 4))
+        self.assertFalse(report.fits)
+
+    def test_unlisted_rank_remains_unconstrained_without_a_shared_cap(self):
+        (report,) = catalog_scratch(self.catalog, ranks=2, rank_limits={1: 64})
+        self.assertTrue(report.fits)
+        self.assertIsNone(report.by_rank[0].limit_bytes)
+        self.assertEqual(report.by_rank[0].excess_bytes, 0)
+
+    def test_missing_size_unknown_rank_and_unsafe_limit_are_errors(self):
+        with self.assertRaisesRegex(ValueError, "explicit"):
+            catalog_scratch(self.catalog, rank_limits={0: 0})
+        with self.assertRaisesRegex(TypeError, "mapping"):
+            catalog_scratch(self.catalog, ranks=2, rank_limits=[128, 64])
+        for key in (-1, "1", True, 2):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                catalog_scratch(self.catalog, ranks=2, rank_limits={key: 32})
+        for bad in (False, -1, 1 << 64, 1.0, "2"):
+            with self.subTest(cap=bad), self.assertRaises(ValueError):
+                catalog_scratch(self.catalog, max_scratch_bytes=bad)
+            with self.subTest(per_rank=bad), self.assertRaises(ValueError):
+                catalog_scratch(self.catalog, ranks=2, rank_limits={0: bad})
