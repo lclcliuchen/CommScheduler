@@ -5,7 +5,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .catalog import CatalogEntry, RuntimeCatalog
+from .catalog import CatalogEntry, CatalogQuery, RuntimeCatalog
 from .model import _integer
 
 
@@ -165,3 +165,30 @@ def catalog_scratch(
         _communicator(size, groups[size], max_scratch_bytes, limits)
         for size in sorted(groups)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class CallScratch:
+    """One dispatch decision and the temporary storage used during its call."""
+
+    entry: EntryScratch
+    message_bytes: int
+    required_bytes: tuple[int, ...]
+
+
+def call_scratch(catalog: RuntimeCatalog, query: CatalogQuery) -> CallScratch | None:
+    """Price one matching invocation using the catalog's existing dispatch policy.
+
+    An unmatched query has no XML scratch estimate. A successful selection
+    with all-zero requirements is reported explicitly.
+    """
+    if not isinstance(catalog, RuntimeCatalog):
+        raise TypeError("call scratch inspection requires a RuntimeCatalog")
+    selected = catalog.select(query)
+    if selected is None:
+        return None
+    entry = entry_scratch(selected)
+    # Selection enforces complete loop chunks after collective expansion.
+    chunk_bytes = query.message_bytes // entry.chunks_per_loop
+    required = tuple(count * chunk_bytes for count in entry.slots)
+    return CallScratch(entry, query.message_bytes, required)

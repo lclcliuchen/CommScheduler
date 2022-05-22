@@ -5,8 +5,13 @@ from pathlib import Path
 from xml.etree import ElementTree as XML
 
 from msccl import Request, Topology, compile_plan, export_msccl_xml
-from msccl.catalog import CatalogEntry, RuntimeCatalog, load_runtime_catalog
-from msccl.catalog_memory import catalog_scratch, entry_scratch
+from msccl.catalog import (
+    CatalogEntry,
+    CatalogQuery,
+    RuntimeCatalog,
+    load_runtime_catalog,
+)
+from msccl.catalog_memory import call_scratch, catalog_scratch, entry_scratch
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
@@ -146,3 +151,57 @@ class ScratchLimitTests(unittest.TestCase):
                 catalog_scratch(self.catalog, max_scratch_bytes=bad)
             with self.subTest(per_rank=bad), self.assertRaises(ValueError):
                 catalog_scratch(self.catalog, ranks=2, rank_limits={0: bad})
+
+
+class DispatchScratchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = load_runtime_catalog(_EXAMPLE / "catalog.json")
+
+    def test_priority_and_chunk_alignment_use_the_selected_program(self):
+        for count, entry, sizes in (
+            (4, "basic", (16, 0)),
+            (8, "wide", (16, 16)),
+            (9, "basic", (36, 0)),
+        ):
+            with self.subTest(count=count):
+                query = CatalogQuery("allreduce", 2, count, 4)
+                call = call_scratch(self.catalog, query)
+                self.assertEqual(call.entry.id, entry)
+                self.assertEqual(call.message_bytes, count * 4)
+                self.assertEqual(call.required_bytes, sizes)
+                for needed, limit in zip(sizes, call.entry.reserved_bytes, strict=True):
+                    self.assertLessEqual(needed, limit)
+        self.assertIsNone(
+            call_scratch(self.catalog, CatalogQuery("allreduce", 2, 16, 4))
+        )
+
+    def test_no_match_differs_from_an_explicit_zero_scratch_call(self):
+        plan = compile_plan(Topology.preset("line", 3), Request("allgather", 1))
+        raw = export_msccl_xml(plan, max_bytes=16).encode()
+        catalog = RuntimeCatalog(
+            (CatalogEntry("gather", "gather.xml", sha256(raw).hexdigest(), raw),)
+        )
+        result = call_scratch(catalog, CatalogQuery("allgather", 3, 1, 4))
+        self.assertEqual(result.message_bytes, 12)
+        self.assertEqual(result.required_bytes, (0, 0, 0))
+        self.assertIsNone(call_scratch(catalog, CatalogQuery("allgather", 3, 2, 4)))
+        self.assertIsNone(call_scratch(catalog, CatalogQuery("allreduce", 3, 1, 4)))
+
+    def test_call_reuses_dtype_protocol_and_query_checks(self):
+        entry = _two_chunks("ints", 64, dtypes=("int32",))
+        catalog = RuntimeCatalog((entry,))
+        query = CatalogQuery("allreduce", 2, 4, 4, dtype="int32")
+        self.assertEqual(call_scratch(catalog, query).required_bytes, (8, 8))
+        for settings in (
+            {"dtype": "float32"},
+            {"dtype": "int32", "protocol": "LL"},
+            {},
+        ):
+            self.assertIsNone(
+                call_scratch(catalog, CatalogQuery("allreduce", 2, 4, 4, **settings))
+            )
+        with self.assertRaisesRegex(TypeError, "RuntimeCatalog"):
+            call_scratch((entry,), query)
+        with self.assertRaisesRegex(ValueError, "CatalogQuery"):
+            call_scratch(catalog, {})
