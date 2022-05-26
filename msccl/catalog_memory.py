@@ -3,10 +3,12 @@
 """Inspect native scratch reservations for verified runtime catalogs."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from .catalog import CatalogEntry, CatalogQuery, RuntimeCatalog
 from .model import _integer
+
+SCRATCH_FORMAT = "msccl.catalog-scratch/v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,3 +194,48 @@ def call_scratch(catalog: RuntimeCatalog, query: CatalogQuery) -> CallScratch | 
     chunk_bytes = query.message_bytes // entry.chunks_per_loop
     required = tuple(count * chunk_bytes for count in entry.slots)
     return CallScratch(entry, query.message_bytes, required)
+
+
+def scratch_document(
+    catalog: RuntimeCatalog,
+    *,
+    ranks: int | None = None,
+    max_scratch_bytes: int | None = None,
+    rank_limits: Mapping[int, int] | None = None,
+) -> dict:
+    """Summarize verified XML identities, reservations and effective byte caps."""
+    groups = catalog_scratch(
+        catalog,
+        ranks=ranks,
+        max_scratch_bytes=max_scratch_bytes,
+        rank_limits=rank_limits,
+    )
+    return {
+        "format": SCRATCH_FORMAT,
+        "fits": all(group.fits for group in groups),
+        "communicators": [
+            {
+                "ranks": group.ranks,
+                "fits": group.fits,
+                "peak_rank_bytes": group.peak_rank_bytes,
+                "total_reserved_bytes": group.total_reserved_bytes,
+                "entries": [
+                    {
+                        **asdict(entry),
+                        "slots": list(entry.slots),
+                        "reserved_bytes": list(entry.reserved_bytes),
+                    }
+                    for entry in group.entries
+                ],
+                "by_rank": [
+                    {
+                        **asdict(row),
+                        "peak_entries": list(row.peak_entries),
+                        "excess_bytes": row.excess_bytes,
+                    }
+                    for row in group.by_rank
+                ],
+            }
+            for group in groups
+        ],
+    }

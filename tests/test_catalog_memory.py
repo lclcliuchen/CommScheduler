@@ -1,3 +1,4 @@
+import json
 import unittest
 from dataclasses import FrozenInstanceError
 from hashlib import sha256
@@ -11,7 +12,12 @@ from msccl.catalog import (
     RuntimeCatalog,
     load_runtime_catalog,
 )
-from msccl.catalog_memory import call_scratch, catalog_scratch, entry_scratch
+from msccl.catalog_memory import (
+    call_scratch,
+    catalog_scratch,
+    entry_scratch,
+    scratch_document,
+)
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
@@ -205,3 +211,34 @@ class DispatchScratchTests(unittest.TestCase):
             call_scratch((entry,), query)
         with self.assertRaisesRegex(ValueError, "CatalogQuery"):
             call_scratch(catalog, {})
+
+
+class ScratchDocumentTests(unittest.TestCase):
+    def test_json_round_trip_retains_rank_order_and_entry_identity(self):
+        catalog = load_runtime_catalog(_EXAMPLE / "catalog.json")
+        report = scratch_document(catalog, ranks=2, max_scratch_bytes=65)
+        self.assertEqual(json.loads(json.dumps(report, allow_nan=False)), report)
+        self.assertEqual(report["format"], "msccl.catalog-scratch/v1")
+        self.assertFalse(report["fits"])
+        (group,) = report["communicators"]
+        self.assertEqual(group["total_reserved_bytes"], 192)
+        self.assertEqual(group["peak_rank_bytes"], 128)
+        self.assertFalse(group["fits"])
+        self.assertEqual(group["entries"][1]["sha256"], catalog.entries[1].sha256)
+        self.assertEqual(
+            group["by_rank"][0],
+            {
+                "rank": 0,
+                "reserved_bytes": 128,
+                "limit_bytes": 65,
+                "excess_bytes": 63,
+                "peak_entries": ["basic"],
+            },
+        )
+        group["entries"][1]["slots"].clear()
+        self.assertEqual(entry_scratch(catalog.entries[1]).slots, (1, 0))
+
+    def test_empty_registration_is_explicit(self):
+        report = scratch_document(RuntimeCatalog(()))
+        self.assertTrue(report["fits"])
+        self.assertEqual(report["communicators"], [])
