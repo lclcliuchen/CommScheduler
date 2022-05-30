@@ -2,6 +2,9 @@
 
 """Read named fabric layouts and persist their resolved rank mappings."""
 
+from hashlib import sha256
+from pathlib import Path
+
 from .fabric_topology import (
     ComposedFabric,
     FabricCapacityGroup,
@@ -11,11 +14,22 @@ from .fabric_topology import (
     compose_fabric,
 )
 from .hierarchy import HIERARCHY_FORMAT, _partition, read_hierarchy
-from .io import _array, _record, read_topology, topology_document
+from .io import (
+    _array,
+    _decode_unique_json,
+    _local_asset_parts,
+    _read_local_file,
+    _record,
+    read_topology,
+    topology_document,
+)
 from .model import _integer
+from .topology_import import parse_nvidia_smi_topology
 
 FABRIC_LAYOUT_FORMAT = "msccl.fabric-layout/v2"
 COMPOSED_FABRIC_FORMAT = "msccl.composed-fabric/v2"
+_MAX_LAYOUT_BYTES = 32 * 1024 * 1024
+_MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 
 
 def _location(value):
@@ -25,8 +39,48 @@ def _location(value):
     return RankLocation(*endpoints)
 
 
-def _host(value):
-    entry = _record(value, "fabric host", ("name", "topology", "devices", "leader"))
+def _capture(value, directory):
+    entry = _record(value, "fabric capture reference", ("path",), ("sha256",))
+    if directory is None:
+        raise ValueError("fabric capture paths require a capture directory")
+    file = directory.joinpath(
+        *_local_asset_parts(entry["path"], ".txt", "fabric capture path")
+    ).resolve()
+    if not file.is_relative_to(directory):
+        raise ValueError("fabric capture must resolve within the layout directory")
+    data = _read_local_file(file, _MAX_CAPTURE_BYTES, "topology capture")
+    if "sha256" in entry:
+        expected = entry["sha256"]
+        if (
+            not isinstance(expected, str)
+            or len(expected) != 64
+            or any(digit not in "0123456789abcdef" for digit in expected)
+        ):
+            raise ValueError(
+                "fabric capture sha256 must be a lowercase hexadecimal digest"
+            )
+        if sha256(data).hexdigest() != expected:
+            raise ValueError(f"fabric capture checksum differs for {entry['path']!r}")
+    return parse_nvidia_smi_topology(data.decode("utf-8"))
+
+
+def _host(value, directory):
+    entry = _record(
+        value, "fabric host", ("name", "leader"), ("topology", "devices", "capture")
+    )
+    if "capture" in entry:
+        if "topology" in entry or "devices" in entry:
+            raise ValueError(
+                "a fabric capture supplies both local topology and device labels"
+            )
+        imported = _capture(entry["capture"], directory)
+        return FabricHost(
+            entry["name"], imported.topology, imported.gpu_labels, entry["leader"]
+        )
+    if "topology" not in entry or "devices" not in entry:
+        raise ValueError(
+            "a fabric host needs a topology and device labels, or a capture reference"
+        )
     return FabricHost(
         entry["name"],
         read_topology(entry["topology"]),
@@ -56,21 +110,33 @@ def _group(value):
     return FabricCapacityGroup(entry["name"], entry["capacity"], tuple(edges))
 
 
-def read_fabric_layout(value) -> ComposedFabric:
+def read_fabric_layout(value, *, capture_directory=None) -> ComposedFabric:
     """Resolve a decoded fabric layout to a flat graph and rank mapping."""
     document = _record(
         value, "fabric layout", ("format", "hosts"), ("links", "capacity_groups")
     )
     if document["format"] != FABRIC_LAYOUT_FORMAT:
         raise ValueError(f"expected fabric layout format {FABRIC_LAYOUT_FORMAT}")
+    directory = (
+        Path(capture_directory).resolve() if capture_directory is not None else None
+    )
     return compose_fabric(
-        map(_host, _array(document["hosts"], "fabric hosts")),
+        (_host(host, directory) for host in _array(document["hosts"], "fabric hosts")),
         map(_link, _array(document.get("links", []), "fabric links")),
         map(
             _group,
             _array(document.get("capacity_groups", []), "fabric capacity groups"),
         ),
     )
+
+
+def load_fabric_layout(path) -> ComposedFabric:
+    """Read a layout and resolve its local capture paths beside the manifest."""
+    file = Path(path).resolve()
+    document = _decode_unique_json(
+        _read_local_file(file, _MAX_LAYOUT_BYTES, "fabric layout"), "fabric layout"
+    )
+    return read_fabric_layout(document, capture_directory=file.parent)
 
 
 def composed_fabric_document(fabric: ComposedFabric) -> dict:
