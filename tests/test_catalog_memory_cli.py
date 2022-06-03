@@ -1,0 +1,90 @@
+import json
+import shutil
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from msccl.__main__ import main
+from msccl.catalog import load_runtime_catalog
+from msccl.catalog_memory import scratch_document
+
+_SOURCE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
+
+
+class CatalogMemoryCommandTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.assets = Path(temp.name) / "input"
+        shutil.copytree(_SOURCE, self.assets)
+        self.path = self.assets / "catalog.json"
+
+    def invoke(self, *args):
+        output, error = StringIO(), StringIO()
+        before = {f.name: f.read_bytes() for f in self.assets.iterdir() if f.is_file()}
+        with redirect_stdout(output), redirect_stderr(error):
+            status = 0
+            try:
+                main(["catalog-memory", str(self.path), *args])
+            except SystemExit as stopped:
+                status = stopped.code
+        after = {f.name: f.read_bytes() for f in self.assets.iterdir() if f.is_file()}
+        self.assertEqual(before, after)
+        return status, output.getvalue(), error.getvalue()
+
+    def test_json_default_and_budget_success(self):
+        for options in ([], ["--max-scratch-bytes", "128"]):
+            status, output, error = self.invoke(*options)
+            self.assertEqual((status, error), (0, ""))
+            report = json.loads(output)
+            self.assertTrue(report["fits"])
+            self.assertEqual(report["communicators"][0]["peak_rank_bytes"], 128)
+
+    def test_full_report_printed_on_budget_failure(self):
+        status, output, error = self.invoke(
+            "--ranks",
+            "2",
+            "--max-scratch-bytes",
+            "110",
+            "--rank-limit",
+            "0",
+            "101",
+            "--rank-limit",
+            "1",
+            "53",
+        )
+        self.assertEqual((status, error), (1, ""))
+        expected = scratch_document(
+            load_runtime_catalog(self.path),
+            ranks=2,
+            max_scratch_bytes=110,
+            rank_limits={0: 101, 1: 53},
+        )
+        self.assertEqual(json.loads(output), expected)
+        rows = expected["communicators"][0]["by_rank"]
+        self.assertEqual([row["excess_bytes"] for row in rows], [27, 11])
+
+    def test_reject_invalid_arguments_without_partial_json(self):
+        for args, message in [
+            (["--ranks", "4"], "no programs"),
+            (["--max-scratch-bytes", "-1"], "unsigned"),
+            (["--rank-limit", "0", "60"], "explicit"),
+            (
+                ["--ranks", "2", "--rank-limit", "0", "64", "--rank-limit", "0", "96"],
+                "duplicate",
+            ),
+            (["--ranks", "2", "--rank-limit", "2", "64"], "outside"),
+        ]:
+            with self.subTest(args=args):
+                status, output, error = self.invoke(*args)
+                self.assertEqual((status, output), (2, ""))
+                self.assertIn(message, error)
+
+    def test_all_catalog_assets_are_checked_before_filtering(self):
+        with (self.assets / "basic.xml").open("ab") as target:
+            target.write(b"\n")
+        status, output, error = self.invoke("--ranks", "3")
+        self.assertEqual((status, output), (2, ""))
+        self.assertIn("digest mismatch", error)
