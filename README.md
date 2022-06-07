@@ -36,6 +36,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 | Fused trace | Use `plan-fused` for a receive-and-reduce trace with its dependency and wire rounds. Use `check-fused` to verify the trace and `export-fused` to lower it. [Multi-host guide](docs/distributed.md) |
 | Repeated pattern or workload witness | Use `solve-pipeline` or `plan-workload` to preserve route choices and operation placements for verification. [Workload guide](docs/workloads.md) |
 | Runtime XML, padded bundle, or exact-size catalog | Use `export`, `export-padded`, or `export-portfolio-catalog`. [Export guide](docs/runtime.md) · [Replay guide](docs/replay.md) |
+| Scratch reservations for a runtime catalog | Use `catalog-memory` to check shared or rank-specific limits before registration. [Memory guide](docs/memory.md) |
 
 ## Topology, rank placement, and repair
 
