@@ -17,6 +17,7 @@ from msccl.fabric_topology import (
     FabricLink,
     RankLocation,
     compose_fabric,
+    replicate_fabric,
 )
 
 
@@ -129,3 +130,59 @@ class FabricCompositionTests(unittest.TestCase):
             FabricHost("host", topology, ("GPU0", "GPU1"), "GPU9")
         with self.assertRaisesRegex(ValueError, "connect different hosts"):
             FabricLink(RankLocation("a", "GPU0"), RankLocation("a", "GPU1"))
+
+
+class ReplicatedFabricTests(unittest.TestCase):
+    def test_binds_host_local_links_and_caps_each_shared_port(self):
+        local = Topology(
+            2,
+            (Link(0, 1, 2, 3), Link(1, 0, 3, 2)),
+            (CapacityGroup("local-switch", 1, ((0, 1), (1, 0))),),
+        )
+        fabric = replicate_fabric(
+            local,
+            ("second", "first"),
+            remote_capacity=3,
+            remote_cost=7,
+            ingress_capacity=2,
+            egress_capacity=1,
+            leader=1,
+            devices=("GPU2", "GPU0"),
+        )
+        self.assertEqual(fabric.groups, (RankGroup(1, (0, 1)), RankGroup(3, (2, 3))))
+        self.assertEqual(fabric.locations[2], RankLocation("first", "GPU2"))
+        edges = {
+            (link.source, link.target): (link.capacity, link.cost)
+            for link in fabric.topology.links
+        }
+        self.assertEqual(len(edges), 12)
+        for source in range(4):
+            for target in range(4):
+                if source != target and source // 2 != target // 2:
+                    self.assertEqual(edges[source, target], (3, 7))
+        self.assertEqual(edges[0, 1], (2, 3))
+        self.assertEqual(edges[3, 2], (3, 2))
+        groups = {group.name: group for group in fabric.topology.capacity_groups}
+        self.assertEqual(
+            groups["first/local-switch"],
+            CapacityGroup("first/local-switch", 1, ((2, 3), (3, 2))),
+        )
+        self.assertEqual(
+            groups["fabric-ingress:first"].links, ((0, 2), (0, 3), (1, 2), (1, 3))
+        )
+        self.assertEqual(
+            groups["fabric-egress:first"].links, ((2, 0), (2, 1), (3, 0), (3, 1))
+        )
+        self.assertEqual(groups["fabric-ingress:first"].capacity, 2)
+        self.assertEqual(groups["fabric-egress:first"].capacity, 1)
+
+    def test_single_host_keeps_local_graph_and_budget_counts_replication(self):
+        source = Topology.preset("line", 2)
+        fabric = replicate_fabric(
+            source, ("only",), ingress_capacity=1, egress_capacity=1
+        )
+        self.assertEqual(fabric.topology, source)
+        with self.assertRaisesRegex(ValueError, "replication exceeds its work budget"):
+            replicate_fabric(source, ("a", "b"), max_work_items=1)
+        with self.assertRaisesRegex(ValueError, "repeats a host name"):
+            replicate_fabric(source, ("a", "a"))

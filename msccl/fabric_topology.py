@@ -2,12 +2,16 @@
 
 """Compose named host devices, directed fabric links, and capacity groups."""
 
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import permutations
 from urllib.parse import quote
 
 from .hierarchy import RankGroup
 from .model import CapacityGroup, Link, Topology, _integer
+
+DEFAULT_FABRIC_REPLICATION_WORK_ITEMS = 100_000
 
 
 def _label(value, description):
@@ -190,3 +194,86 @@ def compose_fabric(
         )
     topology = Topology(len(locations), tuple(edges), tuple(limits))
     return ComposedFabric(topology, tuple(groups), tuple(locations))
+
+
+def replicate_fabric(
+    local: Topology,
+    host_names: Iterable[str],
+    *,
+    remote_capacity: int = 1,
+    remote_cost: int = 1,
+    ingress_capacity: int | None = None,
+    egress_capacity: int | None = None,
+    leader: int = 0,
+    devices: tuple[str, ...] | None = None,
+    max_work_items: int = DEFAULT_FABRIC_REPLICATION_WORK_ITEMS,
+) -> ComposedFabric:
+    """Replicate one local graph and optionally bound each host's fabric ports.
+
+    Every device on one host gets a directed link to every device on another.
+    An ingress or egress cap limits their shared transfers per host and round.
+    """
+    if not isinstance(local, Topology):
+        raise TypeError("fabric replication requires a local Topology")
+    if isinstance(host_names, str):
+        raise TypeError("fabric host names must be a sequence")
+    names = tuple(host_names)
+    if not names:
+        raise ValueError("fabric replication requires at least one host name")
+    for name in names:
+        _label(name, "host name")
+    if len(names) != len(set(names)):
+        raise ValueError("fabric replication repeats a host name")
+    _integer(leader, "local fabric leader", 0)
+    if leader >= local.ranks:
+        raise ValueError("local fabric leader is outside the topology")
+    _integer(remote_capacity, "remote link capacity", 1)
+    _integer(remote_cost, "remote link cost", 1)
+    _integer(max_work_items, "fabric replication work budget", 1)
+    ports = {
+        direction: capacity
+        for direction, capacity in (
+            ("ingress", ingress_capacity),
+            ("egress", egress_capacity),
+        )
+        if capacity is not None
+    }
+    for direction, capacity in ports.items():
+        _integer(capacity, f"fabric {direction} capacity", 1)
+    local_items = (
+        local.ranks
+        + len(local.links)
+        + sum(1 + len(group.links) for group in local.capacity_groups)
+    )
+    remote_links = len(names) * (len(names) - 1) * local.ranks**2
+    if local_items * len(names) + remote_links * (len(ports) + 1) > max_work_items:
+        raise ValueError("fabric replication exceeds its work budget")
+
+    if isinstance(devices, str):
+        raise TypeError("fabric devices must be a sequence of labels")
+    labels = tuple(map(str, range(local.ranks))) if devices is None else tuple(devices)
+    if len(labels) != local.ranks:
+        raise ValueError("fabric replication needs one device label per local rank")
+    hosts = tuple(FabricHost(name, local, labels, labels[leader]) for name in names)
+    location_rows = tuple(
+        tuple(RankLocation(name, label) for label in labels) for name in names
+    )
+    links = tuple(
+        FabricLink(source, target, remote_capacity, remote_cost)
+        for source_row, target_row in permutations(location_rows, 2)
+        for source in source_row
+        for target in target_row
+    )
+    limits = []
+    for direction, limit in ports.items():
+        per_host = defaultdict(list)
+        for link in links:
+            gateway = link.target if direction == "ingress" else link.source
+            per_host[gateway.host].append((link.source, link.target))
+        limits.extend(
+            FabricCapacityGroup(
+                f"fabric-{direction}:{quote(host, safe='')}", limit, tuple(edges)
+            )
+            for host, edges in per_host.items()
+        )
+    return compose_fabric(hosts, links, limits)
