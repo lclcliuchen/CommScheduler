@@ -1,7 +1,10 @@
 import json
 import unittest
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from test_cli import command
 from test_fabric_topology import _heterogeneous_fabric
 
 from msccl.fabric_io import (
@@ -113,3 +116,49 @@ class FabricDocumentsTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, pattern),
             ):
                 read_fabric_layout(mutated)
+
+    def test_cli_exports_the_fabric_and_compatible_planner_inputs(self):
+        layout = json.dumps(named_layout_document())
+        bundle = command("compose-fabric", "-", stdin=layout)
+        self.assertEqual(bundle.returncode, 0, bundle.stderr)
+        expected = read_composed_fabric(json.loads(bundle.stdout))
+        self.assertEqual(expected, read_fabric_layout(named_layout_document()))
+        rank_map = command("compose-fabric", "-", "--format", "ranks", stdin=layout)
+        self.assertEqual(rank_map.returncode, 0, rank_map.stderr)
+        self.assertEqual(
+            json.loads(rank_map.stdout), json.loads(bundle.stdout)["ranks"]
+        )
+        with TemporaryDirectory() as directory:
+            paths = {
+                kind: Path(directory) / f"{kind}.json"
+                for kind in ("topology", "hierarchy")
+            }
+            for kind, path in paths.items():
+                saved = command(
+                    "compose-fabric", "-", "--format", kind, "-o", path, stdin=layout
+                )
+                self.assertEqual(saved.returncode, 0, saved.stderr)
+            plan = command(
+                "plan-distributed-alltoall",
+                "--topology",
+                paths["topology"],
+                "--hierarchy",
+                paths["hierarchy"],
+            )
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            planned = json.loads(plan.stdout)
+            self.assertEqual(planned["topology"], json.loads(bundle.stdout)["topology"])
+            self.assertEqual(len(planned["outputs"]), 5)
+
+    def test_cli_rejects_unknown_devices_before_replacing_saved_output(self):
+        document = named_layout_document()
+        document["links"][0]["source"] = ["rack/a", "GPU5"]
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "existing.json"
+            output.write_text("original", encoding="utf-8")
+            result = command(
+                "compose-fabric", "-", "-o", output, stdin=json.dumps(document)
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("unknown device 'GPU5' on host 'rack/a'", result.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), "original")

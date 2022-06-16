@@ -90,6 +90,7 @@ from .catalog_memory import scratch_document
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
 from .exact import DEFAULT_EXACT_TIMEOUT_MS
+from .fabric_io import composed_fabric_document, load_fabric_layout, read_fabric_layout
 from .fused_reduction import DEFAULT_FUSED_WORK_ITEMS
 from .hierarchical_exact import DEFAULT_HIERARCHICAL_WORK_ITEMS
 from .hierarchy import HIERARCHY_FORMAT
@@ -157,6 +158,22 @@ def _import_topology(args):
     )
     imported = parse_nvidia_smi_topology(capture)
     _write_json(args.output, topology_document(imported.topology))
+
+
+def _write_fabric(args, fabric):
+    document = composed_fabric_document(fabric)
+    _write_json(
+        args.output, document if args.format == "bundle" else document[args.format]
+    )
+
+
+def _compose_fabric(args):
+    fabric = (
+        read_fabric_layout(_read(args.layout), capture_directory=Path.cwd())
+        if args.layout == "-"
+        else load_fabric_layout(args.layout)
+    )
+    _write_fabric(args, fabric)
 
 
 def _match_topology(args):
@@ -1179,6 +1196,15 @@ def _output_argument(parser):
     )
 
 
+def _fabric_output_arguments(parser):
+    parser.add_argument(
+        "--format",
+        choices=("bundle", "topology", "hierarchy", "ranks"),
+        default="bundle",
+    )
+    _output_argument(parser)
+
+
 def _fused_export_arguments(parser, choices, default):
     parser.add_argument("--format", choices=choices, default=default)
     parser.add_argument("--channels", type=int, help="maximum Simple XML channels")
@@ -1385,6 +1411,15 @@ def _parser():
     imported.add_argument("capture", help="path to an nvidia-smi topo -m capture")
     imported.set_defaults(handler=_import_topology)
     _output_argument(imported)
+
+    composed_fabric = subcommands.add_parser(
+        "compose-fabric", help="resolve a multi-host fabric layout"
+    )
+    composed_fabric.add_argument(
+        "layout", help="path to a named fabric layout or - for stdin"
+    )
+    composed_fabric.set_defaults(handler=_compose_fabric)
+    _fabric_output_arguments(composed_fabric)
 
     matching = subcommands.add_parser(
         "match-topology", help="find a verified rank bijection"

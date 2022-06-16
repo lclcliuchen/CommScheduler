@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from test_cli import command
 from test_fabric_io import named_layout_document
 
 from msccl import Link, RankGroup
@@ -44,6 +45,12 @@ class FabricCaptureTests(unittest.TestCase):
                 encoding="utf-8",
             )
             fabric = load_fabric_layout(layout)
+            result = command("compose-fabric", layout, "--format", "ranks")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                json.loads(result.stdout)[1],
+                {"rank": 1, "host": "rack/a", "device": "GPU0"},
+            )
         self.assertEqual(
             fabric.locations[:2],
             (RankLocation("rack/a", "GPU2"), RankLocation("rack/a", "GPU0")),
