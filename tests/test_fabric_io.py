@@ -13,9 +13,10 @@ from msccl.fabric_io import (
     read_composed_fabric,
     read_fabric_layout,
 )
-from msccl.fabric_topology import compose_fabric
+from msccl.fabric_topology import compose_fabric, replicate_fabric
 from msccl.hierarchy import read_hierarchy
 from msccl.io import read_topology, topology_document
+from msccl.model import Topology
 
 
 def named_layout_document():
@@ -162,3 +163,45 @@ class FabricDocumentsTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("unknown device 'GPU5' on host 'rack/a'", result.stderr)
             self.assertEqual(output.read_text(encoding="utf-8"), "original")
+
+    def test_cli_replication_applies_shared_ports_and_device_order(self):
+        source = Topology.preset("line", 2, capacity=2)
+        layout = json.dumps(topology_document(source))
+        flags = (
+            "replicate-fabric",
+            "-",
+            "--hosts",
+            "green",
+            "blue",
+            "--devices",
+            "GPU2",
+            "GPU0",
+            "--remote-capacity",
+            2,
+            "--remote-cost",
+            3,
+            "--ingress-capacity",
+            2,
+            "--egress-capacity",
+            1,
+            "--leader",
+            1,
+        )
+        result = command(*flags, stdin=layout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            read_composed_fabric(json.loads(result.stdout)),
+            replicate_fabric(
+                source,
+                ("green", "blue"),
+                remote_capacity=2,
+                remote_cost=3,
+                ingress_capacity=2,
+                egress_capacity=1,
+                leader=1,
+                devices=("GPU2", "GPU0"),
+            ),
+        )
+        tight = command(*flags, "--max-work-items", 2, stdin=layout)
+        self.assertEqual(tight.returncode, 2)
+        self.assertIn("replication exceeds its work budget", tight.stderr)

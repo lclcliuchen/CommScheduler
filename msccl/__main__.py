@@ -91,6 +91,7 @@ from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
 from .exact import DEFAULT_EXACT_TIMEOUT_MS
 from .fabric_io import composed_fabric_document, load_fabric_layout, read_fabric_layout
+from .fabric_topology import DEFAULT_FABRIC_REPLICATION_WORK_ITEMS, replicate_fabric
 from .fused_reduction import DEFAULT_FUSED_WORK_ITEMS
 from .hierarchical_exact import DEFAULT_HIERARCHICAL_WORK_ITEMS
 from .hierarchy import HIERARCHY_FORMAT
@@ -172,6 +173,21 @@ def _compose_fabric(args):
         read_fabric_layout(_read(args.layout), capture_directory=Path.cwd())
         if args.layout == "-"
         else load_fabric_layout(args.layout)
+    )
+    _write_fabric(args, fabric)
+
+
+def _replicate_fabric(args):
+    fabric = replicate_fabric(
+        read_topology(_read(args.topology)),
+        args.hosts,
+        remote_capacity=args.remote_capacity,
+        remote_cost=args.remote_cost,
+        ingress_capacity=args.ingress_capacity,
+        egress_capacity=args.egress_capacity,
+        leader=args.leader,
+        devices=args.devices,
+        max_work_items=args.max_work_items,
     )
     _write_fabric(args, fabric)
 
@@ -1420,6 +1436,41 @@ def _parser():
     )
     composed_fabric.set_defaults(handler=_compose_fabric)
     _fabric_output_arguments(composed_fabric)
+
+    replicated_fabric = subcommands.add_parser(
+        "replicate-fabric",
+        help="replicate a local topology across hosts with shared fabric ports",
+    )
+    replicated_fabric.add_argument("topology", help="local v2 topology or - for stdin")
+    replicated_fabric.add_argument(
+        "--hosts", nargs="+", required=True, help="host names in global rank order"
+    )
+    replicated_fabric.add_argument(
+        "--devices", nargs="+", help="device labels in local rank order"
+    )
+    replicated_fabric.add_argument(
+        "--leader", type=int, default=0, help="local leader rank per host"
+    )
+    replicated_fabric.add_argument(
+        "--remote-capacity",
+        type=int,
+        default=1,
+        help="chunks per round on each cross-host link",
+    )
+    replicated_fabric.add_argument(
+        "--remote-cost", type=int, default=1, help="routing cost of a cross-host link"
+    )
+    replicated_fabric.add_argument(
+        "--ingress-capacity", type=int, help="shared incoming chunks per host per round"
+    )
+    replicated_fabric.add_argument(
+        "--egress-capacity", type=int, help="shared outgoing chunks per host per round"
+    )
+    replicated_fabric.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_FABRIC_REPLICATION_WORK_ITEMS
+    )
+    replicated_fabric.set_defaults(handler=_replicate_fabric)
+    _fabric_output_arguments(replicated_fabric)
 
     matching = subcommands.add_parser(
         "match-topology", help="find a verified rank bijection"
