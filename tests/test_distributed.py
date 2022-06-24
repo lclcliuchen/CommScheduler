@@ -262,3 +262,9 @@ class DistributedTests(unittest.TestCase):
             )
             checked = run("check-distributed", "-", stdin=bundle.stdout)
             self.assertEqual(json.loads(checked.stdout)["routes"], 12)
+            extracted = run(
+                "check-distributed", "-", "--format", "schedule", stdin=bundle.stdout
+            )
+            self.assertEqual(
+                json.loads(extracted.stdout), json.loads(bundle.stdout)["plan"]
+            )

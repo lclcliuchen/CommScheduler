@@ -513,6 +513,9 @@ def _check_distributed(args):
     result = read_distributed_alltoall(
         _read(args.witness), max_work_items=args.max_work_items
     )
+    if args.format == "schedule":
+        _write_json(args.output, plan_document(result.plan))
+        return
     _write_json(
         args.output,
         {
@@ -1707,6 +1710,12 @@ def _parser():
         "check-distributed", help="validate a distributed AllToAll witness"
     )
     distributed_check.add_argument("witness")
+    distributed_check.add_argument(
+        "--format",
+        choices=("stats", "schedule"),
+        default="stats",
+        help="report validation results or write the verified plan",
+    )
     distributed_check.set_defaults(handler=_check_distributed)
     for command in (distributed, distributed_check):
         command.add_argument(
