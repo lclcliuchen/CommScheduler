@@ -33,6 +33,48 @@ The importer reads a saved capture or standard input with `msccl import-topology
 
 Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capacity 1, with costs 2 through 6 for `PIX`, `PXB`, `PHB`, `NODE`, and `SYS`, respectively. These model weights support offline planning. Configure shared capacity groups explicitly and use hardware measurements for bandwidth and peer-access evaluation. [NVIDIA topology command reference](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
 
+### Compose a fabric from saved GPU maps
+
+Name each host and its leader device in an `msccl.fabric-layout/v2` document.
+Use a local topology and ordered `devices`, or a `capture` reference to a
+saved plain-text GPU matrix with its optional `sha256`. The layout resolves
+each capture beside the manifest. Host order and GPU column order determine
+the global ranks. [Two-host example](../examples/fabric-two-hosts/layout.json)
+
+```sh
+msccl compose-fabric examples/fabric-two-hosts/layout.json --format topology -o fabric.json
+msccl compose-fabric examples/fabric-two-hosts/layout.json --format hierarchy -o hosts.json
+msccl compose-fabric examples/fabric-two-hosts/layout.json --format ranks
+msccl plan-distributed-alltoall --topology fabric.json --hierarchy hosts.json --format witness -o exchange.json
+msccl check-distributed exchange.json --format schedule -o exchange-plan.json
+```
+
+Specify each inter-host link with `[host, device]` endpoints. Each link has
+its own directed capacity and cost. A shared capacity group may contain
+fabric links and host-local links. The example has two and three GPUs on its
+hosts, an asymmetric gateway pair, and one shared fabric slot per round.
+
+The default `bundle` output carries the topology, hierarchy, and rank map
+together. Python exposes `load_fabric_layout` and `read_fabric_layout`, with
+`compose_fabric` for already loaded hosts. Use `read_composed_fabric` to
+check that a resolved rank map and hierarchy still describe the same hosts.
+
+### Replicate a local topology across hosts
+
+```sh
+msccl topology line --ranks 2 --capacity 2 -o host.json
+msccl replicate-fabric host.json --hosts left right --remote-capacity 2 \
+  --ingress-capacity 2 --egress-capacity 2 --devices GPU2 GPU0 --leader 1 -o repeated-fabric.json
+```
+
+Replication keeps each host's local link directions, weights, and capacity
+groups. It connects all cross-host device pairs. `--ingress-capacity` and
+`--egress-capacity` constrain the total transfers through each host's
+corresponding shared port per round. `--leader` is a local rank and
+`--devices` supplies the labels in local rank order. `--max-work-items`
+bounds expansion of the dense cross-host fabric. Python exposes the same
+workflow as `replicate_fabric`.
+
 ### Move a verified plan to equivalent ranks
 
 ```sh

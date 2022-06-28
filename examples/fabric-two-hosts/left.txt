@@ -1,0 +1,10 @@
+        GPU2 GPU0 NIC0 CPU Affinity NUMA Affinity
+GPU2       X  NV2  PIX         0-31             0
+GPU0     NV3    X  PHB         0-31             0
+NIC0     PIX  PHB    X
+
+Legend:
+  X = Self
+  NV# = Connection traversing a bonded set of # NVLinks
+  PIX = Connection traversing at most a single PCIe bridge
+  PHB = Connection traversing PCIe as well as a PCIe host bridge

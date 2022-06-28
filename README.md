@@ -42,6 +42,8 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 
 - <a name="topology-and-operation-formats"></a>[Topology and operation formats](docs/topology.md#topology-and-operation-formats)
 - <a name="import-an-nvidia-topology-capture"></a>[Import an NVIDIA topology capture](docs/topology.md#import-an-nvidia-topology-capture)
+- <a name="compose-a-fabric-from-saved-gpu-maps"></a>[Compose a fabric from saved GPU maps](docs/topology.md#compose-a-fabric-from-saved-gpu-maps)
+- <a name="replicate-a-local-topology-across-hosts"></a>[Replicate a local topology across hosts](docs/topology.md#replicate-a-local-topology-across-hosts)
 - <a name="move-a-verified-plan-to-equivalent-ranks"></a>[Move a verified plan to equivalent ranks](docs/topology.md#move-a-verified-plan-to-equivalent-ranks)
 - <a name="repair-a-schedule-after-a-topology-change"></a>[Repair a schedule after a topology change](docs/topology.md#repair-a-schedule-after-a-topology-change)
 

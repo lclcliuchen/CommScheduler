@@ -1,0 +1,53 @@
+{
+  "format": "msccl.fabric-layout/v2",
+  "hosts": [
+    {
+      "name": "left-host",
+      "leader": "GPU0",
+      "capture": {
+        "path": "left.txt",
+        "sha256": "8aab8a932fff729f21ce896d98dba2523fbbb12dd881c5488f9e7c0320d09c7c"
+      }
+    },
+    {
+      "name": "right-host",
+      "leader": "GPU7",
+      "capture": {
+        "path": "right.txt",
+        "sha256": "14e0155b07bacb1d29e884ac28f74016b3a2ee4b0c2cd32f84ac6ae499db00f3"
+      }
+    }
+  ],
+  "links": [
+    {
+      "source": ["left-host", "GPU0"],
+      "target": ["right-host", "GPU7"],
+      "capacity": 2,
+      "cost": 5
+    },
+    {
+      "source": ["right-host", "GPU1"],
+      "target": ["left-host", "GPU2"],
+      "capacity": 1,
+      "cost": 8
+    }
+  ],
+  "capacity_groups": [
+    {
+      "name": "shared-fabric",
+      "capacity": 1,
+      "links": [
+        [["left-host", "GPU0"], ["right-host", "GPU7"]],
+        [["right-host", "GPU1"], ["left-host", "GPU2"]]
+      ]
+    },
+    {
+      "name": "left-uplink",
+      "capacity": 1,
+      "links": [
+        [["left-host", "GPU2"], ["left-host", "GPU0"]],
+        [["left-host", "GPU0"], ["right-host", "GPU7"]]
+      ]
+    }
+  ]
+}
