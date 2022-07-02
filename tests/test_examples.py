@@ -46,6 +46,26 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_exchange_uses_captured_rank_order_and_shared_fabric(self):
+        result = self.run_example("exchange_across_named_hosts")
+        self.assertEqual(
+            result["locations"],
+            [
+                ["left-host", "GPU2"],
+                ["left-host", "GPU0"],
+                ["right-host", "GPU7"],
+                ["right-host", "GPU4"],
+                ["right-host", "GPU1"],
+            ],
+        )
+        self.assertEqual(result["rounds"], 13)
+        self.assertEqual(result["group_peaks"], {"left-uplink": 1, "shared-fabric": 1})
+        self.assertEqual(
+            result["values"],
+            [[100 * rank + peer for rank in range(5)] for peer in range(5)],
+        )
+        self.assertEqual(result["checked_output_origins"], 25)
+
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_hierarchical_allreduce_fits_scratch_budget(self):
         self.assertEqual(

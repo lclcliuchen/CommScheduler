@@ -117,6 +117,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | --- | --- |
 | [author_ring.py](examples/author_ring.py) | Compile hand-authored transfers and sums, then replay compact XML. All three ranks get `[10, 49, 131]`. |
 | [distribute_alltoall.py](examples/distribute_alltoall.py) | Plan a two-host exchange in five rounds and replay the transposed values (exact). |
+| [exchange_across_named_hosts.py](examples/exchange_across_named_hosts.py) | Resolve two saved GPU maps, plan an asymmetric exchange, and verify every XML output. |
 | [fit_hierarchical_scratch_budget.py](examples/fit_hierarchical_scratch_budget.py) | Export a two-host AllReduce under an eight-slot budget and replay each rank's result (exact). |
 | [fused_allreduce.py](examples/fused_allreduce.py) | Sum four ranks with two fabric transfers and replay the fused XML (exact). |
 | [fused_reduce_scatter_without_scratch.py](examples/fused_reduce_scatter_without_scratch.py) | Accumulate each final ReduceScatter value in the owner's output with zero scratch slots. |

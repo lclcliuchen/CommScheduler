@@ -59,6 +59,11 @@ together. Python exposes `load_fabric_layout` and `read_fabric_layout`, with
 `compose_fabric` for already loaded hosts. Use `read_composed_fabric` to
 check that a resolved rank map and hierarchy still describe the same hosts.
 
+Run `python examples/exchange_across_named_hosts.py` to verify the five-rank
+example's CPU results and original input offsets through the exported XML.
+It completes the exchange in 13 plan rounds at one chunk per shared group
+per round.
+
 ### Replicate a local topology across hosts
 
 ```sh
