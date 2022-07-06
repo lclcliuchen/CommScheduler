@@ -33,6 +33,7 @@ _MAX_STEPS = 256
 _MAX_REDUCTIONS = 16
 _MAX_CHANNELS = 32
 _MAX_PEERS = 31
+_MAX_ALGORITHM_ATTRIBUTE_BYTES = 255
 _BUILTINS = {"allreduce", "allgather", "alltoall", "reduce_scatter"}
 _READ = {"s", "cpy", "re", "rrc", "rrs", "rrcs"}
 _WRITE = {"r", "cpy", "re", "rcs", "rrc", "rrcs"}
@@ -584,9 +585,15 @@ def read_msccl_xml(
         root, "algo", _ROOT_FIELDS, ("outofplace", "minBytes", "maxBytes")
     )
     name, collective = attrs["name"], attrs["coll"]
-    if not name.isprintable() or not name.strip() or len(name.encode("utf-8")) > 63:
+    # The native parser accepts the full XML attribute and separately clips
+    # the runtime's display name. Keep the original label in the CPU report.
+    if (
+        not name.isprintable()
+        or not name.strip()
+        or len(name.encode("utf-8")) > _MAX_ALGORITHM_ATTRIBUTE_BYTES
+    ):
         raise ValueError(
-            "runtime XML algorithm name must contain 1 to 63 printable UTF-8 bytes"
+            f"runtime XML algorithm name must contain 1 to {_MAX_ALGORITHM_ATTRIBUTE_BYTES} printable UTF-8 bytes"
         )
     protocol = _runtime_protocol(attrs["proto"])
     if collective not in _BUILTINS and collective != "custom":

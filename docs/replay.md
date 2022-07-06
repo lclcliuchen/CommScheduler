@@ -21,6 +21,10 @@ reader limits UTF-8 documents to 2 MiB and rejects XML directives,
 unsupported instructions, and programs that exceed its graph or provenance
 limits.
 
+CPU reports retain the algorithm name from the XML attribute, up to its
+255-byte limit. The pinned native runtime clips the display name to 63
+bytes. [XML attribute storage](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/include/xml.h#L16-L33) · [Native display-name handling](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc#L761-L775)
+
 Some legacy out-of-place ReduceScatter programs accumulate partial sums in
 the input buffer before copying the result into a separate output. To inspect
 or replay one, pass `--allow-input-writes` or call

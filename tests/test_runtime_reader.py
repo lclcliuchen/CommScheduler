@@ -87,6 +87,27 @@ def _step(
 
 
 class RuntimeReaderTests(unittest.TestCase):
+    def test_accepts_native_distributed_names_beyond_the_display_limit(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("alltoall", 1))
+        root = XML.fromstring(export_msccl_xml(plan))
+        name = "Alltoall(n=4)-DistributedHubAndSpoke(local=two-device,copies=2,bw=2)-steps=2"
+        root.set("name", name)
+        program = read_msccl_xml(_document(root))
+        self.assertEqual(validate_runtime_program(program).name, name)
+        self.assertEqual(
+            simulate_runtime_program(program, [[1, 2], [3, 4]]).values, ((1, 3), (2, 4))
+        )
+
+    def test_name_attribute_limit_counts_utf8_bytes(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allgather", 1))
+        root = XML.fromstring(export_msccl_xml(plan))
+        maximum = "é" * 127 + "x"
+        root.set("name", maximum)
+        self.assertEqual(read_msccl_xml(_document(root)).stats.name, maximum)
+        root.set("name", maximum + "x")
+        with self.assertRaisesRegex(ValueError, "255 printable UTF-8 bytes"):
+            read_msccl_xml(_document(root))
+
     def assert_matches_plan(self, plan, inputs, **export_options):
         program = read_msccl_xml(export_msccl_xml(plan, **export_options))
         request = plan.request if isinstance(plan.request, CustomRequest) else None
