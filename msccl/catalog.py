@@ -196,16 +196,31 @@ class CatalogEntry:
         self, element_bytes: int, *, dtype: DType | str | None = None
     ) -> int | None:
         """Return the first positive aligned byte size for an eligible datatype."""
+        return next(
+            iter(self.compatible_message_bytes(element_bytes, dtype=dtype)), None
+        )
+
+    def compatible_message_bytes(
+        self, element_bytes: int, *, dtype: DType | str | None = None
+    ) -> range:
+        """Return aligned message sizes without materializing individual calls.
+
+        The range describes this entry in isolation, before priority, link
+        availability and buffer permissions are applied. Sizes include the
+        rank multiplier of a per-peer call count.
+        """
         _scalar_width(element_bytes)
         if dtype is not None:
             dtype = DType(dtype)
             _element_bytes(dtype, element_bytes)
         if self.dtypes is not None and dtype not in self.dtypes:
-            return None
+            return range(0)
         stats = self.program.stats
         stride = lcm(_multiplier(stats.collective, stats.ranks), stats.chunks_per_loop)
         upper = min(self.max_bytes, stats.supported_max_bytes)
-        return _first_multiple(self.min_bytes, upper, stride * element_bytes)
+        step = stride * element_bytes
+        first = _first_multiple(self.min_bytes, upper, step)
+        return range(0) if first is None else range(first, upper, step)
 
 
 @dataclass(frozen=True, slots=True)

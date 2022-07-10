@@ -47,6 +47,33 @@ def _entry(identifier, xml=None, **fields):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_aligned_message_ranges_match_exhaustive_call_selection(self):
+        for kind in ("allreduce", "allgather", "alltoall", "reduce-scatter"):
+            entry = _entry("plan", _export(kind, chunks=3), min_bytes=7, max_bytes=113)
+            catalog = RuntimeCatalog((entry,))
+            for width in (1, 2, 4, 8):
+                with self.subTest(kind=kind, width=width):
+                    calls = (
+                        CatalogQuery(kind, 2, count, width) for count in range(1, 130)
+                    )
+                    expected = [
+                        q.message_bytes for q in calls if catalog.select(q) is entry
+                    ]
+                    sizes = entry.compatible_message_bytes(width)
+                    self.assertIsInstance(sizes, range)
+                    self.assertEqual(list(sizes), expected)
+                    self.assertEqual(entry.first_compatible_bytes(width), expected[0])
+
+    def test_aligned_ranges_preserve_dtype_exclusions_and_empty_windows(self):
+        entry = _entry("typed", min_bytes=17, max_bytes=21, dtypes=("float32",))
+        self.assertFalse(entry.compatible_message_bytes(4))
+        self.assertFalse(entry.compatible_message_bytes(4, dtype="int32"))
+        self.assertEqual(list(entry.compatible_message_bytes(4, dtype="float32")), [20])
+        with self.assertRaisesRegex(ValueError, "requires 4"):
+            entry.compatible_message_bytes(8, dtype="float32")
+        untyped = _entry("short", min_bytes=9, max_bytes=10)
+        self.assertFalse(untyped.compatible_message_bytes(8))
+
     def test_example_windows_priority_and_alignment_fallback(self):
         catalog = load_runtime_catalog(_FIXTURE / "catalog.json")
         cases = (
