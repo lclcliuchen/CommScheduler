@@ -9,7 +9,7 @@ from msccl.catalog import (
     RuntimeCatalog,
     load_runtime_catalog,
 )
-from msccl.catalog_capacity import message_spans, preserving_max_bytes
+from msccl.catalog_capacity import entry_capacity, message_spans, preserving_max_bytes
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
@@ -70,3 +70,56 @@ class MessageSpanTests(unittest.TestCase):
     def test_requires_valid_catalog_entry(self):
         with self.assertRaisesRegex(TypeError, "catalog entry"):
             message_spans(b"xml")
+
+
+class EntryCapacityTests(unittest.TestCase):
+    def test_one_extra_byte_of_xml_bound_requires_no_extra_byte_of_scratch(self):
+        selected = entry_capacity(_entry(max_bytes=64), max_scratch_bytes=31)
+        self.assertEqual(selected.safe_max_bytes, 63)
+        self.assertTrue(selected.fits)
+        self.assertFalse(selected.blocking_ranks)
+        for row in selected.by_rank:
+            self.assertEqual(row.current_reserved_bytes, 64)
+            self.assertEqual(row.preserving_reserved_bytes, 31)
+        short = entry_capacity(_entry(max_bytes=64), max_scratch_bytes=30)
+        self.assertFalse(short.fits)
+        self.assertEqual(short.blocking_ranks, (0, 1))
+
+    def test_inverse_matches_exhaustive_native_reservations(self):
+        for count in (1, 2, 3, 5, 19):
+            entry = _entry(slots=(1, count), max_bytes=82)
+            feasible = [(n, n * count // 2) for n in range(129)]
+            for cap in range(131):
+                row = entry_capacity(entry, rank_limits={1: cap}).by_rank[1]
+                self.assertEqual(
+                    row.safe_max_bytes, max(n for n, price in feasible if price <= cap)
+                )
+                self.assertEqual(row.limit_bytes, cap)
+
+    def test_tight_rank_restrictions_and_zero_slots(self):
+        _, basic = load_runtime_catalog(_EXAMPLE / "catalog.json").entries
+        result = entry_capacity(basic, max_scratch_bytes=64, rank_limits={0: 68, 1: 0})
+        self.assertEqual(result.safe_max_bytes, 64)
+        self.assertEqual(result.by_rank[0].limit_bytes, 64)
+        self.assertEqual(result.by_rank[1].safe_max_bytes, 128)
+        self.assertTrue(result.fits)
+        too_small = entry_capacity(basic, max_scratch_bytes=64, rank_limits={0: 63})
+        self.assertEqual(too_small.blocking_ranks, (0,))
+
+    def test_overflowing_product_can_be_repaired_by_tightening(self):
+        enormous = _entry(maximum=(1 << 63) - 1, slots=(1, 3), max_bytes=96)
+        advice = entry_capacity(enormous, max_scratch_bytes=(1 << 64) - 1)
+        self.assertEqual(advice.safe_max_bytes, ((1 << 64) - 1) // 3)
+        self.assertIsNone(advice.by_rank[1].current_reserved_bytes)
+        self.assertEqual(advice.by_rank[1].preserving_reserved_bytes, 142)
+        self.assertTrue(advice.fits)
+
+    def test_invalid_limits_cannot_change_the_solution(self):
+        entry = _entry()
+        for cap in (True, -1, 2.0, 1 << 64):
+            with self.assertRaisesRegex(ValueError, "unsigned"):
+                entry_capacity(entry, max_scratch_bytes=cap)
+            with self.assertRaisesRegex(ValueError, "unsigned"):
+                entry_capacity(entry, rank_limits={0: cap})
+        with self.assertRaisesRegex(ValueError, "outside"):
+            entry_capacity(entry, rank_limits={2: 12})
