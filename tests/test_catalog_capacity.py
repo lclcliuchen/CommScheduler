@@ -1,3 +1,4 @@
+import json
 import unittest
 from hashlib import sha256
 from pathlib import Path
@@ -9,7 +10,12 @@ from msccl.catalog import (
     RuntimeCatalog,
     load_runtime_catalog,
 )
-from msccl.catalog_capacity import entry_capacity, message_spans, preserving_max_bytes
+from msccl.catalog_capacity import (
+    capacity_document,
+    entry_capacity,
+    message_spans,
+    preserving_max_bytes,
+)
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
@@ -123,3 +129,49 @@ class EntryCapacityTests(unittest.TestCase):
                 entry_capacity(entry, rank_limits={0: cap})
         with self.assertRaisesRegex(ValueError, "outside"):
             entry_capacity(entry, rank_limits={2: 12})
+
+
+class CapacityDocumentTests(unittest.TestCase):
+    def setUp(self):
+        self.catalog = load_runtime_catalog(_EXAMPLE / "catalog.json")
+
+    def test_rank_peaks_capture_shared_allocations(self):
+        report = capacity_document(
+            self.catalog, ranks=2, max_scratch_bytes=64, rank_limits={1: 31}
+        )
+        self.assertEqual(report["format"], "msccl.catalog-capacity/v1")
+        self.assertEqual(json.loads(json.dumps(report, allow_nan=False)), report)
+        self.assertTrue(report["fits"])
+        (group,) = report["communicators"]
+        self.assertEqual(group["current_bytes"], [128, 64])
+        self.assertEqual(group["preserving_bytes"], [64, 31])
+        self.assertEqual(group["saved_bytes"], [64, 33])
+        self.assertEqual([e["id"] for e in group["entries"]], ["wide", "basic"])
+
+    def test_reports_every_impossible_entry(self):
+        report = capacity_document(self.catalog, max_scratch_bytes=30)
+        self.assertFalse(report["fits"])
+        (group,) = report["communicators"]
+        self.assertFalse(group["fits"])
+        self.assertEqual([e["blocking_ranks"] for e in group["entries"]], [[0, 1], [0]])
+        self.assertEqual(group["preserving_bytes"], [64, 31])
+
+    def test_overflow_is_not_counted_as_zero_savings(self):
+        entry = _entry(maximum=(1 << 63) - 1, slots=(1, 3), max_bytes=96)
+        report = capacity_document(RuntimeCatalog((entry,)))
+        (group,) = report["communicators"]
+        self.assertIsNone(group["current_bytes"][1])
+        self.assertIsNone(group["saved_bytes"][1])
+        self.assertEqual(group["preserving_bytes"], [47, 142])
+        self.assertTrue(group["fits"])
+
+    def test_catalog_scope_and_empty_contract(self):
+        self.assertEqual(capacity_document(RuntimeCatalog(()))["communicators"], [])
+        with self.assertRaisesRegex(ValueError, "explicit"):
+            capacity_document(self.catalog, rank_limits={1: 30})
+        with self.assertRaisesRegex(ValueError, "no programs"):
+            capacity_document(self.catalog, ranks=8)
+        with self.assertRaisesRegex(ValueError, "communicator"):
+            capacity_document(self.catalog, ranks=False)
+        with self.assertRaisesRegex(TypeError, "RuntimeCatalog"):
+            capacity_document("file")

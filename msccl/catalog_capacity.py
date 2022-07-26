@@ -3,10 +3,11 @@
 """Find the smallest native registration window that preserves catalog calls."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
-from .catalog import CatalogEntry
+from .catalog import CatalogEntry, RuntimeCatalog
 from .catalog_memory import _cap, _limits
+from .model import _integer
 from .scalars import DType, _element_bytes
 
 
@@ -139,3 +140,84 @@ def entry_capacity(
     return EntryCapacity(
         entry.id, entry.sha256, stats.max_bytes, preserving, tuple(rows)
     )
+
+
+CAPACITY_FORMAT = "msccl.catalog-capacity/v1"
+
+
+def _peak(rows):
+    # An overflowing registration has no usable native allocation.
+    return None if None in rows else max(rows)
+
+
+def _peaks(entries, attribute):
+    return [
+        _peak([getattr(item.by_rank[rank], attribute) for item in entries])
+        for rank in range(len(entries[0].by_rank))
+    ]
+
+
+def _group_document(ranks, entries):
+    before = _peaks(entries, "current_reserved_bytes")
+    after = _peaks(entries, "preserving_reserved_bytes")
+    saved = [
+        old - new if old is not None and new is not None else None
+        for old, new in zip(before, after, strict=True)
+    ]
+    return {
+        "ranks": ranks,
+        "fits": all(item.fits for item in entries),
+        "current_bytes": before,
+        "preserving_bytes": after,
+        "saved_bytes": saved,
+        "entries": [
+            {
+                "id": item.id,
+                "sha256": item.sha256,
+                "xml_max_bytes": item.xml_max_bytes,
+                "preserving_max_bytes": item.preserving_max_bytes,
+                "safe_max_bytes": item.safe_max_bytes,
+                "fits": item.fits,
+                "blocking_ranks": list(item.blocking_ranks),
+                "by_rank": [asdict(row) for row in item.by_rank],
+            }
+            for item in entries
+        ],
+    }
+
+
+def capacity_document(
+    catalog: RuntimeCatalog,
+    *,
+    ranks: int | None = None,
+    max_scratch_bytes: int | None = None,
+    rank_limits: Mapping[int, int] | None = None,
+) -> dict:
+    """Summarize attainable savings across every program installed for each rank.
+
+    The report compares the two rank-local peaks. Summing per-program savings
+    would overstate the effect for programs sharing a single allocation.
+    """
+    if not isinstance(catalog, RuntimeCatalog):
+        raise TypeError("capacity analysis requires a RuntimeCatalog")
+    if ranks is not None:
+        _integer(ranks, "communicator size", 1)
+    if max_scratch_bytes is not None:
+        _cap(max_scratch_bytes)
+    limits = _limits(ranks, max_scratch_bytes, rank_limits)
+    groups: dict[int, list[EntryCapacity]] = {}
+    for entry in catalog.entries:
+        size = entry.program.stats.ranks
+        if ranks is None or ranks == size:
+            advice = entry_capacity(
+                entry, max_scratch_bytes=max_scratch_bytes, rank_limits=limits
+            )
+            groups.setdefault(size, []).append(advice)
+    if ranks is not None and not groups:
+        raise ValueError(f"catalog has no programs for {ranks} ranks")
+    ordered = [_group_document(key, groups[key]) for key in sorted(groups)]
+    return {
+        "format": CAPACITY_FORMAT,
+        "fits": all(group["fits"] for group in ordered),
+        "communicators": ordered,
+    }
