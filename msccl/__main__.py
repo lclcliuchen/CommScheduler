@@ -86,6 +86,7 @@ from . import (
     write_rank_buffers,
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
+from .catalog_capacity import capacity_document
 from .catalog_memory import scratch_document
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
@@ -1002,17 +1003,21 @@ def _catalog_query(args):
     )
 
 
-def _catalog_memory(args):
+def _rank_limits(args):
     limits = {}
     for rank, size in args.rank_limit:
         if rank in limits:
             raise ValueError(f"duplicate scratch limit for rank {rank}")
         limits[rank] = size
-    report = scratch_document(
+    return limits or None
+
+
+def _catalog_memory(args):
+    report = args.analyze(
         load_runtime_catalog(args.catalog),
         ranks=args.ranks,
         max_scratch_bytes=args.max_scratch_bytes,
-        rank_limits=limits or None,
+        rank_limits=_rank_limits(args),
     )
     _write_json("-", report)
     if not report["fits"]:
@@ -1987,24 +1992,36 @@ def _parser():
         "--inputs", required=True, help="JSON array of per-rank numeric inputs"
     )
 
-    memory = subcommands.add_parser(
-        "catalog-memory", help="check scratch registration across verified XML programs"
-    )
-    memory.add_argument("catalog", type=Path, help="local runtime catalog JSON")
-    memory.add_argument("--ranks", type=int, help="inspect only this communicator size")
-    memory.add_argument(
-        "--max-scratch-bytes", type=int, help="cap registration on each rank"
-    )
-    memory.add_argument(
-        "--rank-limit",
-        type=int,
-        nargs=2,
-        metavar=("RANK", "BYTES"),
-        action="append",
-        default=[],
-        help="cap a specific rank. Requires --ranks. Repeat for other ranks",
-    )
-    memory.set_defaults(handler=_catalog_memory)
+    for name, analyze, description in (
+        (
+            "catalog-memory",
+            scratch_document,
+            "check scratch registration across verified XML programs",
+        ),
+        (
+            "catalog-capacity",
+            capacity_document,
+            "calculate tighter XML bounds preserving every eligible call",
+        ),
+    ):
+        memory = subcommands.add_parser(name, help=description)
+        memory.add_argument("catalog", type=Path, help="local runtime catalog JSON")
+        memory.add_argument(
+            "--ranks", type=int, help="inspect only this communicator size"
+        )
+        memory.add_argument(
+            "--max-scratch-bytes", type=int, help="cap registration on each rank"
+        )
+        memory.add_argument(
+            "--rank-limit",
+            type=int,
+            nargs=2,
+            metavar=("RANK", "BYTES"),
+            action="append",
+            default=[],
+            help="cap a specific rank. Requires --ranks. Repeat for other ranks",
+        )
+        memory.set_defaults(handler=_catalog_memory, analyze=analyze)
 
     selection = subcommands.add_parser(
         "select-runtime", help="explain which verified catalog program matches a call"

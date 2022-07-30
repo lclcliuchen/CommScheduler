@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from msccl.__main__ import main
 from msccl.catalog import load_runtime_catalog
+from msccl.catalog_capacity import capacity_document
 from msccl.catalog_memory import scratch_document
 
 _SOURCE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
@@ -21,18 +22,45 @@ class CatalogMemoryCommandTests(unittest.TestCase):
         shutil.copytree(_SOURCE, self.assets)
         self.path = self.assets / "catalog.json"
 
-    def invoke(self, *args):
+    def invoke(self, *args, command="catalog-memory"):
         output, error = StringIO(), StringIO()
         before = {f.name: f.read_bytes() for f in self.assets.iterdir() if f.is_file()}
         with redirect_stdout(output), redirect_stderr(error):
             status = 0
             try:
-                main(["catalog-memory", str(self.path), *args])
+                main([command, str(self.path), *args])
             except SystemExit as stopped:
                 status = stopped.code
         after = {f.name: f.read_bytes() for f in self.assets.iterdir() if f.is_file()}
         self.assertEqual(before, after)
         return status, output.getvalue(), error.getvalue()
+
+    def test_capacity_distinguishes_tight_and_original_reservations(self):
+        args = ["--ranks", "2", "--max-scratch-bytes", "64", "--rank-limit", "1", "31"]
+        self.assertEqual(self.invoke(*args)[0], 1)
+        code, report, error = self.invoke(*args, command="catalog-capacity")
+        self.assertEqual((code, error), (0, ""))
+        expected = capacity_document(
+            load_runtime_catalog(self.path),
+            ranks=2,
+            max_scratch_bytes=64,
+            rank_limits={1: 31},
+        )
+        self.assertEqual(json.loads(report), expected)
+
+    def test_capacity_insufficient_budget_still_emits_report(self):
+        code, report, error = self.invoke(
+            "--max-scratch-bytes", "12", command="catalog-capacity"
+        )
+        self.assertEqual((code, error), (1, ""))
+        self.assertFalse(json.loads(report)["fits"])
+
+    def test_invalid_capacity_limit_is_an_input_error(self):
+        code, report, error = self.invoke(
+            "--rank-limit", "0", "64", command="catalog-capacity"
+        )
+        self.assertEqual((code, report), (2, ""))
+        self.assertIn("explicit", error)
 
     def test_json_default_and_budget_success(self):
         for options in ([], ["--max-scratch-bytes", "128"]):
