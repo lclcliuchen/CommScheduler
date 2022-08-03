@@ -35,6 +35,19 @@ class ExampleTests(unittest.TestCase):
             {"rounds": 6, "outputs": [[10, 49, 131]] * 3},
         )
 
+    def test_named_fabric_cost_survives_host_reranking(self):
+        self.assertEqual(
+            self.run_example("cost_a_named_fabric"),
+            {
+                "before_ns": 57228,
+                "after_ns": 57228,
+                "wire_bytes": 139264,
+                "rounds": 13,
+                "rank_zero_before": "left-host",
+                "rank_zero_after": "right-host",
+            },
+        )
+
     def test_fused_reduce_scatter_accumulates_without_scratch(self):
         self.assertEqual(
             self.run_example("fused_reduce_scatter_without_scratch"),

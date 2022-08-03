@@ -116,6 +116,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | Script | Result |
 | --- | --- |
 | [author_ring.py](examples/author_ring.py) | Compile hand-authored transfers and sums, then replay compact XML. All three ranks get `[10, 49, 131]`. |
+| [cost_a_named_fabric.py](examples/cost_a_named_fabric.py) | Preserve an AllToAll cost estimate while rebinding the profile after host reranking. |
 | [distribute_alltoall.py](examples/distribute_alltoall.py) | Plan a two-host exchange in five rounds and replay the transposed values (exact). |
 | [exchange_across_named_hosts.py](examples/exchange_across_named_hosts.py) | Resolve two saved GPU maps, plan an asymmetric exchange, and verify every XML output. |
 | [fit_hierarchical_scratch_budget.py](examples/fit_hierarchical_scratch_budget.py) | Export a two-host AllReduce under an eight-slot budget and replay each rank's result (exact). |
