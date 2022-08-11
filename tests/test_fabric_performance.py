@@ -1,7 +1,10 @@
 import json
 import unittest
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from test_cli import command
 from test_fabric_topology import _heterogeneous_fabric
 
 from msccl import (
@@ -14,11 +17,13 @@ from msccl import (
     estimate_plan_cost,
     transplant_plan,
 )
+from msccl.fabric_io import composed_fabric_document
 from msccl.fabric_performance import (
     fabric_performance_profile_document,
     read_fabric_performance_profile,
 )
 from msccl.fabric_topology import compose_fabric
+from msccl.io import plan_document
 
 
 def named_performance_case():
@@ -109,3 +114,43 @@ class FabricPerformanceTests(unittest.TestCase):
         other = PerformanceProfile(Topology(1, ()), ())
         with self.assertRaisesRegex(ValueError, "must describe the same topology"):
             fabric_performance_profile_document(fabric, other)
+
+    def test_bound_cli_profile_is_readable_by_the_cost_command(self):
+        source, _, profile = named_performance_case()
+        schedule = compile_distributed_alltoall(source.topology, source.groups).plan
+        named = json.dumps(fabric_performance_profile_document(source, profile))
+        expected = estimate_plan_cost(schedule, profile, count=64, element_bytes=4)
+        with TemporaryDirectory() as directory:
+            paths = {
+                key: Path(directory) / f"{key}.json"
+                for key in ("fabric", "schedule", "profile")
+            }
+            paths["fabric"].write_text(
+                json.dumps(composed_fabric_document(source)), encoding="utf-8"
+            )
+            paths["schedule"].write_text(
+                json.dumps(plan_document(schedule)), encoding="utf-8"
+            )
+            bound = command(
+                "bind-fabric-profile",
+                paths["fabric"],
+                "-",
+                "-o",
+                paths["profile"],
+                stdin=named,
+            )
+            self.assertEqual(bound.returncode, 0, bound.stderr)
+            priced = command(
+                "estimate-cost",
+                paths["schedule"],
+                "--profile",
+                paths["profile"],
+                "--count",
+                64,
+                "--element-bytes",
+                4,
+            )
+            self.assertEqual(priced.returncode, 0, priced.stderr)
+            self.assertEqual(
+                json.loads(priced.stdout)["duration_ns"], expected.duration_ns
+            )

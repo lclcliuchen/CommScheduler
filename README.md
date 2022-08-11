@@ -37,6 +37,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 | Repeated pattern or workload witness | Use `solve-pipeline` or `plan-workload` to preserve route choices and operation placements for verification. [Workload guide](docs/workloads.md) |
 | Runtime XML, padded bundle, or exact-size catalog | Use `export`, `export-padded`, or `export-portfolio-catalog`. [Export guide](docs/runtime.md) · [Replay guide](docs/replay.md) |
 | Scratch reservations for a runtime catalog | Use `catalog-memory` to check shared or rank-specific limits before registration. [Memory guide](docs/memory.md) |
+| Dispatch windows under memory limits | Use `catalog-capacity` to find tighter XML registration bounds. [Capacity guide](docs/capacity.md) |
 
 ## Topology, rank placement, and repair
 
@@ -44,6 +45,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 - <a name="import-an-nvidia-topology-capture"></a>[Import an NVIDIA topology capture](docs/topology.md#import-an-nvidia-topology-capture)
 - <a name="compose-a-fabric-from-saved-gpu-maps"></a>[Compose a fabric from saved GPU maps](docs/topology.md#compose-a-fabric-from-saved-gpu-maps)
 - <a name="replicate-a-local-topology-across-hosts"></a>[Replicate a local topology across hosts](docs/topology.md#replicate-a-local-topology-across-hosts)
+- <a name="bind-a-performance-profile-to-devices"></a>[Bind a performance profile to devices](docs/topology.md#bind-a-performance-profile-to-devices)
 - <a name="move-a-verified-plan-to-equivalent-ranks"></a>[Move a verified plan to equivalent ranks](docs/topology.md#move-a-verified-plan-to-equivalent-ranks)
 - <a name="repair-a-schedule-after-a-topology-change"></a>[Repair a schedule after a topology change](docs/topology.md#repair-a-schedule-after-a-topology-change)
 

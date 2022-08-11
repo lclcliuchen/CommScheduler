@@ -62,6 +62,10 @@ from .fabric_io import (
     read_composed_fabric,
     read_fabric_layout,
 )
+from .fabric_performance import (
+    fabric_performance_profile_document,
+    read_fabric_performance_profile,
+)
 from .fabric_topology import (
     ComposedFabric,
     FabricCapacityGroup,
@@ -287,6 +291,7 @@ __all__ = (
     "export_cost_portfolio_catalog",
     "export_fused_reduction_xml",
     "export_msccl_xml",
+    "fabric_performance_profile_document",
     "find_topology_isomorphism",
     "fused_reduction_document",
     "load_fabric_layout",
@@ -305,6 +310,7 @@ __all__ = (
     "read_cost_portfolio",
     "read_distributed_alltoall",
     "read_fabric_layout",
+    "read_fabric_performance_profile",
     "read_fused_reduction",
     "read_hierarchy",
     "read_joint_workload",

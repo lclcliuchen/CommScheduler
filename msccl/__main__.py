@@ -91,7 +91,13 @@ from .catalog_memory import scratch_document
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
 from .exact import DEFAULT_EXACT_TIMEOUT_MS
-from .fabric_io import composed_fabric_document, load_fabric_layout, read_fabric_layout
+from .fabric_io import (
+    composed_fabric_document,
+    load_fabric_layout,
+    read_composed_fabric,
+    read_fabric_layout,
+)
+from .fabric_performance import read_fabric_performance_profile
 from .fabric_topology import DEFAULT_FABRIC_REPLICATION_WORK_ITEMS, replicate_fabric
 from .fused_reduction import DEFAULT_FUSED_WORK_ITEMS
 from .hierarchical_exact import DEFAULT_HIERARCHICAL_WORK_ITEMS
@@ -107,7 +113,7 @@ from .io import (
 )
 from .isomorphism import DEFAULT_ISOMORPHISM_STATES
 from .message import DEFAULT_MESSAGE_WORK_ITEMS
-from .performance import DEFAULT_COST_WORK_ITEMS
+from .performance import DEFAULT_COST_WORK_ITEMS, performance_profile_document
 from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, replan_collective
 from .replication import DEFAULT_MAX_WORK_ITEMS
 from .runtime_reader import MAX_XML_BYTES
@@ -191,6 +197,14 @@ def _replicate_fabric(args):
         max_work_items=args.max_work_items,
     )
     _write_fabric(args, fabric)
+
+
+def _bind_fabric_profile(args):
+    if args.fabric == args.profile == "-":
+        raise ValueError("only one input document can come from standard input")
+    fabric = read_composed_fabric(_read(args.fabric))
+    profile = read_fabric_performance_profile(fabric, _read(args.profile))
+    _write_json(args.output, performance_profile_document(profile))
 
 
 def _match_topology(args):
@@ -1479,6 +1493,16 @@ def _parser():
     )
     replicated_fabric.set_defaults(handler=_replicate_fabric)
     _fabric_output_arguments(replicated_fabric)
+
+    binding = subcommands.add_parser(
+        "bind-fabric-profile", help="bind named fabric link rates to global ranks"
+    )
+    binding.add_argument(
+        "fabric", help="resolved bundle from compose-fabric or replicate-fabric"
+    )
+    binding.add_argument("profile", help="named fabric timing profile or - for stdin")
+    binding.set_defaults(handler=_bind_fabric_profile)
+    _output_argument(binding)
 
     matching = subcommands.add_parser(
         "match-topology", help="find a verified rank bijection"

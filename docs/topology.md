@@ -80,6 +80,25 @@ corresponding shared port per round. `--leader` is a local rank and
 bounds expansion of the dense cross-host fabric. Python exposes the same
 workflow as `replicate_fabric`.
 
+### Bind a performance profile to devices
+
+A named timing profile identifies each directed link by its `[host, device]`
+endpoints. Rates use bytes per second and startup uses nanoseconds. Use the
+resolved names for shared capacity groups. Binding verifies that the profile
+describes every directed link and shared group in the fabric.
+
+```sh
+msccl compose-fabric examples/fabric-two-hosts/layout.json -o named-fabric.json
+msccl bind-fabric-profile named-fabric.json examples/fabric-two-hosts/performance.json -o profile.json
+msccl estimate-cost exchange-plan.json --profile profile.json --count 1024 --element-bytes 4
+```
+
+Use the `exchange-plan.json` from the capture example. Reordering hosts
+changes the rank IDs while leaving the named rates attached to their original
+devices. The example's input profile gives a 57,228 ns estimate in either
+rank order. Python exposes `read_fabric_performance_profile` and
+`fabric_performance_profile_document`. [Executable profile example](../examples/cost_a_named_fabric.py)
+
 ### Move a verified plan to equivalent ranks
 
 ```sh
