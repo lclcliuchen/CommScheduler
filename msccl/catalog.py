@@ -379,6 +379,11 @@ def _asset_parts(asset):
 
 def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
     """Read a local manifest and verify each relative XML asset before selection."""
+    return _load_catalog(path, documents=None)
+
+
+def _load_catalog(path, *, documents):
+    """Optionally retain the exact verified XML per ID for a subsequent export."""
     manifest = Path(path).resolve()
     raw = _read_local_file(manifest, _MAX_MANIFEST_BYTES, "catalog file")
     data = _decode_unique_json(raw, "catalog")
@@ -431,4 +436,6 @@ def load_runtime_catalog(path: str | Path) -> RuntimeCatalog:
                 else None,
             )
         )
+        if documents is not None:
+            documents[entry["id"]] = document
     return RuntimeCatalog(tuple(loaded))
