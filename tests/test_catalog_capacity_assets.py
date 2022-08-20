@@ -5,7 +5,8 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl.catalog import _load_catalog, load_runtime_catalog
+from msccl.catalog import CatalogEntry, _load_catalog, load_runtime_catalog
+from msccl.catalog_compaction import _compact_entry, _manifest_row
 
 _SOURCE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
@@ -45,3 +46,44 @@ class CatalogAssetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             _load_catalog(self.path, documents=documents)
         self.assertNotIn("wide", documents)
+
+    def test_tightening_keeps_instructions_and_is_byte_idempotent(self):
+        documents = {}
+        catalog = _load_catalog(self.path, documents=documents)
+        for entry, expected in zip(catalog.entries, (63, 64), strict=True):
+            compact, payload = _compact_entry(entry, documents[entry.id])
+            self.assertEqual(compact.max_bytes, expected)
+            self.assertEqual(compact.program.stats.max_bytes, expected)
+            self.assertEqual(compact.program._actions, entry.program._actions)
+            self.assertEqual(compact.program._dependencies, entry.program._dependencies)
+            self.assertEqual(compact.priority, entry.priority)
+            self.assertEqual(sha256(payload).hexdigest(), compact.sha256)
+            self.assertEqual(_compact_entry(compact, payload), (compact, payload))
+            self.assertEqual(_manifest_row(compact)["xml"], compact.asset)
+
+    def test_explicit_datatypes_and_permission_survive_tightening(self):
+        source = (self.root / "wide.xml").read_bytes()
+        entry = CatalogEntry(
+            "special",
+            "wide.xml",
+            sha256(source).hexdigest(),
+            source,
+            dtypes=("float32", "int32"),
+            priority=-2,
+            min_bytes=17,
+            max_bytes=64,
+            allow_input_writes=True,
+        )
+        compact, _ = _compact_entry(entry, source)
+        row = _manifest_row(compact)
+        self.assertEqual(row["max_bytes"], 57)
+        self.assertEqual(row["min_bytes"], 17)
+        self.assertEqual(row["priority"], -2)
+        self.assertEqual(row["dtypes"], ["float32", "int32"])
+        self.assertTrue(row["allow_input_writes"])
+
+    def test_entry_refuses_another_valid_document(self):
+        documents = {}
+        wide, basic = _load_catalog(self.path, documents=documents).entries
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            _compact_entry(wide, documents[basic.id])
