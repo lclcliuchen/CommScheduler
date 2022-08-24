@@ -5,8 +5,18 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl.catalog import CatalogEntry, _load_catalog, load_runtime_catalog
-from msccl.catalog_compaction import _compact_entry, _manifest_row
+from msccl.catalog import (
+    CatalogEntry,
+    CatalogQuery,
+    _load_catalog,
+    load_runtime_catalog,
+)
+from msccl.catalog_compaction import (
+    _compact_entry,
+    _manifest_row,
+    export_compact_catalog,
+)
+from msccl.catalog_memory import catalog_scratch
 
 _SOURCE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
@@ -87,3 +97,63 @@ class CatalogAssetTests(unittest.TestCase):
         wide, basic = _load_catalog(self.path, documents=documents).entries
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             _compact_entry(wide, documents[basic.id])
+
+    def install(self, manifest, assets):
+        output = self.root.parent / "smaller"
+        output.mkdir()
+        path = output / "catalog.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        for filename, payload in assets.items():
+            self.assertEqual(filename, f"program-{sha256(payload).hexdigest()}.xml")
+            (output / filename).write_bytes(payload)
+        return path
+
+    def test_compact_export_preserves_all_routing_decisions(self):
+        original = load_runtime_catalog(self.path)
+        manifest, assets = export_compact_catalog(
+            self.path, max_scratch_bytes=64, rank_limits={1: 31}
+        )
+        path = self.install(manifest, assets)
+        compact = load_runtime_catalog(path)
+        (group,) = catalog_scratch(compact)
+        self.assertEqual(group.total_reserved_bytes, 95)
+        self.assertEqual(export_compact_catalog(path), (manifest, assets))
+        for width in (1, 2, 4, 8):
+            for count in range(1, 130):
+                call = CatalogQuery("allreduce", 2, count, width)
+                before = original.select(call)
+                after = compact.select(call)
+                self.assertEqual(
+                    getattr(before, "id", None), getattr(after, "id", None)
+                )
+                self.assertEqual(
+                    [m.compatible for m in original.inspect(call)],
+                    [m.compatible for m in compact.inspect(call)],
+                )
+
+    def test_budget_failure_retains_the_original(self):
+        before = {p.name: p.read_bytes() for p in self.root.iterdir() if p.is_file()}
+        for opts, error in [
+            ({"rank_limits": {1: 30}}, "rank 1 needs 31"),
+            ({"max_scratch_bytes": 63}, "rank 0 needs 64"),
+            ({"rank_limits": {2: 500}}, "outside"),
+        ]:
+            with self.assertRaisesRegex(ValueError, error):
+                export_compact_catalog(self.path, **opts)
+        self.assertEqual(
+            before, {p.name: p.read_bytes() for p in self.root.iterdir() if p.is_file()}
+        )
+
+    def test_shared_asset_can_split_when_catalog_windows_differ(self):
+        data = json.loads(self.path.read_bytes())
+        basic = data["entries"][0]
+        data["entries"].append(dict(basic, id="large", min_bytes=64, max_bytes=80))
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        manifest, assets = export_compact_catalog(self.path)
+        self.assertEqual(len(assets), 3)
+        entries = {
+            e.id: e
+            for e in load_runtime_catalog(self.install(manifest, assets)).entries
+        }
+        self.assertEqual(entries["basic"].program.stats.max_bytes, 64)
+        self.assertEqual(entries["large"].program.stats.max_bytes, 80)

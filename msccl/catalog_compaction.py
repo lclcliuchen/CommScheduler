@@ -2,12 +2,23 @@
 
 """Build a new registration catalog with unchanged eligible messages."""
 
+import json
+from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
+from pathlib import Path
 from xml.etree import ElementTree as XML
 
-from .catalog import CatalogEntry
+from .catalog import (
+    _MAX_ASSET_BYTES,
+    _MAX_MANIFEST_BYTES,
+    CATALOG_FORMAT,
+    CatalogEntry,
+    RuntimeCatalog,
+    _load_catalog,
+)
 from .catalog_capacity import entry_capacity, message_spans
+from .catalog_memory import catalog_scratch
 from .io import custom_collective_document
 from .runtime_reader import _parse_xml
 
@@ -61,3 +72,62 @@ def _manifest_row(entry):
     if entry.dtypes is not None:
         row["dtypes"] = [dtype.value for dtype in entry.dtypes]
     return row
+
+
+def _manifest_bytes(manifest):
+    return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def export_compact_catalog(
+    path: str | Path,
+    *,
+    max_scratch_bytes: int | None = None,
+    rank_limits: Mapping[int, int] | None = None,
+) -> tuple[dict, dict[str, bytes]]:
+    """Reprice a verified local catalog, preserving every scalar and call.
+
+    The returned manifest names only the returned XML assets. No files are
+    written. Per-rank limits are unambiguous only for a single rank count.
+    A budget that would discard eligible calls fails the whole export.
+    """
+    documents = {}
+    catalog = _load_catalog(path, documents=documents)
+    entries = []
+    assets = {}
+    total_bytes = 0
+    for original in catalog.entries:
+        entry, payload = _compact_entry(original, documents[original.id])
+        # Loading a catalog charges every reference, including shared XML.
+        total_bytes += len(payload)
+        if total_bytes > _MAX_ASSET_BYTES:
+            raise ValueError("compacted XML exceeds the catalog byte limit")
+        assets[entry.asset] = payload
+        entries.append(entry)
+    compact = RuntimeCatalog(tuple(entries))
+    ranks = None
+    if rank_limits is not None:
+        sizes = {entry.program.stats.ranks for entry in entries}
+        if len(sizes) != 1:
+            raise ValueError("rank limits require one communicator size")
+        ranks = sizes.pop()
+    groups = catalog_scratch(
+        compact,
+        ranks=ranks,
+        max_scratch_bytes=max_scratch_bytes,
+        rank_limits=rank_limits,
+    )
+    for group in groups:
+        for row in group.by_rank:
+            if row.excess_bytes:
+                raise ValueError(
+                    f"{group.ranks}-rank communicator rank {row.rank} needs "
+                    f"{row.reserved_bytes} scratch bytes to preserve all calls "
+                    f"(limit {row.limit_bytes})"
+                )
+    manifest = {
+        "format": CATALOG_FORMAT,
+        "entries": [_manifest_row(entry) for entry in compact.entries],
+    }
+    if len(_manifest_bytes(manifest)) > _MAX_MANIFEST_BYTES:
+        raise ValueError("compacted manifest exceeds the catalog byte limit")
+    return manifest, assets
