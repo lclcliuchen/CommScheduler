@@ -3,6 +3,7 @@
 """Build a new registration catalog with unchanged eligible messages."""
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
@@ -131,3 +132,57 @@ def export_compact_catalog(
     if len(_manifest_bytes(manifest)) > _MAX_MANIFEST_BYTES:
         raise ValueError("compacted manifest exceeds the catalog byte limit")
     return manifest, assets
+
+
+def write_compact_catalog(
+    path: str | Path,
+    directory: str | Path,
+    *,
+    max_scratch_bytes: int | None = None,
+    rank_limits: Mapping[int, int] | None = None,
+) -> Path:
+    """Write verified XML files and then the manifest in a new directory.
+
+    Existing directories are never reused. Ordinary write failures remove
+    only files opened by this call. After a process interruption, the absence
+    of catalog.json identifies a directory whose assets are incomplete.
+    """
+    manifest, assets = export_compact_catalog(
+        path, max_scratch_bytes=max_scratch_bytes, rank_limits=rank_limits
+    )
+    root = Path(directory)
+    root.mkdir(mode=0o700)
+    written = {}
+
+    def write(name, payload):
+        target = root / name
+        with target.open("xb") as stream:
+            written[target] = os.fstat(stream.fileno())
+            if stream.write(payload) != len(payload):
+                raise OSError(f"incomplete write to {name}")
+        return target
+
+    try:
+        for name, xml in sorted(assets.items()):
+            write(name, xml)
+        ready = write("catalog.pending", _manifest_bytes(manifest))
+        final = root / "catalog.json"
+        final.hardlink_to(ready)
+        written[final] = written[ready]
+        ready.unlink()
+        return final
+    except BaseException as error:
+        for target in reversed(written):
+            try:
+                if os.path.samestat(written[target], target.lstat()):
+                    target.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup:
+                error.add_note(f"Could not remove {target.name}: {cleanup}")
+        try:
+            root.rmdir()
+        except OSError:
+            # Leave third-party files alone and report the original failure.
+            pass
+        raise
