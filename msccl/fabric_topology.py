@@ -121,6 +121,18 @@ class ComposedFabric:
     locations: tuple[RankLocation, ...]
 
 
+def _rank_index(fabric):
+    if not isinstance(fabric, ComposedFabric):
+        raise TypeError("rank lookup requires a composed fabric")
+    ranks = {location: rank for rank, location in enumerate(fabric.locations)}
+    if (
+        len(fabric.locations) != fabric.topology.ranks
+        or len(ranks) != fabric.topology.ranks
+    ):
+        raise ValueError("fabric rank lookup requires one unique location per rank")
+    return ranks
+
+
 def compose_fabric(
     hosts: Iterable[FabricHost],
     links: Iterable[FabricLink] = (),

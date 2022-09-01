@@ -3,7 +3,7 @@
 """Bind fabric timing profiles to the current communicator rank order."""
 
 from .fabric_io import _location
-from .fabric_topology import ComposedFabric
+from .fabric_topology import ComposedFabric, _rank_index
 from .io import _array, _record, topology_document
 from .performance import (
     PERFORMANCE_FORMAT,
@@ -13,18 +13,6 @@ from .performance import (
 )
 
 FABRIC_PERFORMANCE_FORMAT = "msccl.fabric-performance/v2"
-
-
-def _rank_index(fabric):
-    if not isinstance(fabric, ComposedFabric):
-        raise TypeError("fabric timing profiles require a composed fabric")
-    ranks = {location: rank for rank, location in enumerate(fabric.locations)}
-    if (
-        len(fabric.locations) != fabric.topology.ranks
-        or len(ranks) != fabric.topology.ranks
-    ):
-        raise ValueError("fabric timing profiles require one unique location per rank")
-    return ranks
 
 
 def read_fabric_performance_profile(
