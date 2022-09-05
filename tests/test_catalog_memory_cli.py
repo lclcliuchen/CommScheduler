@@ -35,6 +35,40 @@ class CatalogMemoryCommandTests(unittest.TestCase):
         self.assertEqual(before, after)
         return status, output.getvalue(), error.getvalue()
 
+    def test_compact_command_publishes_under_limits_and_refuses_replacement(self):
+        destination = self.assets.parent / "output"
+        options = [
+            str(destination),
+            "--rank-limit",
+            "1",
+            "31",
+            "--max-scratch-bytes",
+            "64",
+        ]
+        self.assertEqual(self.invoke(*options, command="compact-catalog"), (0, "", ""))
+        target = destination / "catalog.json"
+        result = scratch_document(load_runtime_catalog(target))
+        self.assertEqual(result["communicators"][0]["total_reserved_bytes"], 95)
+        before = target.read_bytes()
+        self.assertEqual(self.invoke(*options, command="compact-catalog")[0], 2)
+        self.assertEqual(before, target.read_bytes())
+
+    def test_compact_command_refuses_lossy_or_ambiguous_limits(self):
+        destination = self.assets.parent / "output"
+        for limits, pattern in (
+            (["--rank-limit", "1", "30"], "rank 1 needs 31"),
+            (
+                ["--rank-limit", "0", "128", "--rank-limit", "0", "64"],
+                "duplicate scratch",
+            ),
+        ):
+            code, output, error = self.invoke(
+                str(destination), *limits, command="compact-catalog"
+            )
+            self.assertEqual((code, output), (2, ""))
+            self.assertIn(pattern, error)
+            self.assertFalse(destination.exists())
+
     def test_capacity_distinguishes_tight_and_original_reservations(self):
         args = ["--ranks", "2", "--max-scratch-bytes", "64", "--rank-limit", "1", "31"]
         self.assertEqual(self.invoke(*args)[0], 1)

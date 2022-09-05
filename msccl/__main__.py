@@ -87,6 +87,7 @@ from . import (
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .catalog_capacity import capacity_document
+from .catalog_compaction import write_compact_catalog
 from .catalog_memory import scratch_document
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
@@ -1026,6 +1027,15 @@ def _rank_limits(args):
     return limits or None
 
 
+def _compact_catalog(args):
+    write_compact_catalog(
+        args.catalog,
+        args.directory,
+        max_scratch_bytes=args.max_scratch_bytes,
+        rank_limits=_rank_limits(args),
+    )
+
+
 def _catalog_memory(args):
     report = args.analyze(
         load_runtime_catalog(args.catalog),
@@ -1226,6 +1236,22 @@ def _simulate_padded(args):
         max_work_items=args.max_work_items,
     )
     _write_json(args.output, asdict(result))
+
+
+def _catalog_budget_arguments(parser, rank_requirement):
+    parser.add_argument("catalog", type=Path, help="local runtime catalog JSON")
+    parser.add_argument(
+        "--max-scratch-bytes", type=int, help="cap registration on each rank"
+    )
+    parser.add_argument(
+        "--rank-limit",
+        type=int,
+        nargs=2,
+        metavar=("RANK", "BYTES"),
+        action="append",
+        default=[],
+        help=f"cap a specific rank. {rank_requirement}. Repeat for other ranks",
+    )
 
 
 def _output_argument(parser):
@@ -2029,23 +2055,19 @@ def _parser():
         ),
     ):
         memory = subcommands.add_parser(name, help=description)
-        memory.add_argument("catalog", type=Path, help="local runtime catalog JSON")
+        _catalog_budget_arguments(memory, "Requires --ranks")
         memory.add_argument(
             "--ranks", type=int, help="inspect only this communicator size"
         )
-        memory.add_argument(
-            "--max-scratch-bytes", type=int, help="cap registration on each rank"
-        )
-        memory.add_argument(
-            "--rank-limit",
-            type=int,
-            nargs=2,
-            metavar=("RANK", "BYTES"),
-            action="append",
-            default=[],
-            help="cap a specific rank. Requires --ranks. Repeat for other ranks",
-        )
         memory.set_defaults(handler=_catalog_memory, analyze=analyze)
+
+    compact = subcommands.add_parser(
+        "compact-catalog",
+        help="export a verified catalog with tighter registration bounds",
+    )
+    _catalog_budget_arguments(compact, "Requires a single communicator size")
+    compact.add_argument("directory", type=Path, help="new output directory")
+    compact.set_defaults(handler=_compact_catalog)
 
     selection = subcommands.add_parser(
         "select-runtime", help="explain which verified catalog program matches a call"
