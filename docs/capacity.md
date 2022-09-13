@@ -47,6 +47,50 @@ Status 0 indicates feasible bounds. Status 1 indicates insufficient capacity
 and still prints the full report. Status 2 means the input is invalid.
 Recheck a rebuilt catalog with `catalog-memory` before loading its XML.
 
+**Build a separate deployment directory**
+
+From the repository root, choose a new directory on a filesystem that
+supports hard links. An existing directory is never replaced.
+
+```sh
+msccl compact-catalog examples/runtime-catalog/catalog.json deployment \
+  --max-scratch-bytes 64 --rank-limit 1 31
+msccl catalog-memory deployment/catalog.json --ranks 2 \
+  --max-scratch-bytes 64 --rank-limit 1 31
+```
+
+The output should show a peak of 64 and a total of 95 bytes. The export
+validates every XML program again, checks that its aligned message sizes
+are unchanged, then registers the digest of the new XML in the manifest.
+Programs using the same input XML can get different output assets if
+their dispatch windows differ. A tighter budget that would remove a
+single valid call stops the export before the directory is created.
+With multiple communicator sizes, use a shared cap or split the input
+catalog by size before specifying rank limits.
+
+Load only a finished directory with `catalog.json`. The manifest is
+published last. A process interruption may leave an incomplete directory,
+which can be inspected separately before choosing another destination.
+The new XML may have a narrower selection window outside this catalog.
+Keep consumers of other manifests on their existing version.
+
+For an in-memory build, `export_compact_catalog` returns a manifest and
+a mapping of filenames to XML bytes.
+
+```python
+from hashlib import sha256
+from msccl.catalog_compaction import export_compact_catalog
+
+manifest, assets = export_compact_catalog(
+    "examples/runtime-catalog/catalog.json",
+    max_scratch_bytes=64,
+    rank_limits={1: 31},
+)
+assert len(assets) == 2
+for row in manifest["entries"]:
+    assert sha256(assets[row["xml"]]).hexdigest() == row["sha256"]
+```
+
 **Check alignment**
 
 ```python
