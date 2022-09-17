@@ -114,6 +114,21 @@ state budget. Supply a known mapping with `--mapping` to verify and use it
 directly. Transplanting relabels stock collective layouts as well as operations
 and checks the new plan's output provenance.
 
+When you have both named fabric bundles, derive the mapping from their device
+locations and check that it preserves the topology limits.
+
+```sh
+msccl migrate-fabric-plan source-plan.json source-fabric.json target-fabric.json -o target-plan.json
+msccl migrate-fabric-plan source-plan.json source-fabric.json target-fabric.json \
+  --format inputs --inputs source-inputs.json --elements-per-chunk 2 -o target-inputs.json
+```
+
+Use `--format mapping` to inspect both rank orders. Input packing reorders
+AllToAll's destination segments and ReduceScatter's owner segments as well
+as the rank arrays. In Python, `migrate_fabric_plan` also returns a
+`restore_replay` method to recover the source order and input offsets of
+the destination's CPU results.
+
 ### Repair a schedule after a topology change
 
 ```sh

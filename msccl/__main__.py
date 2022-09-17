@@ -98,6 +98,7 @@ from .fabric_io import (
     read_composed_fabric,
     read_fabric_layout,
 )
+from .fabric_migration import migrate_fabric_plan
 from .fabric_performance import read_fabric_performance_profile
 from .fabric_topology import DEFAULT_FABRIC_REPLICATION_WORK_ITEMS, replicate_fabric
 from .fused_reduction import DEFAULT_FUSED_WORK_ITEMS
@@ -206,6 +207,33 @@ def _bind_fabric_profile(args):
     fabric = read_composed_fabric(_read(args.fabric))
     profile = read_fabric_performance_profile(fabric, _read(args.profile))
     _write_json(args.output, performance_profile_document(profile))
+
+
+def _migrate_fabric_plan(args):
+    if (args.schedule, args.source, args.target, args.inputs).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    if args.format == "inputs" and args.inputs is None:
+        raise ValueError("--format inputs requires --inputs")
+    if args.format != "inputs" and (
+        args.inputs is not None or args.elements_per_chunk is not None
+    ):
+        raise ValueError("--inputs and --elements-per-chunk require --format inputs")
+    migration = migrate_fabric_plan(
+        read_plan(_read(args.schedule)),
+        read_composed_fabric(_read(args.source)),
+        read_composed_fabric(_read(args.target)),
+    )
+    if args.format == "mapping":
+        document = {
+            "source_to_target": migration.source_to_target,
+            "target_to_source": migration.target_to_source,
+        }
+    elif args.format == "inputs":
+        width = 1 if args.elements_per_chunk is None else args.elements_per_chunk
+        document = migration.pack_inputs(_read(args.inputs), elements_per_chunk=width)
+    else:
+        document = plan_document(migration.plan)
+    _write_json(args.output, document)
 
 
 def _match_topology(args):
@@ -1529,6 +1557,24 @@ def _parser():
     binding.add_argument("profile", help="named fabric timing profile or - for stdin")
     binding.set_defaults(handler=_bind_fabric_profile)
     _output_argument(binding)
+
+    migration = subcommands.add_parser(
+        "migrate-fabric-plan", help="move a plan between verified device rank maps"
+    )
+    migration.add_argument("schedule", help="portable plan in source rank order")
+    migration.add_argument("source", help="original composed fabric bundle")
+    migration.add_argument("target", help="destination composed fabric bundle")
+    migration.add_argument(
+        "--format", choices=("schedule", "mapping", "inputs"), default="schedule"
+    )
+    migration.add_argument(
+        "--inputs", help="per-rank JSON scalar arrays in source order"
+    )
+    migration.add_argument(
+        "--elements-per-chunk", type=int, help="scalar width of each input chunk"
+    )
+    migration.set_defaults(handler=_migrate_fabric_plan)
+    _output_argument(migration)
 
     matching = subcommands.add_parser(
         "match-topology", help="find a verified rank bijection"

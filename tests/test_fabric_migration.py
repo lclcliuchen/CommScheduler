@@ -1,6 +1,10 @@
+import json
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from test_cli import command
 from test_fabric_topology import _heterogeneous_fabric
 
 from msccl import (
@@ -15,8 +19,10 @@ from msccl import (
     replay_plan,
     verify_runtime_replay,
 )
+from msccl.fabric_io import composed_fabric_document
 from msccl.fabric_migration import migrate_fabric_plan
 from msccl.fabric_topology import RankLocation, compose_fabric
+from msccl.io import plan_document, read_plan
 
 
 def _layouts():
@@ -108,3 +114,48 @@ class FabricMigrationTests(unittest.TestCase):
             ValueError, "outside the destination input buffers"
         ):
             migration.restore_replay(wrong_origin)
+
+    def test_cli_extracts_a_plan_and_packs_its_original_peer_buffers(self):
+        original, moved = _layouts()
+        plan = compile_distributed_alltoall(original.topology, original.groups).plan
+        expected = migrate_fabric_plan(plan, original, moved)
+        source_values = _inputs(plan, 2)
+        with TemporaryDirectory() as directory:
+            source, target, schedule = (
+                Path(directory) / filename
+                for filename in ("source.json", "target.json", "schedule.json")
+            )
+            for path, document in (
+                (source, composed_fabric_document(original)),
+                (target, composed_fabric_document(moved)),
+                (schedule, plan_document(plan)),
+            ):
+                path.write_text(json.dumps(document), encoding="utf-8")
+            args = ("migrate-fabric-plan", schedule, source, target)
+            migrated = command(*args)
+            self.assertEqual(migrated.returncode, 0, migrated.stderr)
+            self.assertEqual(read_plan(json.loads(migrated.stdout)), expected.plan)
+            mapping = command(*args, "--format", "mapping")
+            self.assertEqual(mapping.returncode, 0, mapping.stderr)
+            self.assertEqual(
+                tuple(json.loads(mapping.stdout)["source_to_target"]),
+                expected.source_to_target,
+            )
+            payload = command(
+                *args,
+                "--format",
+                "inputs",
+                "--inputs",
+                "-",
+                "--elements-per-chunk",
+                2,
+                stdin=json.dumps(source_values),
+            )
+            self.assertEqual(payload.returncode, 0, payload.stderr)
+            self.assertEqual(
+                tuple(map(tuple, json.loads(payload.stdout))),
+                expected.pack_inputs(source_values, elements_per_chunk=2),
+            )
+            missing = command(*args, "--format", "inputs")
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("--format inputs requires --inputs", missing.stderr)

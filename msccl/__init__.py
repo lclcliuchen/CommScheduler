@@ -62,6 +62,7 @@ from .fabric_io import (
     read_composed_fabric,
     read_fabric_layout,
 )
+from .fabric_migration import FabricPlanMigration, FabricReplay, migrate_fabric_plan
 from .fabric_performance import (
     fabric_performance_profile_document,
     read_fabric_performance_profile,
@@ -209,6 +210,8 @@ __all__ = (
     "FabricHandoff",
     "FabricHost",
     "FabricLink",
+    "FabricPlanMigration",
+    "FabricReplay",
     "FusedReductionError",
     "FusedReductionStats",
     "FusedReductionTrace",
@@ -298,6 +301,7 @@ __all__ = (
     "load_rank_buffers",
     "load_runtime_catalog",
     "materialize_pipeline",
+    "migrate_fabric_plan",
     "pack_padded_inputs",
     "pad_custom_plan",
     "padded_layout_document",
