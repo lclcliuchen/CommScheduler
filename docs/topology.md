@@ -125,9 +125,11 @@ msccl migrate-fabric-plan source-plan.json source-fabric.json target-fabric.json
 
 Use `--format mapping` to inspect both rank orders. Input packing reorders
 AllToAll's destination segments and ReduceScatter's owner segments as well
-as the rank arrays. In Python, `migrate_fabric_plan` also returns a
-`restore_replay` method to recover the source order and input offsets of
-the destination's CPU results.
+as the rank arrays. In Python, `migrate_fabric_plan` returns a migration
+with `restore_replay` to recover the source order and input offsets of
+the destination's CPU results. The [reranked AllToAll example](../examples/rerank_fabric_exchange.py)
+checks these buffers with smaller XML chunks and verifies all 50 original
+input offsets.
 
 ### Repair a schedule after a topology change
 

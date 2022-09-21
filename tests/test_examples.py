@@ -35,6 +35,40 @@ class ExampleTests(unittest.TestCase):
             {"rounds": 6, "outputs": [[10, 49, 131]] * 3},
         )
 
+    def test_reranked_exchange_restores_sources_despite_finer_runtime_chunks(self):
+        self.assertEqual(
+            self.run_example("rerank_fabric_exchange"),
+            {
+                "source_to_target": [3, 4, 0, 1, 2],
+                "target_rank_zero_input": [
+                    204,
+                    205,
+                    206,
+                    207,
+                    208,
+                    209,
+                    200,
+                    201,
+                    202,
+                    203,
+                ],
+                "runtime_loop_chunks": 10,
+                "source_rank_zero_output": [
+                    0,
+                    1,
+                    100,
+                    101,
+                    200,
+                    201,
+                    300,
+                    301,
+                    400,
+                    401,
+                ],
+                "checked_origins": 50,
+            },
+        )
+
     def test_named_fabric_cost_survives_host_reranking(self):
         self.assertEqual(
             self.run_example("cost_a_named_fabric"),
