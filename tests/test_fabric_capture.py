@@ -7,7 +7,13 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_fabric_io import named_layout_document
 
-from msccl import Link, RankGroup
+from msccl import (
+    Link,
+    RankGroup,
+    compile_distributed_alltoall,
+    parse_nvidia_smi_topology,
+    replay_plan,
+)
 from msccl.fabric_io import load_fabric_layout, read_fabric_layout
 from msccl.fabric_topology import RankLocation
 
@@ -27,6 +33,41 @@ def _capture_layout(reference):
 
 
 class FabricCaptureTests(unittest.TestCase):
+    def test_selected_capture_devices_preserve_physical_direction_in_new_order(self):
+        imported = parse_nvidia_smi_topology(_CAPTURE.decode("utf-8"))
+        selected = imported.select_devices(("GPU0", "GPU2"))
+        self.assertEqual(selected.gpu_labels, ("GPU0", "GPU2"))
+        self.assertEqual(selected.topology.links, (Link(0, 1, 3), Link(1, 0, 2)))
+        for labels, pattern in (
+            ((), "at least one device"),
+            (("GPU0", "GPU0"), "must be distinct"),
+            (("GPU8",), "unknown GPU label 'GPU8'"),
+        ):
+            with (
+                self.subTest(labels=labels),
+                self.assertRaisesRegex(ValueError, pattern),
+            ):
+                imported.select_devices(labels)
+
+    def test_selected_devices_keep_gateway_labels_and_change_comm_rank_ids(self):
+        root = Path(__file__).resolve().parents[1] / "examples/fabric-two-hosts"
+        named = json.loads((root / "layout.json").read_text(encoding="utf-8"))
+        named["hosts"][1]["capture"]["devices"] = ["GPU1", "GPU7"]
+        fabric = read_fabric_layout(named, capture_directory=root)
+        self.assertEqual(
+            fabric.locations[2:],
+            (RankLocation("right-host", "GPU1"), RankLocation("right-host", "GPU7")),
+        )
+        self.assertEqual(fabric.groups[1], RankGroup(3, (2, 3)))
+        self.assertIn(Link(1, 3, 2, 5), fabric.topology.links)
+        self.assertIn(Link(2, 0, 1, 8), fabric.topology.links)
+        plan = compile_distributed_alltoall(fabric.topology, fabric.groups).plan
+        data = tuple(tuple(rank * 10 + peer for peer in range(4)) for rank in range(4))
+        self.assertEqual(
+            replay_plan(plan, data).values,
+            tuple(tuple(row[peer] for row in data) for peer in range(4)),
+        )
+
     def test_saved_capture_resolves_relative_to_layout_and_retains_gpu_labels(self):
         with TemporaryDirectory() as folder:
             parent = Path(folder)

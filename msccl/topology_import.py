@@ -3,10 +3,11 @@
 """Read saved NVIDIA GPU topology matrices without querying the host."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from .model import Link, Topology
+from .topology_selection import select_topology_ranks
 
 _DEVICE = re.compile(r"(?:GPU|NIC|DD)(?:0|[1-9][0-9]*)")
 _NVLINK = re.compile(r"NV([1-9][0-9]*)")
@@ -24,6 +25,26 @@ class ImportedNvidiaTopology:
 
     topology: Topology
     gpu_labels: tuple[str, ...]
+
+    def select_devices(self, devices: Iterable[str]) -> "ImportedNvidiaTopology":
+        """Keep the requested GPU labels in local communicator rank order."""
+        if isinstance(devices, str):
+            raise TypeError("visible GPU devices must be a sequence of labels")
+        selected = tuple(devices)
+        known = {label: rank for rank, label in enumerate(self.gpu_labels)}
+        if not selected:
+            raise ValueError("visible GPU selection requires at least one device")
+        if any(not isinstance(label, str) for label in selected):
+            raise ValueError("visible GPU labels must be strings")
+        if len(set(selected)) != len(selected):
+            raise ValueError("visible GPU labels must be distinct")
+        for label in selected:
+            if label not in known:
+                raise ValueError(f"unknown GPU label {label!r} in topology capture")
+        topology = select_topology_ranks(
+            self.topology, (known[label] for label in selected)
+        )
+        return ImportedNvidiaTopology(topology, selected)
 
 
 def _header(fields: Sequence[str]) -> tuple[tuple[str, ...], int]:

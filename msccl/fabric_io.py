@@ -40,7 +40,7 @@ def _location(value):
 
 
 def _capture(value, directory):
-    entry = _record(value, "fabric capture reference", ("path",), ("sha256",))
+    entry = _record(value, "fabric capture reference", ("path",), ("sha256", "devices"))
     if directory is None:
         raise ValueError("fabric capture paths require a capture directory")
     file = directory.joinpath(
@@ -61,7 +61,12 @@ def _capture(value, directory):
             )
         if sha256(data).hexdigest() != expected:
             raise ValueError(f"fabric capture checksum differs for {entry['path']!r}")
-    return parse_nvidia_smi_topology(data.decode("utf-8"))
+    imported = parse_nvidia_smi_topology(data.decode("utf-8"))
+    if "devices" in entry:
+        imported = imported.select_devices(
+            _array(entry["devices"], "visible capture devices")
+        )
+    return imported
 
 
 def _host(value, directory):
