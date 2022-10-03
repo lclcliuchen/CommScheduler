@@ -68,6 +68,33 @@ class FabricCaptureTests(unittest.TestCase):
             tuple(tuple(row[peer] for row in data) for peer in range(4)),
         )
 
+    def test_import_topology_cli_respects_order_and_rejects_unknown_devices(self):
+        with TemporaryDirectory() as folder:
+            capture = Path(folder) / "capture.txt"
+            capture.write_bytes(_CAPTURE)
+            output = Path(folder) / "topology.json"
+            result = command(
+                "import-topology", capture, "--devices", "GPU0", "GPU2", "-o", output
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            content = output.read_text(encoding="utf-8")
+            topology = json.loads(content)
+            self.assertEqual(topology["ranks"], 2)
+            self.assertEqual(
+                [
+                    (link["source"], link["target"], link["capacity"])
+                    for link in topology["links"]
+                ],
+                [(0, 1, 3), (1, 0, 2)],
+            )
+
+            result = command(
+                "import-topology", capture, "--devices", "GPU8", "-o", output
+            )
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("unknown GPU label 'GPU8'", result.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), content)
+
     def test_saved_capture_resolves_relative_to_layout_and_retains_gpu_labels(self):
         with TemporaryDirectory() as folder:
             parent = Path(folder)

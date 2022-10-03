@@ -172,6 +172,7 @@ from .runtime_reader import (
 from .runtime_xml import export_msccl_xml
 from .scratch import ScratchAllocationError
 from .topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
+from .topology_selection import select_topology_ranks
 from .workload import (
     WorkloadJob,
     WorkloadJobStats,
@@ -331,6 +332,7 @@ __all__ = (
     "replicate_fabric",
     "select_plan_by_cost",
     "select_portfolio_plan",
+    "select_topology_ranks",
     "simulate",
     "simulate_padded_message",
     "simulate_runtime_message",

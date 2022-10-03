@@ -167,6 +167,8 @@ def _import_topology(args):
         else Path(args.capture).read_text(encoding="utf-8")
     )
     imported = parse_nvidia_smi_topology(capture)
+    if args.devices is not None:
+        imported = imported.select_devices(args.devices)
     _write_json(args.output, topology_document(imported.topology))
 
 
@@ -1501,6 +1503,9 @@ def _parser():
         "import-topology", help="read a saved NVIDIA GPU topology matrix"
     )
     imported.add_argument("capture", help="path to an nvidia-smi topo -m capture")
+    imported.add_argument(
+        "--devices", nargs="+", help="visible GPU labels in communicator rank order"
+    )
     imported.set_defaults(handler=_import_topology)
     _output_argument(imported)
 

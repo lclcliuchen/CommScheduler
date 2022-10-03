@@ -31,6 +31,16 @@ msccl import-topology gpu-topology.txt -o topology.json
 
 The importer reads a saved capture or standard input with `msccl import-topology -`. Planner ranks follow the GPU column order, so a header starting with `GPU2 GPU0` assigns rank 0 to `GPU2` and rank 1 to `GPU0`. The Python function `parse_nvidia_smi_topology(text)` returns the graph and that mapping in `gpu_labels`. NIC and affinity fields are parsed for alignment.
 
+Pass the ordered GPU labels used by the application when they differ from the
+capture header. Only directed links between selected GPUs enter the graph.
+The Python APIs are `ImportedNvidiaTopology.select_devices(labels)` for
+captured GPU labels and `select_topology_ranks(topology, ordered_ranks)` for
+arbitrary previously numbered topologies.
+
+```sh
+msccl import-topology examples/fabric-two-hosts/right.txt --devices GPU1 GPU7 -o visible-topology.json
+```
+
 Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capacity 1, with costs 2 through 6 for `PIX`, `PXB`, `PHB`, `NODE`, and `SYS`, respectively. These model weights support offline planning. Configure shared capacity groups explicitly and use hardware measurements for bandwidth and peer-access evaluation. [NVIDIA topology command reference](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
 
 ### Compose a fabric from saved GPU maps
@@ -40,6 +50,10 @@ Use a local topology and ordered `devices`, or a `capture` reference to a
 saved plain-text GPU matrix with its optional `sha256`. The layout resolves
 each capture beside the manifest. Host order and GPU column order determine
 the global ranks. [Two-host example](../examples/fabric-two-hosts/layout.json)
+
+A capture reference can set `"devices": ["GPU1", "GPU7"]` to select those GPUs
+in local rank order. A selected host must still include the devices named in
+its leader, inter-host links, and shared capacity groups.
 
 ```sh
 msccl compose-fabric examples/fabric-two-hosts/layout.json --format topology -o fabric.json
