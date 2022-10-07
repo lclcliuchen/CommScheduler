@@ -113,6 +113,27 @@ class ExampleTests(unittest.TestCase):
         )
         self.assertEqual(result["checked_output_origins"], 25)
 
+    def test_visible_devices_exchange_preserves_rank_order_and_origins(self):
+        result = self.run_example("exchange_on_visible_devices")
+        self.assertEqual(
+            result["locations"],
+            [
+                ["left-host", "GPU2"],
+                ["left-host", "GPU0"],
+                ["right-host", "GPU1"],
+                ["right-host", "GPU7"],
+            ],
+        )
+        self.assertEqual(result["group_peaks"], {"left-uplink": 1, "shared-fabric": 1})
+        self.assertEqual(
+            result["values"],
+            [[100 * sender + peer for sender in range(4)] for peer in range(4)],
+        )
+        self.assertEqual(
+            result["source_offsets"],
+            [[[[sender, peer]] for sender in range(4)] for peer in range(4)],
+        )
+
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_hierarchical_allreduce_fits_scratch_budget(self):
         self.assertEqual(
