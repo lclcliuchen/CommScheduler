@@ -11,9 +11,10 @@ from .fabric_topology import (
     FabricHost,
     FabricLink,
     RankLocation,
+    _fabric_host_groups,
     compose_fabric,
 )
-from .hierarchy import HIERARCHY_FORMAT, _partition, read_hierarchy
+from .hierarchy import HIERARCHY_FORMAT, read_hierarchy
 from .io import (
     _array,
     _decode_unique_json,
@@ -172,7 +173,6 @@ def read_composed_fabric(value) -> ComposedFabric:
         raise ValueError(f"expected composed fabric format {COMPOSED_FABRIC_FORMAT}")
     topology = read_topology(document["topology"])
     groups = read_hierarchy(document["hierarchy"])
-    _partition(topology, groups)
     locations = []
     for rank, item in enumerate(_array(document["ranks"], "fabric rank map")):
         entry = _record(item, "fabric rank", ("rank", "host", "device"))
@@ -182,12 +182,5 @@ def read_composed_fabric(value) -> ComposedFabric:
         locations.append(RankLocation(entry["host"], entry["device"]))
     if len(locations) != topology.ranks or len(set(locations)) != topology.ranks:
         raise ValueError("fabric rank map requires one unique location per rank")
-    hosts = set()
-    for group in groups:
-        host = locations[group.leader].host
-        if host in hosts or any(locations[rank].host != host for rank in group.members):
-            raise ValueError(
-                "fabric rank map and hierarchy must describe the same host groups"
-            )
-        hosts.add(host)
+    _fabric_host_groups(topology, groups, locations)
     return ComposedFabric(topology, groups, tuple(locations))

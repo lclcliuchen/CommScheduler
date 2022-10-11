@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from itertools import permutations
 from urllib.parse import quote
 
-from .hierarchy import RankGroup
+from .hierarchy import RankGroup, _partition
 from .model import CapacityGroup, Link, Topology, _integer
+from .topology_selection import select_topology_ranks
 
 DEFAULT_FABRIC_REPLICATION_WORK_ITEMS = 100_000
 
@@ -131,6 +132,78 @@ def _rank_index(fabric):
     ):
         raise ValueError("fabric rank lookup requires one unique location per rank")
     return ranks
+
+
+def _fabric_host_groups(topology, groups, locations):
+    _partition(topology, groups)
+    hosts = {}
+    for group in groups:
+        host = locations[group.leader].host
+        if host in hosts or any(locations[rank].host != host for rank in group.members):
+            raise ValueError(
+                "fabric rank map and hierarchy must describe the same host groups"
+            )
+        hosts[host] = group
+    return hosts
+
+
+def select_fabric_devices(
+    fabric: ComposedFabric,
+    devices: Iterable[RankLocation],
+    *,
+    leaders: Iterable[RankLocation] = (),
+) -> ComposedFabric:
+    """Extract a communicator in the supplied device order from a resolved fabric.
+
+    A surviving host keeps its leader unless an explicit selected replacement
+    is provided. Links and shared capacities are restricted to surviving devices.
+    """
+    ranks = _rank_index(fabric)
+    original_groups = _fabric_host_groups(
+        fabric.topology, fabric.groups, fabric.locations
+    )
+    new_ranks, old_ranks = {}, []
+    members = defaultdict(list)
+    for new, device in enumerate(devices):
+        if not isinstance(device, RankLocation):
+            raise TypeError("selected fabric devices must be RankLocation records")
+        if device not in ranks:
+            raise ValueError(
+                f"selected fabric device {device.device!r} is unknown on {device.host!r}"
+            )
+        if device in new_ranks:
+            raise ValueError(
+                f"fabric selection repeats device {device.device!r} on {device.host!r}"
+            )
+        new_ranks[device] = new
+        old_ranks.append(ranks[device])
+        members[device.host].append(new)
+
+    topology = select_topology_ranks(fabric.topology, old_ranks)
+    replacements = {}
+    for device in leaders:
+        if not isinstance(device, RankLocation):
+            raise TypeError("replacement leaders must be RankLocation records")
+        if device not in new_ranks:
+            raise ValueError(
+                f"replacement leader {device.device!r} on {device.host!r} must be selected"
+            )
+        if device.host in replacements:
+            raise ValueError(
+                f"fabric selection names multiple leaders for {device.host!r}"
+            )
+        replacements[device.host] = device
+
+    groups = []
+    for host, group in members.items():
+        original_leader = fabric.locations[original_groups[host].leader]
+        leader = replacements.get(host, original_leader)
+        if leader not in new_ranks:
+            raise ValueError(
+                f"select a replacement for excluded leader {leader.device!r} on {host!r}"
+            )
+        groups.append(RankGroup(new_ranks[leader], tuple(group)))
+    return ComposedFabric(topology, tuple(groups), tuple(new_ranks))
 
 
 def compose_fabric(
