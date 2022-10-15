@@ -75,6 +75,7 @@ from .fabric_topology import (
     RankLocation,
     compose_fabric,
     replicate_fabric,
+    select_fabric_devices,
 )
 from .frontier import ParetoFrontier, ParetoPoint, compile_pareto_frontier
 from .fused_exact import FusedReductionError, compile_fused_reduction
@@ -330,6 +331,7 @@ __all__ = (
     "replan_collective",
     "replay_plan",
     "replicate_fabric",
+    "select_fabric_devices",
     "select_plan_by_cost",
     "select_portfolio_plan",
     "select_topology_ranks",

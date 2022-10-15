@@ -1,5 +1,9 @@
+import json
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from test_cli import command
 
 from msccl import (
     CapacityGroup,
@@ -11,8 +15,8 @@ from msccl import (
     load_fabric_layout,
     read_composed_fabric,
     replay_plan,
+    select_fabric_devices,
 )
-from msccl.fabric_topology import select_fabric_devices
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples/fabric-two-hosts/layout.json"
 _LEFT_SOURCE = RankLocation("left-host", "GPU2")
@@ -101,3 +105,49 @@ class FabricSelectionTests(unittest.TestCase):
                 self.assertRaisesRegex(exception, pattern),
             ):
                 select_fabric_devices(self.fabric, devices, leaders=leaders)
+
+    def test_cli_extracts_a_host_rank_map_and_checks_leader_before_writing(self):
+        encoded = json.dumps(composed_fabric_document(self.fabric))
+        selected = command(
+            "select-fabric",
+            "-",
+            "--device",
+            "right-host",
+            "GPU1",
+            "--device",
+            "left-host",
+            "GPU2",
+            "--leader",
+            "right-host",
+            "GPU1",
+            "--leader",
+            "left-host",
+            "GPU2",
+            "--format",
+            "ranks",
+            stdin=encoded,
+        )
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(
+            json.loads(selected.stdout),
+            [
+                {"rank": 0, "host": "right-host", "device": "GPU1"},
+                {"rank": 1, "host": "left-host", "device": "GPU2"},
+            ],
+        )
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "bundle.json"
+            output.write_text(encoded, encoding="utf-8")
+            rejected = command(
+                "select-fabric",
+                "-",
+                "--device",
+                "right-host",
+                "GPU4",
+                "-o",
+                output,
+                stdin=encoded,
+            )
+            self.assertEqual(rejected.returncode, 2, rejected.stderr)
+            self.assertIn("replacement for excluded leader 'GPU7'", rejected.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), encoded)

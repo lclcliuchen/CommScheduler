@@ -15,6 +15,7 @@ from . import (
     CustomRequest,
     DType,
     RankBuffers,
+    RankLocation,
     Request,
     RuntimeProtocol,
     StockCollective,
@@ -63,6 +64,7 @@ from . import (
     read_workload_jobs,
     read_workload_schedule,
     replay_plan,
+    select_fabric_devices,
     select_plan_by_cost,
     select_portfolio_plan,
     simulate,
@@ -201,6 +203,16 @@ def _replicate_fabric(args):
         max_work_items=args.max_work_items,
     )
     _write_fabric(args, fabric)
+
+
+def _select_fabric(args):
+    source = read_composed_fabric(_read(args.fabric))
+    selected = select_fabric_devices(
+        source,
+        (RankLocation(*device) for device in args.device),
+        leaders=(RankLocation(*device) for device in args.leader),
+    )
+    _write_fabric(args, selected)
 
 
 def _bind_fabric_profile(args):
@@ -1552,6 +1564,29 @@ def _parser():
     )
     replicated_fabric.set_defaults(handler=_replicate_fabric)
     _fabric_output_arguments(replicated_fabric)
+
+    selected_fabric = subcommands.add_parser(
+        "select-fabric", help="extract an ordered communicator from a resolved fabric"
+    )
+    selected_fabric.add_argument("fabric", help="resolved bundle or - for stdin")
+    selected_fabric.add_argument(
+        "--device",
+        action="append",
+        nargs=2,
+        required=True,
+        metavar=("HOST", "GPU"),
+        help="select a device in rank order (repeat for each rank)",
+    )
+    selected_fabric.add_argument(
+        "--leader",
+        action="append",
+        default=[],
+        nargs=2,
+        metavar=("HOST", "GPU"),
+        help="use a selected device as that host's leader",
+    )
+    selected_fabric.set_defaults(handler=_select_fabric)
+    _fabric_output_arguments(selected_fabric)
 
     binding = subcommands.add_parser(
         "bind-fabric-profile", help="bind named fabric link rates to global ranks"

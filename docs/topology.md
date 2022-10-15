@@ -73,6 +73,19 @@ together. Python exposes `load_fabric_layout` and `read_fabric_layout`, with
 `compose_fabric` for already loaded hosts. Use `read_composed_fabric` to
 check that a resolved rank map and hierarchy still describe the same hosts.
 
+Use `select-fabric` on a resolved bundle to extract a communicator after
+device allocation. Repeat `--device HOST GPU` in global rank order. When you
+omit a participating host's leader, use `--leader HOST GPU` to set a new one.
+The selected topology retains existing links between selected devices
+and the capacity limits on those links. The Python entry point is
+`select_fabric_devices`.
+
+```sh
+msccl compose-fabric examples/fabric-two-hosts/layout.json -o complete-fabric.json
+msccl select-fabric complete-fabric.json --device right-host GPU1 --device left-host GPU0 \
+  --device right-host GPU7 --device left-host GPU2 -o visible-fabric.json
+```
+
 Run `python examples/exchange_across_named_hosts.py` to verify the five-rank
 example's CPU results and original input offsets through the exported XML.
 It completes the exchange in 13 plan rounds at one chunk per shared group
