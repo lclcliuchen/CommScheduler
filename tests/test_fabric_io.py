@@ -150,6 +150,34 @@ class FabricDocumentsTests(unittest.TestCase):
             planned = json.loads(plan.stdout)
             self.assertEqual(planned["topology"], json.loads(bundle.stdout)["topology"])
             self.assertEqual(len(planned["outputs"]), 5)
+            from_bundle = command(
+                "plan-distributed-alltoall", "--fabric", "-", stdin=bundle.stdout
+            )
+            self.assertEqual(from_bundle.returncode, 0, from_bundle.stderr)
+            self.assertEqual(json.loads(from_bundle.stdout), planned)
+
+    def test_distributed_planning_checks_fabric_and_separate_input_combinations(self):
+        for flags, pattern in (
+            (("--topology", "graph.json"), "--topology requires --hierarchy"),
+            (
+                ("--fabric", "fabric.json", "--hierarchy", "hierarchy.json"),
+                "--hierarchy requires --topology",
+            ),
+            (("--fabric", "-", "--local-template", "-"), "only one input document"),
+        ):
+            with self.subTest(flags=flags):
+                result = command("plan-distributed-alltoall", *flags, stdin="{}")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(pattern, result.stderr)
+
+        fabric = read_fabric_layout(named_layout_document())
+        invalid = composed_fabric_document(fabric)
+        invalid["ranks"][2]["host"] = invalid["ranks"][0]["host"]
+        result = command(
+            "plan-distributed-alltoall", "--fabric", "-", stdin=json.dumps(invalid)
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("same host groups", result.stderr)
 
     def test_cli_rejects_unknown_devices_before_replacing_saved_output(self):
         document = named_layout_document()

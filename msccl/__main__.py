@@ -543,10 +543,18 @@ def _check_hierarchical(args):
 
 
 def _plan_distributed(args):
-    if (args.topology, args.hierarchy, args.local_template).count("-") > 1:
+    if (args.topology, args.hierarchy, args.fabric, args.local_template).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
-    topology = read_topology(_read(args.topology))
-    hosts = read_hierarchy(_read(args.hierarchy))
+    if args.fabric is None:
+        if args.hierarchy is None:
+            raise ValueError("--topology requires --hierarchy")
+        topology = read_topology(_read(args.topology))
+        hosts = read_hierarchy(_read(args.hierarchy))
+    else:
+        if args.hierarchy is not None:
+            raise ValueError("--hierarchy requires --topology")
+        fabric = read_composed_fabric(_read(args.fabric))
+        topology, hosts = fabric.topology, fabric.groups
     template = read_plan(_read(args.local_template)) if args.local_template else None
     result = compile_distributed_alltoall(
         topology,
@@ -1815,11 +1823,13 @@ def _parser():
     distributed = subcommands.add_parser(
         "plan-distributed-alltoall", help="stitch local AllToAll across directed hosts"
     )
-    distributed.add_argument(
-        "--topology", required=True, help="v2 topology JSON document"
+    distributed_input = distributed.add_mutually_exclusive_group(required=True)
+    distributed_input.add_argument("--topology", help="v2 topology JSON document")
+    distributed_input.add_argument(
+        "--fabric", help="resolved fabric bundle or - for stdin"
     )
     distributed.add_argument(
-        "--hierarchy", required=True, help="v2 host partition JSON document"
+        "--hierarchy", help="v2 host partition JSON document (required with --topology)"
     )
     distributed.add_argument("--chunks", type=int, default=1)
     distributed.add_argument(

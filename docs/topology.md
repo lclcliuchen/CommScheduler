@@ -84,6 +84,7 @@ and the capacity limits on those links. The Python entry point is
 msccl compose-fabric examples/fabric-two-hosts/layout.json -o complete-fabric.json
 msccl select-fabric complete-fabric.json --device right-host GPU1 --device left-host GPU0 \
   --device right-host GPU7 --device left-host GPU2 -o visible-fabric.json
+msccl plan-distributed-alltoall --fabric visible-fabric.json --format witness -o visible-exchange.json
 ```
 
 Run `python examples/exchange_across_named_hosts.py` to verify the five-rank
