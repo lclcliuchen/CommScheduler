@@ -1,6 +1,7 @@
 import json
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,8 +10,10 @@ from test_fabric_topology import _heterogeneous_fabric
 
 from msccl import (
     GroupPerformance,
+    Link,
     LinkPerformance,
     PerformanceProfile,
+    RankLocation,
     ReductionPerformance,
     Topology,
     compile_distributed_alltoall,
@@ -20,9 +23,10 @@ from msccl import (
 from msccl.fabric_io import composed_fabric_document
 from msccl.fabric_performance import (
     fabric_performance_profile_document,
+    project_fabric_performance_profile,
     read_fabric_performance_profile,
 )
-from msccl.fabric_topology import compose_fabric
+from msccl.fabric_topology import compose_fabric, select_fabric_devices
 from msccl.io import plan_document
 
 
@@ -53,6 +57,73 @@ def named_performance_case():
 
 
 class FabricPerformanceTests(unittest.TestCase):
+    def test_projecting_rates_keeps_physical_links_and_surviving_shared_groups(self):
+        source, _, profile = named_performance_case()
+        old_order = (3, 1, 0, 2)
+        devices = tuple(source.locations[rank] for rank in old_order)
+        target = select_fabric_devices(source, devices)
+        projected = project_fabric_performance_profile(source, target, profile)
+        self.assertEqual(projected.topology, target.topology)
+        self.assertEqual(projected.reduction, profile.reduction)
+        self.assertEqual(projected.round_overhead_ns, profile.round_overhead_ns)
+        expected_links = [
+            LinkPerformance(
+                old_order.index(link.source),
+                old_order.index(link.target),
+                link.startup_ns,
+                link.bytes_per_second,
+            )
+            for link in profile.links
+            if link.source in old_order and link.target in old_order
+        ]
+        self.assertEqual(projected.links, tuple(sorted(expected_links)))
+        self.assertEqual(projected.groups, profile.groups)
+        self.assertLess(len(target.topology.links), len(source.topology.links))
+        named = fabric_performance_profile_document(target, projected)
+        self.assertEqual(read_fabric_performance_profile(target, named), projected)
+
+    def test_projection_drops_empty_group_but_keeps_partial_group_at_same_rate(self):
+        source, _, profile = named_performance_case()
+        target = select_fabric_devices(source, source.locations[:2][::-1])
+        projected = project_fabric_performance_profile(source, target, profile)
+        names = [group.name for group in projected.groups]
+        self.assertEqual(names, ["left-uplink", "rack%2Fa/local"])
+        self.assertEqual(len(projected.topology.capacity_groups[0].links), 1)
+        self.assertEqual(
+            projected.groups, tuple(g for g in profile.groups if g.name in names)
+        )
+
+    def test_projection_rejects_altered_targets_and_source_profiles(self):
+        source, _, profile = named_performance_case()
+        target = select_fabric_devices(source, source.locations[:2])
+        old = target.topology.links[0]
+        changed_link = Link(old.source, old.target, old.capacity, old.cost + 1)
+        changed = replace(
+            target,
+            topology=replace(
+                target.topology, links=(changed_link, *target.topology.links[1:])
+            ),
+        )
+        unknown = replace(
+            target, locations=(RankLocation("rack/a", "GPU8"), *target.locations[1:])
+        )
+        for candidate, other_profile, exception, message in (
+            (target, None, TypeError, "require a PerformanceProfile"),
+            (
+                target,
+                PerformanceProfile(Topology(1, ()), ()),
+                ValueError,
+                "profile must describe the same topology",
+            ),
+            (unknown, profile, ValueError, "GPU8.*absent"),
+            (changed, profile, ValueError, "graph induced"),
+        ):
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(exception, message),
+            ):
+                project_fabric_performance_profile(source, candidate, other_profile)
+
     def test_named_rates_round_trip_and_bind_to_the_reordered_hosts(self):
         source, target, profile = named_performance_case()
         named = json.loads(

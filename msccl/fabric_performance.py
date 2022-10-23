@@ -2,6 +2,8 @@
 
 """Bind fabric timing profiles to the current communicator rank order."""
 
+from dataclasses import replace
+
 from .fabric_io import _location
 from .fabric_topology import ComposedFabric, _rank_index
 from .io import _array, _record, topology_document
@@ -11,6 +13,7 @@ from .performance import (
     performance_profile_document,
     read_performance_profile,
 )
+from .topology_selection import select_topology_ranks
 
 FABRIC_PERFORMANCE_FORMAT = "msccl.fabric-performance/v2"
 
@@ -79,3 +82,43 @@ def fabric_performance_profile_document(
             location = fabric.locations[link[endpoint]]
             link[endpoint] = [location.host, location.device]
     return document
+
+
+def project_fabric_performance_profile(
+    source: ComposedFabric,
+    target: ComposedFabric,
+    profile: PerformanceProfile,
+) -> PerformanceProfile:
+    """Rebind the source's link and group rates to an induced target communicator."""
+    if not isinstance(profile, PerformanceProfile):
+        raise TypeError("fabric timing profiles require a PerformanceProfile")
+    source_ranks = _rank_index(source)
+    _rank_index(target)
+    if profile.topology != source.topology:
+        raise ValueError(
+            "source fabric and performance profile must describe the same topology"
+        )
+    old_ranks = []
+    for device in target.locations:
+        if device not in source_ranks:
+            raise ValueError(
+                f"target device {device.device!r} is absent on source host {device.host!r}"
+            )
+        old_ranks.append(source_ranks[device])
+    if select_topology_ranks(source.topology, old_ranks) != target.topology:
+        raise ValueError(
+            "target topology differs from the graph induced by its source devices"
+        )
+
+    new_ranks = {old: new for new, old in enumerate(old_ranks)}
+    group_names = {group.name for group in target.topology.capacity_groups}
+    return replace(
+        profile,
+        topology=target.topology,
+        links=tuple(
+            replace(link, source=new_ranks[link.source], target=new_ranks[link.target])
+            for link in profile.links
+            if link.source in new_ranks and link.target in new_ranks
+        ),
+        groups=tuple(group for group in profile.groups if group.name in group_names),
+    )
