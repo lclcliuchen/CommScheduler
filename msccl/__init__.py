@@ -65,6 +65,7 @@ from .fabric_io import (
 from .fabric_migration import FabricPlanMigration, FabricReplay, migrate_fabric_plan
 from .fabric_performance import (
     fabric_performance_profile_document,
+    project_fabric_performance_profile,
     read_fabric_performance_profile,
 )
 from .fabric_topology import (
@@ -312,6 +313,7 @@ __all__ = (
     "pipeline_document",
     "place_workload",
     "program_document",
+    "project_fabric_performance_profile",
     "read_composed_fabric",
     "read_cost_portfolio",
     "read_distributed_alltoall",

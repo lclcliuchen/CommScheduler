@@ -101,7 +101,10 @@ from .fabric_io import (
     read_fabric_layout,
 )
 from .fabric_migration import migrate_fabric_plan
-from .fabric_performance import read_fabric_performance_profile
+from .fabric_performance import (
+    project_fabric_performance_profile,
+    read_fabric_performance_profile,
+)
 from .fabric_topology import DEFAULT_FABRIC_REPLICATION_WORK_ITEMS, replicate_fabric
 from .fused_reduction import DEFAULT_FUSED_WORK_ITEMS
 from .hierarchical_exact import DEFAULT_HIERARCHICAL_WORK_ITEMS
@@ -216,10 +219,17 @@ def _select_fabric(args):
 
 
 def _bind_fabric_profile(args):
-    if args.fabric == args.profile == "-":
+    if (args.fabric, args.from_fabric, args.profile).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
     fabric = read_composed_fabric(_read(args.fabric))
-    profile = read_fabric_performance_profile(fabric, _read(args.profile))
+    source = (
+        fabric
+        if args.from_fabric is None
+        else read_composed_fabric(_read(args.from_fabric))
+    )
+    profile = read_fabric_performance_profile(source, _read(args.profile))
+    if args.from_fabric is not None:
+        profile = project_fabric_performance_profile(source, fabric, profile)
     _write_json(args.output, performance_profile_document(profile))
 
 
@@ -1603,6 +1613,10 @@ def _parser():
         "fabric", help="resolved bundle from compose-fabric or replicate-fabric"
     )
     binding.add_argument("profile", help="named fabric timing profile or - for stdin")
+    binding.add_argument(
+        "--from-fabric",
+        help="source bundle describing every device in the full profile",
+    )
     binding.set_defaults(handler=_bind_fabric_profile)
     _output_argument(binding)
 

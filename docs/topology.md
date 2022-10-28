@@ -127,6 +127,20 @@ devices. The example's input profile gives a 57,228 ns estimate in either
 rank order. Python exposes `read_fabric_performance_profile` and
 `fabric_performance_profile_document`. [Executable profile example](../examples/cost_a_named_fabric.py)
 
+When estimating a selected communicator, pass its full fabric as
+`--from-fabric` to keep the profile rates for the surviving links and groups.
+The binder verifies the full profile and checks that the target graph exactly
+matches the selected source devices. It keeps the original rates for each
+surviving group, including a group with fewer links. Python callers can use
+`project_fabric_performance_profile`.
+
+```sh
+msccl bind-fabric-profile visible-fabric.json examples/fabric-two-hosts/performance.json \
+  --from-fabric complete-fabric.json -o visible-profile.json
+msccl check-distributed visible-exchange.json --format schedule -o visible-plan.json
+msccl estimate-cost visible-plan.json --profile visible-profile.json --count 1024 --element-bytes 4
+```
+
 ### Move a verified plan to equivalent ranks
 
 ```sh

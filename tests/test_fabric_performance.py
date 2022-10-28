@@ -18,6 +18,7 @@ from msccl import (
     Topology,
     compile_distributed_alltoall,
     estimate_plan_cost,
+    read_performance_profile,
     transplant_plan,
 )
 from msccl.fabric_io import composed_fabric_document
@@ -123,6 +124,43 @@ class FabricPerformanceTests(unittest.TestCase):
                 self.assertRaisesRegex(exception, message),
             ):
                 project_fabric_performance_profile(source, candidate, other_profile)
+
+    def test_cli_binds_a_subset_using_the_complete_source_bundle(self):
+        source, _, profile = named_performance_case()
+        order = (4, 1, 2, 0)
+        selected = select_fabric_devices(
+            source, [source.locations[rank] for rank in order]
+        )
+        expected = project_fabric_performance_profile(source, selected, profile)
+        named = fabric_performance_profile_document(source, profile)
+        with TemporaryDirectory() as directory:
+            origin = Path(directory) / "original.json"
+            origin.write_text(
+                json.dumps(composed_fabric_document(source)), encoding="utf-8"
+            )
+            input_profile = Path(directory) / "rates.json"
+            input_profile.write_text(json.dumps(named), encoding="utf-8")
+            bundle = json.dumps(composed_fabric_document(selected))
+            result = command(
+                "bind-fabric-profile",
+                "-",
+                input_profile,
+                "--from-fabric",
+                origin,
+                stdin=bundle,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                read_performance_profile(json.loads(result.stdout)), expected
+            )
+            ordinary = command("bind-fabric-profile", "-", input_profile, stdin=bundle)
+            self.assertEqual(ordinary.returncode, 2, ordinary.stderr)
+            self.assertIn("unknown device", ordinary.stderr)
+            conflicting = command(
+                "bind-fabric-profile", "-", input_profile, "--from-fabric", "-"
+            )
+            self.assertEqual(conflicting.returncode, 2, conflicting.stderr)
+            self.assertIn("only one input document", conflicting.stderr)
 
     def test_named_rates_round_trip_and_bind_to_the_reordered_hosts(self):
         source, target, profile = named_performance_case()
