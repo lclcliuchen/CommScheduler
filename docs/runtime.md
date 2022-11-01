@@ -18,6 +18,19 @@ The caller's message must divide evenly into the declared loop chunks. The exclu
 
 The exporter checks offset, peer, threadblock, and step limits. CPU replay verifies FIFO pairing, cross-block dependencies, and buffer results. The XML retains data dependencies and per-peer order. Device execution can overlap independent ranks, so physical timing and hardware bandwidth require a GPU run. [Pinned runtime XML parser](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc)
 
+Use `--inplace` for a multi-rank `Simple` AllGather when the local input
+already occupies its rank's shard in the receive buffer. The input pointer is
+the output base plus `rank * count` elements in the NCCL call. The exporter
+can receive other shards directly into their disjoint output ranges and
+leave the local shard in place. Use `inplace=True` from Python.
+[Pinned buffer selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L284-L305) · [AllGather dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_gather.h#L92-L108)
+
+```sh
+msccl plan allgather --topology topology.json --chunks 2 -o gather.json
+msccl export gather.json --format msccl-xml --inplace -o gather-inplace.xml
+msccl check-xml gather-inplace.xml
+```
+
 ### Export a low-latency XML program
 
 ```sh

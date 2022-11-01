@@ -154,6 +154,9 @@ class _Lowering:
     def __init__(self, plan, input_counts, channels, protocol, inplace, batch):
         self.plan = plan
         self.inplace = inplace
+        self.inplace_gather = (
+            inplace and plan.request.collective is Collective.ALLGATHER
+        )
         self.max_count = (
             _MAX_NATIVE_COUNT if protocol is RuntimeProtocol.SIMPLE or batch else 1
         )
@@ -170,9 +173,11 @@ class _Lowering:
 
         # A produced slot may live directly in its first output position.
         outputs = {}
-        if not inplace:
+        if not inplace or self.inplace_gather:
             for rank, indices in enumerate(plan.outputs):
                 for offset, index in enumerate(indices):
+                    if self.inplace_gather and offset // plan.request.chunks == rank:
+                        continue
                     outputs.setdefault(Slot(rank, index), _Address("o", offset))
         edges = set()
         for round_ in plan.rounds:
@@ -307,6 +312,12 @@ class _Lowering:
             for offset, index in enumerate(output):
                 slot = Slot(rank, index)
                 source, target = self.addresses[slot], _Address("o", offset)
+                if (
+                    self.inplace_gather
+                    and source.buffer == "i"
+                    and offset == rank * self.plan.request.chunks + source.offset
+                ):
+                    continue
                 if source != target:
                     copies.append((source, target, slot))
             predecessors = finishes.get(rank, ())
@@ -808,6 +819,7 @@ def export_msccl_xml(
     A byte cap bounds the reservation at the emitted max_bytes window.
     Set batch to combine contiguous LL and LL128 copies and transfers.
     Supply max_bytes to widen their default window up to the grid flag limit.
+    In-place Simple AllGather leaves the caller's local shard in its output.
     In-place LL and LL128 AllReduce publishes results after local input reads.
     """
     protocol = _runtime_protocol(protocol)
@@ -836,8 +848,13 @@ def export_msccl_xml(
             "low-latency XML export requires multiple ranks and ordinary lowering"
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
-    if inplace and (not low_latency or kind != "allreduce"):
-        raise ValueError("in-place XML export requires LL or LL128 allreduce")
+    if inplace:
+        inplace_gather = kind == "allgather" and not low_latency and not compact
+        inplace_reduce = kind == "allreduce" and low_latency
+        if not (inplace_gather or inplace_reduce) or plan.topology.ranks == 1:
+            raise ValueError(
+                "in-place XML export requires ordinary Simple allgather or LL/LL128 allreduce with multiple ranks"
+            )
     if max_bytes is None:
         max_bytes = DEFAULT_XML_MAX_BYTES
         step_bytes = protocol.data_bytes_per_step
@@ -870,7 +887,7 @@ def export_msccl_xml(
     document = _render(
         blocks, scratch, kind, chunks, inputs, outputs, max_bytes, protocol, inplace
     )
-    if reuse_scratch or exact_scratch or low_latency:
+    if reuse_scratch or exact_scratch or low_latency or inplace:
         request = plan.request if isinstance(plan.request, CustomRequest) else None
         validate_runtime_program(read_msccl_xml(document), request=request)
     return document

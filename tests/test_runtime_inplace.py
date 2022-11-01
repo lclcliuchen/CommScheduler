@@ -17,6 +17,7 @@ from msccl import (
     RuntimeProtocol,
     Slot,
     Topology,
+    Transfer,
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
@@ -42,6 +43,68 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_simple_allgather_leaves_each_local_shard_in_aliased_output(self):
+        plan = compile_plan(
+            Topology.preset("line", 3, capacity=2), Request("allgather", 2)
+        )
+        document = export_msccl_xml(plan, inplace=True, channels=2, max_scratch_slots=0)
+        root = XML.fromstring(document)
+        self.assertEqual((root.get("inplace"), root.get("outofplace")), ("1", "0"))
+        self.assertEqual(root.findall(".//step[@type='cpy']"), [])
+        self.assertEqual([int(gpu.get("s_chunks")) for gpu in root], [0, 0, 0])
+        for rank, gpu in enumerate(root):
+            local = {rank * 2, rank * 2 + 1}
+            for receive in gpu.findall(".//step[@type='r']"):
+                self.assertEqual(receive.get("dstbuf"), "o")
+                start = int(receive.get("dstoff"))
+                self.assertTrue(
+                    local.isdisjoint(range(start, start + int(receive.get("cnt"))))
+                )
+        inputs = [[100 * rank + index for index in range(4)] for rank in range(3)]
+        result = simulate_runtime_message(
+            read_msccl_xml(document),
+            CatalogQuery("allgather", 3, 4, 4, inplace=True),
+            inputs,
+        )
+        self.assertEqual(
+            result.values, (tuple(value for row in inputs for value in row),) * 3
+        )
+        self.assertEqual(
+            result.origins,
+            (tuple((Slot(rank, index),) for rank in range(3) for index in range(4)),)
+            * 3,
+        )
+
+    def test_simple_allgather_orders_a_returned_chunk_before_replacing_owned_slot(self):
+        plan = compile_plan(Topology.preset("line", 2), Request("allgather", 1))
+        returned = Slot(0, max(plan.outputs[0]) + 1)
+        plan = replace(
+            plan,
+            rounds=(*plan.rounds, (Transfer(Slot(1, plan.outputs[1][0]), returned),)),
+            outputs=((returned.index, plan.outputs[0][1]), plan.outputs[1]),
+        )
+        document = export_msccl_xml(plan, inplace=True, channels=2)
+        gpu = XML.fromstring(document).find("./gpu[@id='0']")
+        self.assertEqual(int(gpu.get("s_chunks")), 1)
+        finishes = gpu.findall(".//step[@type='cpy']")
+        self.assertEqual(len(finishes), 1)
+        self.assertEqual(
+            (
+                finishes[0].get("srcbuf"),
+                finishes[0].get("dstbuf"),
+                finishes[0].get("dstoff"),
+            ),
+            ("s", "o", "0"),
+        )
+        # Both prior peer threadblocks must publish before the aliased copy.
+        local = gpu.find("./tb[@send='-1'][@recv='-1']")
+        self.assertEqual(
+            sum(int(step.get("depid")) >= 0 for step in local.findall("step")), 2
+        )
+        result = simulate_runtime_program(read_msccl_xml(document), [[13], [19]])
+        self.assertEqual(result.values, ((13, 19), (13, 19)))
+        self.assertEqual(result.origins, (((Slot(0, 0),), (Slot(1, 0),)),) * 2)
+
     def test_multichannel_export_stages_values_and_orders_all_alias_writes(self):
         plan = compile_plan(
             Topology.preset("complete", 3, capacity=2), Request("allreduce", 3)
