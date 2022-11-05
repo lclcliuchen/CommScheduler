@@ -31,6 +31,10 @@ msccl export gather.json --format msccl-xml --inplace -o gather-inplace.xml
 msccl check-xml gather-inplace.xml
 ```
 
+For a single-channel ring, add `--compact` to fuse a receive with its
+forwarding send into one instruction. The exporter uses this path when
+it can pair every transfer and prove bounded FIFO progress.
+
 ### Export a low-latency XML program
 
 ```sh

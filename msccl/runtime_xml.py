@@ -406,7 +406,7 @@ def _ordered_compact_blocks(blocks, queues):
     return True
 
 
-def _compact_blocks(plan, input_counts):
+def _compact_blocks(plan, input_counts, *, inplace=False):
     initial = {
         Slot(rank, index): _Address("i", index)
         for rank, count in enumerate(input_counts)
@@ -416,6 +416,10 @@ def _compact_blocks(plan, input_counts):
     for rank, indices in enumerate(plan.outputs):
         for offset, index in enumerate(indices):
             slot = Slot(rank, index)
+            if inplace and offset // plan.request.chunks == rank:
+                if initial.get(slot) != _Address("i", offset % plan.request.chunks):
+                    return None
+                continue
             if slot in outputs:
                 return None
             outputs[slot] = _Address("o", offset)
@@ -849,11 +853,11 @@ def export_msccl_xml(
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
     if inplace:
-        inplace_gather = kind == "allgather" and not low_latency and not compact
+        inplace_gather = kind == "allgather" and not low_latency
         inplace_reduce = kind == "allreduce" and low_latency
         if not (inplace_gather or inplace_reduce) or plan.topology.ranks == 1:
             raise ValueError(
-                "in-place XML export requires ordinary Simple allgather or LL/LL128 allreduce with multiple ranks"
+                "in-place XML export requires Simple allgather or LL/LL128 allreduce with multiple ranks"
             )
     if max_bytes is None:
         max_bytes = DEFAULT_XML_MAX_BYTES
@@ -869,7 +873,11 @@ def export_msccl_xml(
         max_scratch_slots, max_scratch_bytes, max_bytes, chunks
     )
     validate(plan)
-    blocks = _compact_blocks(plan, inputs) if compact and channels == 1 else None
+    blocks = (
+        _compact_blocks(plan, inputs, inplace=inplace)
+        if compact and channels == 1
+        else None
+    )
     if blocks is not None:
         scratch = (0,) * len(inputs)
     else:

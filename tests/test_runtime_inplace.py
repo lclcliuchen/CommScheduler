@@ -43,6 +43,19 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_compact_inplace_allgather_fuses_the_ring_without_touching_its_input(self):
+        plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 1))
+        ordinary = read_msccl_xml(export_msccl_xml(plan, inplace=True))
+        compact = read_msccl_xml(export_msccl_xml(plan, inplace=True, compact=True))
+        self.assertEqual(ordinary.stats.threadblocks, (2,) * 4)
+        self.assertEqual(compact.stats.threadblocks, (1,) * 4)
+        self.assertEqual(compact.stats.instructions, (4,) * 4)
+        self.assertEqual(compact.stats.scratch_chunks, (0,) * 4)
+        inputs = [[3], [5], [7], [11]]
+        result = simulate_runtime_program(compact, inputs)
+        self.assertEqual(result, simulate_runtime_program(ordinary, inputs))
+        self.assertEqual(result.values, ((3, 5, 7, 11),) * 4)
+
     def test_simple_allgather_leaves_each_local_shard_in_aliased_output(self):
         plan = compile_plan(
             Topology.preset("line", 3, capacity=2), Request("allgather", 2)
@@ -104,6 +117,11 @@ class RuntimeInplaceTests(unittest.TestCase):
         result = simulate_runtime_program(read_msccl_xml(document), [[13], [19]])
         self.assertEqual(result.values, ((13, 19), (13, 19)))
         self.assertEqual(result.origins, (((Slot(0, 0),), (Slot(1, 0),)),) * 2)
+        compact_requested = export_msccl_xml(plan, inplace=True, compact=True)
+        self.assertEqual(
+            simulate_runtime_program(read_msccl_xml(compact_requested), [[13], [19]]),
+            result,
+        )
 
     def test_multichannel_export_stages_values_and_orders_all_alias_writes(self):
         plan = compile_plan(
