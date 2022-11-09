@@ -824,7 +824,8 @@ def export_msccl_xml(
     Set batch to combine contiguous LL and LL128 copies and transfers.
     Supply max_bytes to widen their default window up to the grid flag limit.
     In-place Simple AllGather leaves the caller's local shard in its output.
-    In-place LL and LL128 AllReduce publishes results after local input reads.
+    In-place Simple ReduceScatter and LL/LL128 AllReduce publish their results
+    after local input reads.
     """
     protocol = _runtime_protocol(protocol)
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
@@ -853,11 +854,10 @@ def export_msccl_xml(
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
     if inplace:
-        inplace_gather = kind == "allgather" and not low_latency
-        inplace_reduce = kind == "allreduce" and low_latency
-        if not (inplace_gather or inplace_reduce) or plan.topology.ranks == 1:
+        supported = {"allreduce"} if low_latency else {"allgather", "reduce_scatter"}
+        if kind not in supported or plan.topology.ranks == 1:
             raise ValueError(
-                "in-place XML export requires Simple allgather or LL/LL128 allreduce with multiple ranks"
+                "in-place XML export requires Simple allgather or reduce-scatter, or LL/LL128 allreduce, with multiple ranks"
             )
     if max_bytes is None:
         max_bytes = DEFAULT_XML_MAX_BYTES
@@ -873,11 +873,8 @@ def export_msccl_xml(
         max_scratch_slots, max_scratch_bytes, max_bytes, chunks
     )
     validate(plan)
-    blocks = (
-        _compact_blocks(plan, inputs, inplace=inplace)
-        if compact and channels == 1
-        else None
-    )
+    can_fuse = compact and channels == 1 and (not inplace or kind == "allgather")
+    blocks = _compact_blocks(plan, inputs, inplace=inplace) if can_fuse else None
     if blocks is not None:
         scratch = (0,) * len(inputs)
     else:

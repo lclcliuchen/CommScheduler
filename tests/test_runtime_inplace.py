@@ -43,6 +43,70 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_simple_inplace_reduce_scatter_publishes_the_owned_slice_after_peers_finish(
+        self,
+    ):
+        plan = compile_plan(
+            Topology.preset("complete", 3, capacity=2), Request("reduce-scatter", 2)
+        )
+        document = export_msccl_xml(
+            plan, inplace=True, channels=2, compact=True, reuse_scratch=True
+        )
+        root = XML.fromstring(document)
+        for gpu in root:
+            peer_blocks = [
+                block
+                for block in gpu
+                if block.get("recv") != "-1" or block.get("send") != "-1"
+            ]
+            block = gpu.find("./tb[@send='-1'][@recv='-1']")
+            output_writes = [
+                step
+                for step in gpu.iter("step")
+                if step.get("dstbuf") == "o" and int(step.get("dstoff")) >= 0
+            ]
+            self.assertEqual(sum(int(step.get("cnt")) for step in output_writes), 2)
+            self.assertTrue(
+                all(
+                    step in list(block) and step.get("type") == "cpy"
+                    for step in output_writes
+                )
+            )
+            for peer in peer_blocks:
+                self.assertTrue(
+                    any(step.get("depid") == peer.get("id") for step in block)
+                )
+            self.assertFalse(
+                any(
+                    int(step.get("dstoff")) >= 0
+                    for step in gpu.findall(".//step[@dstbuf='i']")
+                )
+            )
+
+        senders = [[100 * rank + offset for offset in range(12)] for rank in range(3)]
+        query = CatalogQuery("reduce_scatter", 3, 4, 4, inplace=True)
+        runtime = read_msccl_xml(document)
+        self.assertEqual(runtime.stats.input_chunks, (6, 6, 6))
+        self.assertEqual(runtime.stats.output_chunks, (2, 2, 2))
+        result = simulate_runtime_message(runtime, query, senders, dtype="int32")
+        self.assertEqual(
+            result.values,
+            tuple(
+                tuple(300 + 3 * index for index in range(4 * rank, 4 * (rank + 1)))
+                for rank in range(3)
+            ),
+        )
+        self.assertEqual(
+            result.origins,
+            tuple(
+                tuple(
+                    tuple(Slot(source, index) for source in range(3))
+                    for index in range(4 * rank, 4 * (rank + 1))
+                )
+                for rank in range(3)
+            ),
+        )
+
     def test_compact_inplace_allgather_fuses_the_ring_without_touching_its_input(self):
         plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 1))
         ordinary = read_msccl_xml(export_msccl_xml(plan, inplace=True))
