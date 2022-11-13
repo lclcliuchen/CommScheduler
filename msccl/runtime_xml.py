@@ -383,6 +383,8 @@ def _ordered_compact_blocks(blocks, queues):
         for index, step in enumerate(steps):
             key = _Reference(block, index)
             prerequisites[key] = [] if previous is None else [previous]
+            if step.instruction.dependency is not None:
+                prerequisites[key].append(step.instruction.dependency)
             previous = key
             if step.send is not None:
                 sends[block.rank, block.send][step.send] = key
@@ -504,6 +506,61 @@ def _compact_blocks(plan, input_counts, *, inplace=False):
         ):
             return None
     return result
+
+
+def _compact_inplace_scatter_blocks(plan):
+    """Fuse direct deliveries into their owners' initialized output shards."""
+    ranks, chunks = plan.topology.ranks, plan.request.chunks
+    peers = ranks - 1
+    if (
+        peers > _PEERS_PER_DIRECTION
+        or chunks > _MAX_STEPS
+        or 1 + ranks + 2 * peers * (chunks + 1) >= _MAX_XML_NODES
+    ):
+        return None
+
+    transfers, reductions = {}, {}
+    for operations in plan.rounds:
+        for operation in operations:
+            destination = transfers if isinstance(operation, Transfer) else reductions
+            destination[operation.target] = operation
+    if len(transfers) != ranks * peers * chunks or len(reductions) != ranks * chunks:
+        return None
+
+    blocks, queues = defaultdict(list), defaultdict(list)
+    for rank, outputs in enumerate(plan.outputs):
+        for offset, index in enumerate(outputs):
+            column = rank * chunks + offset
+            reduction = reductions.get(Slot(rank, index))
+            if (
+                reduction is None
+                or len(reduction.sources) != ranks
+                or reduction.sources[0] != Slot(rank, column)
+            ):
+                return None
+            prior = None
+            output = _Address("o", offset)
+            for operand in reduction.sources[1:]:
+                transfer = transfers.get(operand)
+                if transfer is None or transfer.source.index != column:
+                    return None
+                # A peer's column is outside that peer's own output shard.
+                peer = transfer.source.rank
+                sender, receiver = _Block(peer, send=rank), _Block(rank, recv=peer)
+                queues[peer, rank].append(transfer)
+                blocks[sender].append(
+                    _CompactStep(
+                        _Step("s", _Address("i", column), None, 1, None), send=transfer
+                    )
+                )
+                step = _Step("rrc", output, output, 1, prior)
+                prior = _Reference(receiver, len(blocks[receiver]))
+                blocks[receiver].append(_CompactStep(step, receive=transfer))
+    if not _ordered_compact_blocks(blocks, queues):
+        return None
+    return {
+        block: [step.instruction for step in steps] for block, steps in blocks.items()
+    }
 
 
 @dataclass(slots=True)
@@ -873,8 +930,13 @@ def export_msccl_xml(
         max_scratch_slots, max_scratch_bytes, max_bytes, chunks
     )
     validate(plan)
-    can_fuse = compact and channels == 1 and (not inplace or kind == "allgather")
-    blocks = _compact_blocks(plan, inputs, inplace=inplace) if can_fuse else None
+    blocks = None
+    if compact and channels == 1:
+        blocks = (
+            _compact_inplace_scatter_blocks(plan)
+            if inplace and kind == "reduce_scatter"
+            else _compact_blocks(plan, inputs, inplace=inplace)
+        )
     if blocks is not None:
         scratch = (0,) * len(inputs)
     else:

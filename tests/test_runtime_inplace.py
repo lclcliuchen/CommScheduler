@@ -12,6 +12,7 @@ from test_runtime_reader import _block, _document, _simple, _step
 
 from msccl import (
     CatalogQuery,
+    Reduce,
     Request,
     RuntimeCatalog,
     RuntimeProtocol,
@@ -43,6 +44,84 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_compact_inplace_scatter_accumulates_direct_peers_in_original_sum_order(
+        self,
+    ):
+        plan = compile_plan(
+            Topology.preset("complete", 3, capacity=2), Request("reduce-scatter", 2)
+        )
+        compact = export_msccl_xml(
+            plan, inplace=True, compact=True, max_scratch_slots=0
+        )
+        root = XML.fromstring(compact)
+        self.assertEqual(len(root.findall(".//step[@type='rrc']")), 12)
+        self.assertTrue(
+            all(
+                step.get("srcbuf") == step.get("dstbuf") == "o"
+                for step in root.findall(".//step[@type='rrc']")
+            )
+        )
+        programs = [
+            read_msccl_xml(document)
+            for document in (compact, export_msccl_xml(plan, inplace=True))
+        ]
+        self.assertEqual(programs[0].stats.scratch_chunks, (0, 0, 0))
+        self.assertEqual(programs[0].stats.threadblocks, (4, 4, 4))
+        self.assertEqual(programs[0].stats.instructions, (8, 8, 8))
+        supplied = [[1e8] * 6, [-1e8] * 6, [1.0] * 6]
+        query = CatalogQuery("reduce_scatter", 3, 2, 4, inplace=True, dtype="float32")
+        compact_result, ordinary_result = [
+            simulate_runtime_message(program, query, supplied) for program in programs
+        ]
+        self.assertEqual(compact_result.values, ordinary_result.values)
+        self.assertEqual(compact_result.origins, ordinary_result.origins)
+        self.assertEqual(compact_result.values, ((0.0, 0.0),) * 3)
+
+        reordered = replace(
+            plan,
+            rounds=tuple(
+                tuple(
+                    replace(op, sources=(op.sources[0], *op.sources[:0:-1]))
+                    if isinstance(op, Reduce)
+                    else op
+                    for op in round_
+                )
+                for round_ in plan.rounds
+            ),
+        )
+        reversed_peers = read_msccl_xml(
+            export_msccl_xml(reordered, inplace=True, compact=True, max_scratch_slots=0)
+        )
+        replay = simulate_runtime_message(reversed_peers, query, supplied)
+        self.assertEqual(replay.values, ((1.0, 1.0), (1.0, 1.0), (0.0, 0.0)))
+        self.assertEqual(replay.origins, compact_result.origins)
+
+    def test_compact_inplace_scatter_falls_back_for_relays_and_altered_reduction_order(
+        self,
+    ):
+        tree = compile_plan(Topology.preset("line", 3), Request("reduce-scatter", 1))
+        direct = compile_plan(
+            Topology.preset("complete", 3), Request("reduce-scatter", 1)
+        )
+        changed = replace(
+            direct,
+            rounds=tuple(
+                tuple(
+                    replace(op, sources=op.sources[::-1])
+                    if isinstance(op, Reduce)
+                    else op
+                    for op in round_
+                )
+                for round_ in direct.rounds
+            ),
+        )
+        for plan in (tree, changed):
+            with self.subTest(topology=plan.topology):
+                self.assertEqual(
+                    export_msccl_xml(plan, inplace=True, compact=True),
+                    export_msccl_xml(plan, inplace=True),
+                )
+
     def test_simple_inplace_reduce_scatter_publishes_the_owned_slice_after_peers_finish(
         self,
     ):

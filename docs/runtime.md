@@ -40,6 +40,11 @@ receive pointer is the input base plus `rank * count` elements. The exporter
 stages each reduced shard and publishes it after that rank's peer blocks have
 finished. Scratch reuse remains available. [Pinned buffer selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L298-L305) · [ReduceScatter dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/reduce_scatter.h#L83-L99)
 
+With one channel and `--compact`, direct peer contributions can accumulate
+in that shard without scratch. The compact path requires each reduction to
+start with the original local input and preserves its operand order. Other
+schedules use the staged path.
+
 ```sh
 msccl plan reduce-scatter --topology topology.json --chunks 2 -o scatter.json
 msccl export scatter.json --format msccl-xml --inplace --reuse-scratch -o scatter-inplace.xml
