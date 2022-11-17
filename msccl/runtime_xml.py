@@ -880,8 +880,8 @@ def export_msccl_xml(
     A byte cap bounds the reservation at the emitted max_bytes window.
     Set batch to combine contiguous LL and LL128 copies and transfers.
     Supply max_bytes to widen their default window up to the grid flag limit.
-    In-place Simple AllGather leaves the caller's local shard in its output.
-    In-place Simple ReduceScatter and LL/LL128 AllReduce publish their results
+    In-place AllGather leaves the caller's local shard in its output.
+    In-place ReduceScatter and LL/LL128 AllReduce publish their results
     after local input reads.
     """
     protocol = _runtime_protocol(protocol)
@@ -911,10 +911,12 @@ def export_msccl_xml(
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
     if inplace:
-        supported = {"allreduce"} if low_latency else {"allgather", "reduce_scatter"}
+        supported = {"allgather", "reduce_scatter"}
+        if low_latency:
+            supported.add("allreduce")
         if kind not in supported or plan.topology.ranks == 1:
             raise ValueError(
-                "in-place XML export requires Simple allgather or reduce-scatter, or LL/LL128 allreduce, with multiple ranks"
+                "in-place XML export requires allgather, reduce-scatter, or LL/LL128 allreduce with multiple ranks"
             )
     if max_bytes is None:
         max_bytes = DEFAULT_XML_MAX_BYTES

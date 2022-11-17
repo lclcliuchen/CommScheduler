@@ -79,6 +79,11 @@ buffer. Verification requires local threadblock order or publishing waits for
 aliased reads and writes. Use `--inplace` when selecting or replaying this
 program. Python export takes `inplace=True`. [Pinned in-place selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L309-L371) · [AllReduce dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_reduce.h#L426-L451)
 
+The same rank-relative AllGather and ReduceScatter buffers work with `LL`
+and `LL128`. The low-latency exporter uses ordinary lowering and verifies
+ordered aliased access through local threadblocks and publishing waits.
+`--batch` remains available for aligned copies and transfers.
+
 Add `--batch` or pass `batch=True` to combine contiguous sends, receives,
 and local copies into XML instructions with `cnt` up to 71. The native
 interpreter splits each instruction according to the payload bytes it can

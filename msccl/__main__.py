@@ -1360,7 +1360,7 @@ def _xml_arguments(parser, *, allow_inplace=False):
         parser.add_argument(
             "--inplace",
             action="store_true",
-            help="alias buffers for Simple allgather or reduce-scatter, or LL/LL128 allreduce",
+            help="alias buffers for allgather, reduce-scatter, or LL/LL128 allreduce",
         )
     else:
         parser.set_defaults(inplace=False)

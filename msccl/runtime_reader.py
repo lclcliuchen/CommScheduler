@@ -605,8 +605,14 @@ def read_msccl_xml(
     low_latency = protocol is not RuntimeProtocol.SIMPLE
     if low_latency and ranks == 1:
         raise ValueError("low-latency runtime XML requires multiple ranks")
-    if low_latency and inplace and collective != "allreduce":
-        raise ValueError("low-latency in-place runtime XML requires allreduce")
+    if (
+        low_latency
+        and inplace
+        and collective not in {"allreduce", "allgather", "reduce_scatter"}
+    ):
+        raise ValueError(
+            "low-latency in-place runtime XML requires allreduce, allgather, or reduce-scatter"
+        )
     if "outofplace" in attrs and _number(attrs, "outofplace", 0, 1) == inplace:
         raise ValueError("runtime XML in-place and out-of-place flags are ambiguous")
     if inplace and collective == "custom":

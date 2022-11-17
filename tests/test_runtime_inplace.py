@@ -44,6 +44,90 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_low_latency_allgather_keeps_local_shards_through_aligned_tail_slices(self):
+        plan = compile_plan(
+            Topology.preset("ring", 2, capacity=2), Request("allgather", 2)
+        )
+        for protocol, width in ((RuntimeProtocol.LL, 8194), (RuntimeProtocol.LL128, 3)):
+            with self.subTest(protocol=protocol, width=width):
+                count = width * 2
+                document = export_msccl_xml(
+                    plan,
+                    protocol=protocol,
+                    inplace=True,
+                    batch=True,
+                    max_scratch_slots=0,
+                    max_bytes=1 << 20,
+                )
+                rows = (tuple(range(count)), tuple(range(-count, 0)))
+                runtime = read_msccl_xml(document)
+                checked = simulate_runtime_message(
+                    runtime,
+                    CatalogQuery(
+                        "allgather", 2, count, 4, inplace=True, protocol=protocol
+                    ),
+                    rows,
+                    dtype="int32",
+                )
+                self.assertEqual(
+                    checked.grid_iterations, 2 if protocol is RuntimeProtocol.LL else 1
+                )
+                self.assertEqual(checked.values, (rows[0] + rows[1],) * 2)
+                self.assertEqual(
+                    checked.origins,
+                    (
+                        tuple(
+                            (Slot(rank, index),)
+                            for rank in range(2)
+                            for index in range(count)
+                        ),
+                    )
+                    * 2,
+                )
+
+    def test_low_latency_reduce_scatter_writes_the_owned_alias_after_peer_reads(self):
+        plan = compile_plan(
+            Topology.preset("complete", 3, capacity=2), Request("reduce-scatter", 2)
+        )
+        data = [[100 * rank + index for index in range(12)] for rank in range(3)]
+        for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
+            with self.subTest(protocol=protocol):
+                document = export_msccl_xml(
+                    plan,
+                    protocol=protocol,
+                    inplace=True,
+                    batch=True,
+                    channels=2,
+                    reuse_scratch=True,
+                )
+                checked = simulate_runtime_message(
+                    read_msccl_xml(document),
+                    CatalogQuery(
+                        "reduce_scatter", 3, 4, 4, inplace=True, protocol=protocol
+                    ),
+                    data,
+                    dtype="int32",
+                )
+                self.assertEqual(
+                    checked.values,
+                    tuple(
+                        tuple(
+                            300 + 3 * index for index in range(4 * rank, 4 * (rank + 1))
+                        )
+                        for rank in range(3)
+                    ),
+                )
+                self.assertEqual(
+                    checked.origins,
+                    tuple(
+                        tuple(
+                            tuple(Slot(source, index) for source in range(3))
+                            for index in range(4 * rank, 4 * (rank + 1))
+                        )
+                        for rank in range(3)
+                    ),
+                )
+
     def test_compact_inplace_scatter_accumulates_direct_peers_in_original_sum_order(
         self,
     ):
@@ -388,7 +472,7 @@ class RuntimeInplaceTests(unittest.TestCase):
             export_msccl_xml(plan, inplace=True)
         with self.assertRaisesRegex(ValueError, "in-place XML export requires"):
             export_msccl_xml(
-                compile_plan(source, Request("allgather", 1)),
+                compile_plan(source, Request("alltoall", 1)),
                 protocol="LL128",
                 inplace=True,
             )
