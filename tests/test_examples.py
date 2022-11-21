@@ -134,6 +134,18 @@ class ExampleTests(unittest.TestCase):
             [[[[sender, peer]] for sender in range(4)] for peer in range(4)],
         )
 
+    def test_inplace_shards_recover_an_allreduce_in_the_original_buffers(self):
+        self.assertEqual(
+            self.run_example("replay_inplace_shards"),
+            {
+                "scatter_scratch_slots": [0] * 4,
+                "gather_scratch_slots": [0] * 4,
+                "rank_zero_buffer": list(range(600, 664, 4)),
+                "checked_values": 64,
+                "checked_contributors": 256,
+            },
+        )
+
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_hierarchical_allreduce_fits_scratch_budget(self):
         self.assertEqual(
