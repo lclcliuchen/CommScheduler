@@ -44,6 +44,55 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_low_latency_direct_scatter_keeps_zero_scratch_and_peer_order(self):
+        plan = compile_plan(
+            Topology.preset("complete", 3, capacity=2), Request("reduce-scatter", 2)
+        )
+        rows = [[100 * source + offset for offset in range(12)] for source in range(3)]
+        for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
+            with self.subTest(protocol=protocol):
+                document = export_msccl_xml(
+                    plan,
+                    inplace=True,
+                    protocol=protocol,
+                    compact=True,
+                    max_scratch_slots=0,
+                )
+                root = XML.fromstring(document)
+                for gpu in root:
+                    additions = gpu.findall(".//step[@type='rrc']")
+                    self.assertEqual(
+                        sum(int(step.get("depid")) >= 0 for step in additions), 2
+                    )
+                    self.assertEqual(
+                        sum(int(step.get("hasdep")) for step in additions), 2
+                    )
+                program = read_msccl_xml(document)
+                self.assertEqual(program.stats.scratch_chunks, (0,) * 3)
+                self.assertEqual(program.stats.instructions, (8,) * 3)
+                query = CatalogQuery(
+                    "reduce_scatter", 3, 4, 4, inplace=True, protocol=protocol
+                )
+                origins = tuple(
+                    tuple(
+                        tuple(Slot(source, offset) for source in range(3))
+                        for offset in range(4 * rank, 4 * (rank + 1))
+                    )
+                    for rank in range(3)
+                )
+                result = simulate_runtime_message(program, query, rows, dtype="int32")
+                self.assertEqual(result.origins, origins)
+                self.assertEqual(
+                    result.values,
+                    tuple(
+                        tuple(
+                            300 + 3 * offset
+                            for offset in range(4 * rank, 4 * (rank + 1))
+                        )
+                        for rank in range(3)
+                    ),
+                )
+
     def test_low_latency_allgather_keeps_local_shards_through_aligned_tail_slices(self):
         plan = compile_plan(
             Topology.preset("ring", 2, capacity=2), Request("allgather", 2)

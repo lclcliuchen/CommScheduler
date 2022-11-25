@@ -374,7 +374,7 @@ def _fuse_receive(transfer, users, initial, outputs):
     )
 
 
-def _ordered_compact_blocks(blocks, queues):
+def _ordered_compact_blocks(blocks, queues, *, fifo_chunks=_SIMPLE_FIFO_CHUNKS):
     """Check matching transfer identities and a bounded one-channel FIFO DAG."""
     prerequisites = {}
     sends, receives = defaultdict(dict), defaultdict(dict)
@@ -396,10 +396,10 @@ def _ordered_compact_blocks(blocks, queues):
             return False
         for index, transfer in enumerate(transfers):
             prerequisites[receiver[transfer]].append(sender[transfer])
-            if index >= _SIMPLE_FIFO_CHUNKS:
+            if index >= fifo_chunks:
                 # A fused primitive waits for its input and an outgoing
                 # credit. Require enough credit even with atomic execution.
-                prior = transfers[index - _SIMPLE_FIFO_CHUNKS]
+                prior = transfers[index - fifo_chunks]
                 prerequisites[sender[transfer]].append(receiver[prior])
     try:
         TopologicalSorter(prerequisites).prepare()
@@ -508,7 +508,7 @@ def _compact_blocks(plan, input_counts, *, inplace=False):
     return result
 
 
-def _compact_inplace_scatter_blocks(plan):
+def _compact_inplace_scatter_blocks(plan, *, fifo_chunks):
     """Fuse direct deliveries into their owners' initialized output shards."""
     ranks, chunks = plan.topology.ranks, plan.request.chunks
     peers = ranks - 1
@@ -556,7 +556,7 @@ def _compact_inplace_scatter_blocks(plan):
                 step = _Step("rrc", output, output, 1, prior)
                 prior = _Reference(receiver, len(blocks[receiver]))
                 blocks[receiver].append(_CompactStep(step, receive=transfer))
-    if not _ordered_compact_blocks(blocks, queues):
+    if not _ordered_compact_blocks(blocks, queues, fifo_chunks=fifo_chunks):
         return None
     return {
         block: [step.instruction for step in steps] for block, steps in blocks.items()
@@ -905,7 +905,12 @@ def export_msccl_xml(
     if plan.topology.ranks > _MAX_RANKS:
         raise ValueError(f"MSCCL XML supports at most {_MAX_RANKS} ranks per algorithm")
     low_latency = protocol is not RuntimeProtocol.SIMPLE
-    if low_latency and (plan.topology.ranks == 1 or compact):
+    inplace_scatter = (
+        inplace
+        and not isinstance(plan.request, CustomRequest)
+        and plan.request.collective is Collective.REDUCE_SCATTER
+    )
+    if low_latency and (plan.topology.ranks == 1 or (compact and not inplace_scatter)):
         raise ValueError(
             "low-latency XML export requires multiple ranks and ordinary lowering"
         )
@@ -935,8 +940,8 @@ def export_msccl_xml(
     blocks = None
     if compact and channels == 1:
         blocks = (
-            _compact_inplace_scatter_blocks(plan)
-            if inplace and kind == "reduce_scatter"
+            _compact_inplace_scatter_blocks(plan, fifo_chunks=protocol.fifo_chunks)
+            if inplace_scatter
             else _compact_blocks(plan, inputs, inplace=inplace)
         )
     if blocks is not None:

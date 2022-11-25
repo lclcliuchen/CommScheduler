@@ -68,7 +68,8 @@ covers one grid. Set `--max-bytes` to allow larger messages. Export and
 whole-message replay enforce the 65,536-iteration space in the pinned
 dependency flags. Imported XML byte windows still apply. Use
 `protocol=RuntimeProtocol.LL128` and `max_bytes=16777216` in Python.
-Compact export uses `Simple`. CPU replay checks buffer order, numeric values,
+Compact export supports `Simple` collectives and direct in-place
+ReduceScatter with `LL` or `LL128`. CPU replay checks buffer order, numeric values,
 and contributors. Device timing and selecting protocols on a GPU depend on
 the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
 
@@ -80,9 +81,11 @@ aliased reads and writes. Use `--inplace` when selecting or replaying this
 program. Python export takes `inplace=True`. [Pinned in-place selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L309-L371) · [AllReduce dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_reduce.h#L426-L451)
 
 The same rank-relative AllGather and ReduceScatter buffers work with `LL`
-and `LL128`. The low-latency exporter uses ordinary lowering and verifies
+and `LL128`. The low-latency exporter verifies
 ordered aliased access through local threadblocks and publishing waits.
 `--batch` remains available for aligned copies and transfers.
+`--inplace --compact` uses scratch-free unit instructions for a
+single-channel ReduceScatter whose peers all contribute directly to the owner.
 
 Add `--batch` or pass `batch=True` to combine contiguous sends, receives,
 and local copies into XML instructions with `cnt` up to 71. The native
