@@ -44,6 +44,39 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_low_latency_inplace_ring_fuses_with_native_fifo_credits(self):
+        plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 1))
+        for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
+            with self.subTest(protocol=protocol):
+                document = export_msccl_xml(
+                    plan,
+                    inplace=True,
+                    protocol=protocol,
+                    compact=True,
+                    max_scratch_slots=0,
+                )
+                program = read_msccl_xml(document)
+                self.assertEqual(program.stats.threadblocks, (1,) * 4)
+                self.assertEqual(program.stats.instructions, (4,) * 4)
+                self.assertEqual(program.stats.scratch_chunks, (0,) * 4)
+                query = CatalogQuery(
+                    "allgather", 4, 2, 4, inplace=True, protocol=protocol
+                )
+                rows = tuple((2 * rank, 2 * rank + 1) for rank in range(4))
+                result = simulate_runtime_message(program, query, rows, dtype="int32")
+                self.assertEqual(result.values, (tuple(range(8)),) * 4)
+                self.assertEqual(
+                    result.origins,
+                    (
+                        tuple(
+                            (Slot(rank, index),)
+                            for rank in range(4)
+                            for index in range(2)
+                        ),
+                    )
+                    * 4,
+                )
+
     def test_low_latency_direct_scatter_keeps_zero_scratch_and_peer_order(self):
         plan = compile_plan(
             Topology.preset("complete", 3, capacity=2), Request("reduce-scatter", 2)

@@ -30,9 +30,6 @@ _MAX_RANKS = 1024  # GPU entries under the <algo> node.
 _MAX_XML_NODES = 4096
 _MAX_BUFFER_CHUNKS = 1 << 15  # A signed 16-bit offset indexes a buffer.
 _MAX_REDUCE_FUSION = 16
-# The pinned Simple interpreter consumes NCCL_STEPS / 2 transport steps per
-# single-chunk primitive. Each directed peer FIFO holds two of these chunks.
-_SIMPLE_FIFO_CHUNKS = 2
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -374,7 +371,7 @@ def _fuse_receive(transfer, users, initial, outputs):
     )
 
 
-def _ordered_compact_blocks(blocks, queues, *, fifo_chunks=_SIMPLE_FIFO_CHUNKS):
+def _ordered_compact_blocks(blocks, queues, *, fifo_chunks):
     """Check matching transfer identities and a bounded one-channel FIFO DAG."""
     prerequisites = {}
     sends, receives = defaultdict(dict), defaultdict(dict)
@@ -408,7 +405,7 @@ def _ordered_compact_blocks(blocks, queues, *, fifo_chunks=_SIMPLE_FIFO_CHUNKS):
     return True
 
 
-def _compact_blocks(plan, input_counts, *, inplace=False):
+def _compact_blocks(plan, input_counts, *, inplace, fifo_chunks):
     initial = {
         Slot(rank, index): _Address("i", index)
         for rank, count in enumerate(input_counts)
@@ -485,7 +482,7 @@ def _compact_blocks(plan, input_counts, *, inplace=False):
         block_for(rank): [step for _, step in sorted(entries, key=lambda item: item[0])]
         for rank, entries in timeline.items()
     }
-    if not _ordered_compact_blocks(blocks, queues):
+    if not _ordered_compact_blocks(blocks, queues, fifo_chunks=fifo_chunks):
         return None
     result = {
         block: [step.instruction for step in steps] for block, steps in blocks.items()
@@ -905,12 +902,13 @@ def export_msccl_xml(
     if plan.topology.ranks > _MAX_RANKS:
         raise ValueError(f"MSCCL XML supports at most {_MAX_RANKS} ranks per algorithm")
     low_latency = protocol is not RuntimeProtocol.SIMPLE
-    inplace_scatter = (
-        inplace
-        and not isinstance(plan.request, CustomRequest)
-        and plan.request.collective is Collective.REDUCE_SCATTER
+    inplace_kind = (
+        plan.request.collective
+        if inplace and not isinstance(plan.request, CustomRequest)
+        else None
     )
-    if low_latency and (plan.topology.ranks == 1 or (compact and not inplace_scatter)):
+    compact_alias = inplace_kind in (Collective.ALLGATHER, Collective.REDUCE_SCATTER)
+    if low_latency and (plan.topology.ranks == 1 or (compact and not compact_alias)):
         raise ValueError(
             "low-latency XML export requires multiple ranks and ordinary lowering"
         )
@@ -941,8 +939,10 @@ def export_msccl_xml(
     if compact and channels == 1:
         blocks = (
             _compact_inplace_scatter_blocks(plan, fifo_chunks=protocol.fifo_chunks)
-            if inplace_scatter
-            else _compact_blocks(plan, inputs, inplace=inplace)
+            if inplace_kind is Collective.REDUCE_SCATTER
+            else _compact_blocks(
+                plan, inputs, inplace=inplace, fifo_chunks=protocol.fifo_chunks
+            )
         )
     if blocks is not None:
         scratch = (0,) * len(inputs)
