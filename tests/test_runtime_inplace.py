@@ -44,6 +44,50 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_simple_allreduce_waits_for_rank_local_access_before_alias_writes(self):
+        plan = compile_plan(
+            Topology.preset("complete", 3, capacity=2), Request("allreduce", 2)
+        )
+        document = export_msccl_xml(
+            plan, inplace=True, compact=True, reuse_scratch=True
+        )
+        self.assertEqual(
+            document, export_msccl_xml(plan, inplace=True, reuse_scratch=True)
+        )
+        root = XML.fromstring(document)
+        for gpu in root:
+            local = gpu.find("./tb[@send='-1'][@recv='-1']")
+            for block in gpu:
+                if block is not local:
+                    self.assertTrue(
+                        any(step.get("depid") == block.get("id") for step in local)
+                    )
+            self.assertEqual(
+                sum(
+                    int(step.get("cnt"))
+                    for step in local.findall("step[@dstbuf='o']")
+                    if int(step.get("dstoff")) >= 0
+                ),
+                2,
+            )
+        query = CatalogQuery("allreduce", 3, 4, 4, inplace=True, dtype="int32")
+        program = read_msccl_xml(document)
+        outputs = simulate_runtime_message(
+            program,
+            query,
+            [[300 * rank + index for index in range(4)] for rank in range(3)],
+        )
+        self.assertEqual(outputs.values, ((900, 903, 906, 909),) * 3)
+        self.assertEqual(
+            outputs.origins,
+            (
+                tuple(
+                    tuple(Slot(rank, index) for rank in range(3)) for index in range(4)
+                ),
+            )
+            * 3,
+        )
+
     def test_low_latency_inplace_ring_fuses_with_native_fifo_credits(self):
         plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 1))
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
@@ -551,7 +595,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inplace must be a boolean"):
             export_msccl_xml(plan, protocol="LL", inplace=1)
         with self.assertRaisesRegex(ValueError, "in-place XML export requires"):
-            export_msccl_xml(plan, inplace=True)
+            export_msccl_xml(compile_plan(source, Request("alltoall", 1)), inplace=True)
         with self.assertRaisesRegex(ValueError, "in-place XML export requires"):
             export_msccl_xml(
                 compile_plan(source, Request("alltoall", 1)),

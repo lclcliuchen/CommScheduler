@@ -73,7 +73,7 @@ AllGather rings and direct ReduceScatter. CPU replay checks buffer order, numeri
 and contributors. Device timing and selecting protocols on a GPU depend on
 the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
 
-Add `--inplace` for an `LL` or `LL128` AllReduce export that uses the same
+Add `--inplace` for a `Simple`, `LL`, or `LL128` AllReduce export that uses the same
 input and output buffer on each rank. The exporter stages intermediate values
 in scratch and waits for each rank's input readers before overwriting its
 buffer. Verification requires local threadblock order or publishing waits for

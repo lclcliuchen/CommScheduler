@@ -878,8 +878,8 @@ def export_msccl_xml(
     Set batch to combine contiguous LL and LL128 copies and transfers.
     Supply max_bytes to widen their default window up to the grid flag limit.
     In-place AllGather leaves the caller's local shard in its output.
-    In-place ReduceScatter and LL/LL128 AllReduce publish their results
-    after local input reads.
+    In-place ReduceScatter can accumulate directly in an owned output shard.
+    Staged reductions publish their results after local input reads.
     """
     protocol = _runtime_protocol(protocol)
     if type(channels) is not int or not 1 <= channels <= _MAX_CHANNELS:
@@ -914,12 +914,12 @@ def export_msccl_xml(
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
     if inplace:
-        supported = {"allgather", "reduce_scatter"}
-        if low_latency:
-            supported.add("allreduce")
-        if kind not in supported or plan.topology.ranks == 1:
+        if (
+            kind not in {"allgather", "reduce_scatter", "allreduce"}
+            or plan.topology.ranks == 1
+        ):
             raise ValueError(
-                "in-place XML export requires allgather, reduce-scatter, or LL/LL128 allreduce with multiple ranks"
+                "in-place XML export requires allgather, reduce-scatter, or allreduce with multiple ranks"
             )
     if max_bytes is None:
         max_bytes = DEFAULT_XML_MAX_BYTES
@@ -936,7 +936,7 @@ def export_msccl_xml(
     )
     validate(plan)
     blocks = None
-    if compact and channels == 1:
+    if compact and channels == 1 and (not inplace or compact_alias):
         blocks = (
             _compact_inplace_scatter_blocks(plan, fifo_chunks=protocol.fifo_chunks)
             if inplace_kind is Collective.REDUCE_SCATTER
