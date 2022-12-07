@@ -80,6 +80,10 @@ buffer. Verification requires local threadblock order or publishing waits for
 aliased reads and writes. Use `--inplace` when selecting or replaying this
 program. Python export takes `inplace=True`. [Pinned in-place selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L309-L371) · [AllReduce dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_reduce.h#L426-L451)
 
+For a single-channel `Simple` AllReduce ring, `--compact` uses scratch-free
+fused instructions if every use of the original input precedes the write
+to its aliased output. Other schedules can still use staged lowering.
+
 The same rank-relative AllGather and ReduceScatter buffers work with `LL`
 and `LL128`. The low-latency exporter verifies
 ordered aliased access through local threadblocks and publishing waits.

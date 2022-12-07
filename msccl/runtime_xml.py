@@ -405,7 +405,7 @@ def _ordered_compact_blocks(blocks, queues, *, fifo_chunks):
     return True
 
 
-def _compact_blocks(plan, input_counts, *, inplace, fifo_chunks):
+def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks):
     initial = {
         Slot(rank, index): _Address("i", index)
         for rank, count in enumerate(input_counts)
@@ -415,7 +415,10 @@ def _compact_blocks(plan, input_counts, *, inplace, fifo_chunks):
     for rank, indices in enumerate(plan.outputs):
         for offset, index in enumerate(indices):
             slot = Slot(rank, index)
-            if inplace and offset // plan.request.chunks == rank:
+            if (
+                inplace_kind is Collective.ALLGATHER
+                and offset // plan.request.chunks == rank
+            ):
                 if initial.get(slot) != _Address("i", offset % plan.request.chunks):
                     return None
                 continue
@@ -502,6 +505,16 @@ def _compact_blocks(plan, input_counts, *, inplace, fifo_chunks):
             or 2 + len(input_counts) + len(steps) >= _MAX_XML_NODES
         ):
             return None
+        if inplace_kind is Collective.ALLREDUCE:
+            overwritten = set()
+            for step in steps:
+                if step.source is not None and step.source.buffer == "i":
+                    offset = step.source.offset
+                    if not overwritten.isdisjoint(range(offset, offset + step.count)):
+                        return None
+                if step.target is not None and step.target.buffer == "o":
+                    offset = step.target.offset
+                    overwritten.update(range(offset, offset + step.count))
     return result
 
 
@@ -936,12 +949,15 @@ def export_msccl_xml(
     )
     validate(plan)
     blocks = None
-    if compact and channels == 1 and (not inplace or compact_alias):
+    if compact and channels == 1:
         blocks = (
             _compact_inplace_scatter_blocks(plan, fifo_chunks=protocol.fifo_chunks)
             if inplace_kind is Collective.REDUCE_SCATTER
             else _compact_blocks(
-                plan, inputs, inplace=inplace, fifo_chunks=protocol.fifo_chunks
+                plan,
+                inputs,
+                inplace_kind=inplace_kind,
+                fifo_chunks=protocol.fifo_chunks,
             )
         )
     if blocks is not None:
