@@ -920,20 +920,22 @@ def export_msccl_xml(
         if inplace and not isinstance(plan.request, CustomRequest)
         else None
     )
-    compact_alias = inplace_kind in (Collective.ALLGATHER, Collective.REDUCE_SCATTER)
-    if low_latency and (plan.topology.ranks == 1 or (compact and not compact_alias)):
+    supported_inplace = inplace_kind in (
+        Collective.ALLGATHER,
+        Collective.ALLREDUCE,
+        Collective.REDUCE_SCATTER,
+    )
+    if low_latency and (
+        plan.topology.ranks == 1 or (compact and not supported_inplace)
+    ):
         raise ValueError(
             "low-latency XML export requires multiple ranks and ordinary lowering"
         )
     kind, chunks, inputs, outputs = _collective_layout(plan)
-    if inplace:
-        if (
-            kind not in {"allgather", "reduce_scatter", "allreduce"}
-            or plan.topology.ranks == 1
-        ):
-            raise ValueError(
-                "in-place XML export requires allgather, reduce-scatter, or allreduce with multiple ranks"
-            )
+    if inplace and (not supported_inplace or plan.topology.ranks == 1):
+        raise ValueError(
+            "in-place XML export requires allgather, reduce-scatter, or allreduce with multiple ranks"
+        )
     if max_bytes is None:
         max_bytes = DEFAULT_XML_MAX_BYTES
         step_bytes = protocol.data_bytes_per_step

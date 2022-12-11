@@ -45,33 +45,36 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
-    def test_compact_simple_allreduce_ring_has_no_scratch(self):
+    def test_compact_allreduce_ring_has_no_scratch_for_each_protocol(self):
         plan = compile_plan(Topology.preset("ring", 4), Request("allreduce", 4))
-        document = export_msccl_xml(
-            plan, inplace=True, compact=True, max_scratch_slots=0
-        )
-        runtime = read_msccl_xml(document)
-        self.assertEqual(runtime.stats.threadblocks, (1,) * 4)
-        self.assertEqual(runtime.stats.instructions, (7,) * 4)
-        self.assertEqual(runtime.stats.scratch_chunks, (0,) * 4)
         data = [[100 * rank + offset for offset in range(8)] for rank in range(4)]
-        query = CatalogQuery("allreduce", 4, 8, 4, inplace=True, dtype="int32")
-        checked = simulate_runtime_message(runtime, query, data)
-        self.assertEqual(
-            checked.values, (tuple(600 + 4 * offset for offset in range(8)),) * 4
-        )
-        self.assertEqual(
-            checked.origins,
-            (
-                tuple(
-                    tuple(Slot(rank, offset) for rank in range(4))
-                    for offset in range(8)
-                ),
-            )
-            * 4,
-        )
+        values = (tuple(600 + 4 * offset for offset in range(8)),) * 4
+        origins = (
+            tuple(
+                tuple(Slot(rank, offset) for rank in range(4)) for offset in range(8)
+            ),
+        ) * 4
+        for protocol in RuntimeProtocol:
+            with self.subTest(protocol=protocol):
+                document = export_msccl_xml(
+                    plan,
+                    inplace=True,
+                    protocol=protocol,
+                    compact=True,
+                    max_scratch_slots=0,
+                )
+                runtime = read_msccl_xml(document)
+                self.assertEqual(runtime.stats.threadblocks, (1,) * 4)
+                self.assertEqual(runtime.stats.instructions, (7,) * 4)
+                self.assertEqual(runtime.stats.scratch_chunks, (0,) * 4)
+                query = CatalogQuery(
+                    "allreduce", 4, 8, 4, inplace=True, protocol=protocol, dtype="int32"
+                )
+                checked = simulate_runtime_message(runtime, query, data)
+                self.assertEqual(checked.values, values)
+                self.assertEqual(checked.origins, origins)
 
-    def test_compact_simple_allreduce_falls_back_if_an_output_would_alias_a_later_send(
+    def test_compact_allreduce_falls_back_if_an_output_would_alias_a_later_send(
         self,
     ):
         first, second = Slot(0, 0), Slot(1, 0)
@@ -86,14 +89,19 @@ class RuntimeInplaceTests(unittest.TestCase):
             ),
             ((2,), (2,)),
         )
-        ordinary = export_msccl_xml(planned, inplace=True)
-        self.assertEqual(
-            export_msccl_xml(planned, inplace=True, compact=True), ordinary
-        )
-        self.assertEqual(
-            simulate_runtime_program(read_msccl_xml(ordinary), [[11], [13]]).values,
-            ((24,), (24,)),
-        )
+        for protocol in RuntimeProtocol:
+            with self.subTest(protocol=protocol):
+                ordinary = export_msccl_xml(planned, inplace=True, protocol=protocol)
+                self.assertEqual(
+                    export_msccl_xml(
+                        planned, inplace=True, protocol=protocol, compact=True
+                    ),
+                    ordinary,
+                )
+                checked = simulate_runtime_program(
+                    read_msccl_xml(ordinary), [[11], [13]]
+                )
+                self.assertEqual(checked.values, ((24,), (24,)))
 
     def test_simple_allreduce_waits_for_rank_local_access_before_alias_writes(self):
         plan = compile_plan(

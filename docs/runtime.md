@@ -69,7 +69,7 @@ whole-message replay enforce the 65,536-iteration space in the pinned
 dependency flags. Imported XML byte windows still apply. Use
 `protocol=RuntimeProtocol.LL128` and `max_bytes=16777216` in Python.
 Compact export covers `Simple` schedules and `LL` or `LL128` in-place
-AllGather rings and direct ReduceScatter. CPU replay checks buffer order, numeric values,
+AllGather and AllReduce rings and direct ReduceScatter. CPU replay checks buffer order, numeric values,
 and contributors. Device timing and selecting protocols on a GPU depend on
 the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
 
@@ -80,7 +80,7 @@ buffer. Verification requires local threadblock order or publishing waits for
 aliased reads and writes. Use `--inplace` when selecting or replaying this
 program. Python export takes `inplace=True`. [Pinned in-place selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L309-L371) · [AllReduce dispatch](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/all_reduce.h#L426-L451)
 
-For a single-channel `Simple` AllReduce ring, `--compact` uses scratch-free
+For a single-channel AllReduce ring, `--compact` uses scratch-free
 fused instructions if every use of the original input precedes the write
 to its aliased output. Other schedules can still use staged lowering.
 
