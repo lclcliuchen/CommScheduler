@@ -45,6 +45,32 @@ def _causal_alias(protocol, *, ordered):
 
 
 class RuntimeInplaceTests(unittest.TestCase):
+    def test_compact_ll_allreduce_uses_logical_stride_through_the_terminal_grid(self):
+        plan = compile_plan(Topology.preset("ring", 2), Request("allreduce", 2))
+        count = 2 * (RuntimeProtocol.LL.data_bytes_per_step // 8 + 2)
+        document = export_msccl_xml(
+            plan,
+            protocol="LL",
+            inplace=True,
+            compact=True,
+            max_scratch_slots=0,
+            max_bytes=1 << 20,
+        )
+        runtime = read_msccl_xml(document)
+        query = CatalogQuery(
+            "allreduce", 2, count, 8, protocol="LL", inplace=True, dtype="int64"
+        )
+        inputs = (tuple(range(count)), tuple(100_000 + index for index in range(count)))
+        result = simulate_runtime_message(runtime, query, inputs)
+        self.assertEqual(result.grid_iterations, 2)
+        self.assertEqual(
+            result.values, (tuple(100_000 + 2 * index for index in range(count)),) * 2
+        )
+        self.assertEqual(
+            result.origins,
+            (tuple((Slot(0, index), Slot(1, index)) for index in range(count)),) * 2,
+        )
+
     def test_compact_allreduce_ring_has_no_scratch_for_each_protocol(self):
         plan = compile_plan(Topology.preset("ring", 4), Request("allreduce", 4))
         data = [[100 * rank + offset for offset in range(8)] for rank in range(4)]
