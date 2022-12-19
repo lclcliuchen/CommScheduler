@@ -11,20 +11,30 @@ from .topology_selection import select_topology_ranks
 
 _DEVICE = re.compile(r"(?:GPU|NIC|DD)(?:0|[1-9][0-9]*)")
 _NVLINK = re.compile(r"NV([1-9][0-9]*)")
-_AFFINITY_COLUMNS = (
-    ("CPU", "Affinity"),
-    ("NUMA", "Affinity"),
-    ("GPU", "NUMA", "ID"),
-)
+_AFFINITY_COLUMNS = {
+    ("CPU", "Affinity"): "cpu_affinity",
+    ("NUMA", "Affinity"): "numa_affinity",
+    ("GPU", "NUMA", "ID"): "gpu_numa_id",
+}
 _PCI_COSTS = {"PIX": 2, "PXB": 3, "PHB": 4, "NODE": 5, "SYS": 6}
 
 
 @dataclass(frozen=True, slots=True)
+class NvidiaAffinity:
+    """The reported CPU and memory affinities for one GPU."""
+
+    cpu_affinity: str | None = None
+    numa_affinity: str | None = None
+    gpu_numa_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ImportedNvidiaTopology:
-    """The graph and the original GPU labels in planner rank order."""
+    """The graph, GPU labels and reported affinities in planner rank order."""
 
     topology: Topology
     gpu_labels: tuple[str, ...]
+    affinities: tuple[NvidiaAffinity, ...] = ()
 
     def select_devices(self, devices: Iterable[str]) -> "ImportedNvidiaTopology":
         """Keep the requested GPU labels in local communicator rank order."""
@@ -41,13 +51,15 @@ class ImportedNvidiaTopology:
         for label in selected:
             if label not in known:
                 raise ValueError(f"unknown GPU label {label!r} in topology capture")
-        topology = select_topology_ranks(
-            self.topology, (known[label] for label in selected)
+        ranks = tuple(known[label] for label in selected)
+        topology = select_topology_ranks(self.topology, ranks)
+        affinities = (
+            tuple(self.affinities[rank] for rank in ranks) if self.affinities else ()
         )
-        return ImportedNvidiaTopology(topology, selected)
+        return ImportedNvidiaTopology(topology, selected, affinities)
 
 
-def _header(fields: Sequence[str]) -> tuple[tuple[str, ...], int]:
+def _header(fields: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     device_count = 0
     while device_count < len(fields) and _DEVICE.fullmatch(fields[device_count]):
         device_count += 1
@@ -58,22 +70,22 @@ def _header(fields: Sequence[str]) -> tuple[tuple[str, ...], int]:
         raise ValueError("topology matrix header repeats a device column")
 
     offset = device_count
-    seen = set()
+    affinity_columns = []
     while offset < len(fields):
-        for column in _AFFINITY_COLUMNS:
+        for column, name in _AFFINITY_COLUMNS.items():
             if tuple(fields[offset : offset + len(column)]) == column:
-                if column in seen:
+                if name in affinity_columns:
                     raise ValueError(
                         f"topology matrix header repeats {' '.join(column)}"
                     )
-                seen.add(column)
+                affinity_columns.append(name)
                 offset += len(column)
                 break
         else:
             raise ValueError(
                 f"unknown topology matrix column starting at {fields[offset]!r}"
             )
-    return devices, len(seen)
+    return devices, tuple(affinity_columns)
 
 
 def _weights(code: str, source: str, target: str) -> tuple[int, int]:
@@ -88,8 +100,9 @@ def _weights(code: str, source: str, target: str) -> tuple[int, int]:
 def parse_nvidia_smi_topology(text: str) -> ImportedNvidiaTopology:
     """Map a saved `nvidia-smi topo -m` capture to a directed planner graph.
 
-    GPU columns set the planner rank order. NIC, Data Direct and affinity
-    columns affect matrix alignment only. Each GPU pair reads its own cell.
+    GPU columns set the planner rank order. NIC and Data Direct fields ensure
+    matrix alignment. Each GPU pair reads its own cell. Complete affinity
+    columns are recorded independently of the link graph.
     NVn uses n model chunks per round with cost 1. PIX, PXB, PHB, NODE and
     SYS use one model chunk per round with costs 2 through 6. These weights
     do not express measured speed, shared capacity or peer-access support.
@@ -101,11 +114,11 @@ def parse_nvidia_smi_topology(text: str) -> ImportedNvidiaTopology:
         for line in text.removeprefix("\ufeff").splitlines()
         if line.strip()
     )
-    devices, affinity_count = _header(next(rows, ()))
+    devices, affinity_columns = _header(next(rows, ()))
     gpu_labels = tuple(device for device in devices if device.startswith("GPU"))
     ranks = {label: rank for rank, label in enumerate(gpu_labels)}
     seen = set()
-    links = []
+    links, affinities = [], {}
     for label, *fields in rows:
         if label.casefold() == "legend:" or (label == "NIC" and fields == ["Legend:"]):
             break
@@ -114,7 +127,7 @@ def parse_nvidia_smi_topology(text: str) -> ImportedNvidiaTopology:
         if label in seen:
             raise ValueError(f"topology matrix repeats row {label!r}")
         seen.add(label)
-        if len(fields) < len(devices) or len(fields) > len(devices) + affinity_count:
+        if not len(devices) <= len(fields) <= len(devices) + len(affinity_columns):
             raise ValueError(
                 f"topology matrix row {label!r} has the wrong number of fields"
             )
@@ -128,8 +141,23 @@ def parse_nvidia_smi_topology(text: str) -> ImportedNvidiaTopology:
                 capacity, cost = _weights(code, label, target)
                 if label in ranks and target in ranks:
                     links.append(Link(ranks[label], ranks[target], capacity, cost))
+        if label in ranks:
+            tail = fields[len(devices) :]
+            if len(tail) == len(affinity_columns):
+                affinities[label] = NvidiaAffinity(
+                    **{
+                        name: value if value.upper() != "N/A" else None
+                        for name, value in zip(affinity_columns, tail, strict=True)
+                    }
+                )
+            else:
+                affinities[label] = NvidiaAffinity()
 
     missing = [label for label in gpu_labels if label not in seen]
     if missing:
         raise ValueError(f"topology matrix is missing GPU rows: {', '.join(missing)}")
-    return ImportedNvidiaTopology(Topology(len(ranks), tuple(links)), gpu_labels)
+    return ImportedNvidiaTopology(
+        Topology(len(ranks), tuple(links)),
+        gpu_labels,
+        tuple(affinities[label] for label in gpu_labels),
+    )

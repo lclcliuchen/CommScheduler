@@ -9,7 +9,7 @@ from unittest.mock import patch
 from msccl import Link, Request, Topology, compile_plan, simulate, validate
 from msccl.__main__ import main
 from msccl.io import read_topology, topology_document
-from msccl.topology_import import parse_nvidia_smi_topology
+from msccl.topology_import import NvidiaAffinity, parse_nvidia_smi_topology
 
 _MIXED_CAPTURE = """
           NIC0 GPU4 DD0 GPU1 GPU9 CPU Affinity NUMA Affinity GPU NUMA ID
@@ -79,6 +79,35 @@ class NvidiaTopologyImportTests(unittest.TestCase):
         self.assertEqual(
             read_topology(topology_document(imported.topology)), imported.topology
         )
+
+    def test_affinities_follow_gpu_identity_through_column_and_rank_reordering(self):
+        imported = parse_nvidia_smi_topology(_MIXED_CAPTURE)
+        self.assertEqual(
+            imported.affinities,
+            (
+                NvidiaAffinity("0-23,48-71", "0", "0"),
+                NvidiaAffinity(),
+                NvidiaAffinity("24-47,72-95", "1"),
+            ),
+        )
+        selected = imported.select_devices(["GPU9", "GPU4"])
+        self.assertEqual(
+            selected.affinities, (imported.affinities[2], imported.affinities[0])
+        )
+
+    def test_old_and_partial_affinity_fields_keep_the_graph_without_guessing_positions(
+        self,
+    ):
+        capture = (
+            "GPU0 GPU1 GPU NUMA ID CPU Affinity NUMA Affinity\n"
+            "GPU0 X NV1 N/A 0-15 2\n"
+            "GPU1 NV1 X 16-31 5\n"
+        )
+        imported = parse_nvidia_smi_topology(capture)
+        self.assertEqual(
+            imported.affinities, (NvidiaAffinity("0-15", "2"), NvidiaAffinity())
+        )
+        self.assertEqual(imported.topology, Topology.preset("complete", 2))
 
     def test_accepts_tabs_crlf_and_old_affinity_columns(self):
         capture = (

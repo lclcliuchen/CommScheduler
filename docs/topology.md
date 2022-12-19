@@ -29,7 +29,7 @@ nvidia-smi topo -m > gpu-topology.txt
 msccl import-topology gpu-topology.txt -o topology.json
 ```
 
-The importer reads a saved capture or standard input with `msccl import-topology -`. Planner ranks follow the GPU column order, so a header starting with `GPU2 GPU0` assigns rank 0 to `GPU2` and rank 1 to `GPU0`. The Python function `parse_nvidia_smi_topology(text)` returns the graph and that mapping in `gpu_labels`. NIC and affinity fields are parsed for alignment.
+The importer reads a saved capture or standard input with `msccl import-topology -`. Planner ranks follow the GPU column order, so a header starting with `GPU2 GPU0` assigns rank 0 to `GPU2` and rank 1 to `GPU0`. The Python function `parse_nvidia_smi_topology(text)` returns the graph, the mapping in `gpu_labels`, and reported CPU and NUMA affinities for each rank. The link graph uses the GPU matrix cells. [NVIDIA topology and affinity fields](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
 
 Pass the ordered GPU labels used by the application when they differ from the
 capture header. Only directed links between selected GPUs enter the graph.
