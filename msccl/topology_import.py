@@ -97,6 +97,15 @@ def _weights(code: str, source: str, target: str) -> tuple[int, int]:
     raise ValueError(f"invalid connection {code!r} for {source}->{target}")
 
 
+def _matrix_fields(line: str, devices: int, affinities: int) -> list[str]:
+    fields = line.split()
+    tokens = [token.strip() for token in line.lstrip().split("\t")]
+    matrix = devices + 1  # Include the device label at the start of the row.
+    if len(tokens) == matrix + affinities and tokens[:matrix] == fields[:matrix]:
+        return tokens
+    return fields
+
+
 def parse_nvidia_smi_topology(text: str) -> ImportedNvidiaTopology:
     """Map a saved `nvidia-smi topo -m` capture to a directed planner graph.
 
@@ -109,17 +118,14 @@ def parse_nvidia_smi_topology(text: str) -> ImportedNvidiaTopology:
     """
     if not isinstance(text, str):
         raise ValueError("topology capture must be text")
-    rows = (
-        line.split()
-        for line in text.removeprefix("\ufeff").splitlines()
-        if line.strip()
-    )
-    devices, affinity_columns = _header(next(rows, ()))
+    rows = (line for line in text.removeprefix("\ufeff").splitlines() if line.strip())
+    devices, affinity_columns = _header(next(rows, "").split())
     gpu_labels = tuple(device for device in devices if device.startswith("GPU"))
     ranks = {label: rank for rank, label in enumerate(gpu_labels)}
     seen = set()
     links, affinities = [], {}
-    for label, *fields in rows:
+    for line in rows:
+        label, *fields = _matrix_fields(line, len(devices), len(affinity_columns))
         if label.casefold() == "legend:" or (label == "NIC" and fields == ["Legend:"]):
             break
         if label not in devices:
@@ -146,7 +152,7 @@ def parse_nvidia_smi_topology(text: str) -> ImportedNvidiaTopology:
             if len(tail) == len(affinity_columns):
                 affinities[label] = NvidiaAffinity(
                     **{
-                        name: value if value.upper() != "N/A" else None
+                        name: value if value and value.upper() != "N/A" else None
                         for name, value in zip(affinity_columns, tail, strict=True)
                     }
                 )

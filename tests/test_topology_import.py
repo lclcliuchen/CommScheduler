@@ -109,6 +109,19 @@ class NvidiaTopologyImportTests(unittest.TestCase):
         )
         self.assertEqual(imported.topology, Topology.preset("complete", 2))
 
+    def test_tabular_affinity_retains_blanks_and_space_separated_core_ranges(self):
+        capture = (
+            "\tGPU0\tGPU1\tGPU NUMA ID\tCPU Affinity\tNUMA Affinity\n"
+            "GPU0\tX\tNV1\t\t0-7, 16-23\t0\n"
+            "GPU1\tNV1\tX\t8\t\t1\n"
+        )
+        imported = parse_nvidia_smi_topology(capture)
+        self.assertEqual(
+            imported.affinities,
+            (NvidiaAffinity("0-7, 16-23", "0"), NvidiaAffinity(None, "1", "8")),
+        )
+        self.assertEqual(imported.topology, Topology.preset("complete", 2))
+
     def test_accepts_tabs_crlf_and_old_affinity_columns(self):
         capture = (
             "\ufeff\tGPU0\tGPU1\tCPU Affinity\tNUMA Affinity\r\n"
