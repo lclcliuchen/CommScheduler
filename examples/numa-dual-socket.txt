@@ -1,0 +1,13 @@
+       GPU8 GPU5 GPU0 GPU7 GPU2 CPU Affinity NUMA Affinity GPU NUMA ID
+GPU8      X  SYS  NV3  SYS NODE        0-15             4          71
+GPU5    SYS    X  SYS  NV2  SYS       16-31             9           4
+GPU0    NV4  SYS    X  SYS  NV2        0-15             4          70
+GPU7    SYS  NV2  SYS    X  SYS       16-31             9           4
+GPU2   NODE  SYS  NV1  SYS    X        0-15             4          70
+
+Legend:
+
+  X = Self
+  NV# = Connection traversing a bonded set of NVLinks
+  NODE = Connection traversing PCIe host bridges within a NUMA node
+  SYS = Connection traversing PCIe and the interconnect between NUMA nodes
