@@ -1,6 +1,10 @@
+import json
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from test_cli import command
 
 from msccl import (
     RankGroup,
@@ -8,9 +12,10 @@ from msccl import (
     Topology,
     Transfer,
     compile_hierarchical_plan,
+    numa_rank_groups,
+    read_hierarchy,
     replay_plan,
 )
-from msccl.topology_affinity import numa_rank_groups
 from msccl.topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
 
 _CAPTURE = Path(__file__).resolve().parents[1] / "examples/numa-dual-socket.txt"
@@ -77,3 +82,52 @@ class NumaAffinityTests(unittest.TestCase):
         disconnected = replace(mostly_known, topology=Topology.preset("line", 3))
         with self.assertRaisesRegex(ValueError, "NUMA node 4 needs a leader"):
             numa_rank_groups(disconnected)
+
+    def test_cli_reports_physical_affinity_and_materializes_hierarchy_for_planning(
+        self,
+    ):
+        flags = (
+            "import-topology",
+            _CAPTURE,
+            "--devices",
+            "GPU2",
+            "GPU7",
+            "GPU0",
+            "GPU5",
+        )
+        ranks = command(*flags, "--format", "ranks")
+        self.assertEqual(ranks.returncode, 0, ranks.stderr)
+        self.assertEqual(
+            json.loads(ranks.stdout)[0],
+            {
+                "rank": 0,
+                "device": "GPU2",
+                "cpu_affinity": "0-15",
+                "numa_affinity": "4",
+                "gpu_numa_id": "70",
+            },
+        )
+        with TemporaryDirectory() as folder:
+            topology = Path(folder) / "graph.json"
+            graph = command(*flags, "-o", topology)
+            self.assertEqual(graph.returncode, 0, graph.stderr)
+            exported = command(*flags, "--format", "hierarchy", "--leader", "GPU0")
+            self.assertEqual(exported.returncode, 0, exported.stderr)
+            self.assertEqual(
+                read_hierarchy(json.loads(exported.stdout)),
+                (RankGroup(2, (0, 2)), RankGroup(1, (1, 3))),
+            )
+            plan = command(
+                "plan-hierarchical",
+                "allreduce",
+                "--topology",
+                topology,
+                "--hierarchy",
+                "-",
+                stdin=exported.stdout,
+            )
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            self.assertEqual(len(json.loads(plan.stdout)["outputs"]), 4)
+            rejected = command(*flags, "--leader", "GPU0")
+            self.assertEqual(rejected.returncode, 2, rejected.stderr)
+            self.assertIn("--leader requires --format hierarchy", rejected.stderr)

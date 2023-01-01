@@ -14,7 +14,7 @@ from .fabric_topology import (
     _fabric_host_groups,
     compose_fabric,
 )
-from .hierarchy import HIERARCHY_FORMAT, read_hierarchy
+from .hierarchy import hierarchy_document, read_hierarchy
 from .io import (
     _array,
     _decode_unique_json,
@@ -150,13 +150,7 @@ def composed_fabric_document(fabric: ComposedFabric) -> dict:
     return {
         "format": COMPOSED_FABRIC_FORMAT,
         "topology": topology_document(fabric.topology),
-        "hierarchy": {
-            "format": HIERARCHY_FORMAT,
-            "groups": [
-                {"leader": group.leader, "members": list(group.members)}
-                for group in fabric.groups
-            ],
-        },
+        "hierarchy": hierarchy_document(fabric.groups),
         "ranks": [
             {"rank": rank, "host": location.host, "device": location.device}
             for rank, location in enumerate(fabric.locations)

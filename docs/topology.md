@@ -43,6 +43,22 @@ msccl import-topology examples/fabric-two-hosts/right.txt --devices GPU1 GPU7 -o
 
 Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capacity 1, with costs 2 through 6 for `PIX`, `PXB`, `PHB`, `NODE`, and `SYS`, respectively. These model weights support offline planning. Configure shared capacity groups explicitly and use hardware measurements for bandwidth and peer-access evaluation. [NVIDIA topology command reference](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
 
+Use `--format ranks` to inspect GPU labels, CPU affinity, memory NUMA
+affinity, and GPU NUMA IDs in the selected communicator order.
+`--format hierarchy` groups the selected devices by their reported memory
+NUMA nodes. Within a group the default leader minimizes the sum of directed
+routing costs to and from its members. You can override a group's leader
+with `--leader GPU`. Python callers can pass the saved capture to
+`parse_nvidia_smi_topology` and then call `numa_rank_groups`.
+
+```sh
+msccl import-topology examples/numa-dual-socket.txt --format ranks
+msccl import-topology examples/numa-dual-socket.txt -o numa-topology.json
+msccl import-topology examples/numa-dual-socket.txt --format hierarchy -o numa-hierarchy.json
+msccl plan-hierarchical allreduce --topology numa-topology.json \
+  --hierarchy numa-hierarchy.json --chunks 2 -o numa-allreduce.json
+```
+
 ### Compose a fabric from saved GPU maps
 
 Name each host and its leader device in an `msccl.fabric-layout/v2` document.

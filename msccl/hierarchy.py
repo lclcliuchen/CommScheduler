@@ -35,6 +35,16 @@ class RankGroup:
         object.__setattr__(self, "members", tuple(sorted(members)))
 
 
+def hierarchy_document(groups: Iterable[RankGroup]) -> dict:
+    """Write the ordered rank groups accepted by hierarchy-aware planners."""
+    return {
+        "format": HIERARCHY_FORMAT,
+        "groups": [
+            {"leader": group.leader, "members": list(group.members)} for group in groups
+        ],
+    }
+
+
 def read_hierarchy(value) -> tuple[RankGroup, ...]:
     """Read a hierarchy document with leader and member rank IDs."""
     document = _record(value, "hierarchy", ("format", "groups"))

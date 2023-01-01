@@ -44,9 +44,11 @@ from . import (
     export_msccl_xml,
     find_topology_isomorphism,
     fused_reduction_document,
+    hierarchy_document,
     load_rank_buffers,
     load_runtime_catalog,
     materialize_pipeline,
+    numa_rank_groups,
     pad_custom_plan,
     padded_layout_document,
     parse_nvidia_smi_topology,
@@ -166,6 +168,8 @@ def _topology(args):
 
 
 def _import_topology(args):
+    if args.leader and args.format != "hierarchy":
+        raise ValueError("--leader requires --format hierarchy")
     capture = (
         sys.stdin.read()
         if args.capture == "-"
@@ -174,7 +178,18 @@ def _import_topology(args):
     imported = parse_nvidia_smi_topology(capture)
     if args.devices is not None:
         imported = imported.select_devices(args.devices)
-    _write_json(args.output, topology_document(imported.topology))
+    if args.format == "hierarchy":
+        document = hierarchy_document(numa_rank_groups(imported, leaders=args.leader))
+    elif args.format == "ranks":
+        document = [
+            {"rank": rank, "device": device, **asdict(affinity)}
+            for rank, (device, affinity) in enumerate(
+                zip(imported.gpu_labels, imported.affinities, strict=True)
+            )
+        ]
+    else:
+        document = topology_document(imported.topology)
+    _write_json(args.output, document)
 
 
 def _write_fabric(args, fabric):
@@ -1535,6 +1550,19 @@ def _parser():
     imported.add_argument("capture", help="path to an nvidia-smi topo -m capture")
     imported.add_argument(
         "--devices", nargs="+", help="visible GPU labels in communicator rank order"
+    )
+    imported.add_argument(
+        "--format",
+        choices=("topology", "ranks", "hierarchy"),
+        default="topology",
+        help="write the link graph, rank affinities, or memory NUMA groups",
+    )
+    imported.add_argument(
+        "--leader",
+        action="append",
+        default=[],
+        metavar="GPU",
+        help="choose a GPU as its memory NUMA group leader (repeat by group)",
     )
     imported.set_defaults(handler=_import_topology)
     _output_argument(imported)

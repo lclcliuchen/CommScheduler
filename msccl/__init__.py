@@ -98,7 +98,12 @@ from .hierarchical_exact import (
     compile_exact_hierarchical_reduction,
     validate_hierarchical_reduction,
 )
-from .hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
+from .hierarchy import (
+    RankGroup,
+    compile_hierarchical_plan,
+    hierarchy_document,
+    read_hierarchy,
+)
 from .isomorphism import (
     TopologyMatch,
     find_topology_isomorphism,
@@ -173,7 +178,12 @@ from .runtime_reader import (
 )
 from .runtime_xml import export_msccl_xml
 from .scratch import ScratchAllocationError
-from .topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
+from .topology_affinity import numa_rank_groups
+from .topology_import import (
+    ImportedNvidiaTopology,
+    NvidiaAffinity,
+    parse_nvidia_smi_topology,
+)
 from .topology_selection import select_topology_ranks
 from .workload import (
     WorkloadJob,
@@ -225,6 +235,7 @@ __all__ = (
     "InputValue",
     "Link",
     "LinkPerformance",
+    "NvidiaAffinity",
     "PaddedLayout",
     "PaddedPlan",
     "ParetoFrontier",
@@ -300,11 +311,13 @@ __all__ = (
     "fabric_performance_profile_document",
     "find_topology_isomorphism",
     "fused_reduction_document",
+    "hierarchy_document",
     "load_fabric_layout",
     "load_rank_buffers",
     "load_runtime_catalog",
     "materialize_pipeline",
     "migrate_fabric_plan",
+    "numa_rank_groups",
     "pack_padded_inputs",
     "pad_custom_plan",
     "padded_layout_document",
