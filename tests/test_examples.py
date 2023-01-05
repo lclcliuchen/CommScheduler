@@ -146,6 +146,21 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_numa_allreduce_only_sends_cross_node_data_between_the_selected_leaders(
+        self,
+    ):
+        self.assertEqual(
+            self.run_example("route_allreduce_by_numa"),
+            {
+                "rank_order": ["GPU7", "GPU8", "GPU0", "GPU5", "GPU2"],
+                "leader_devices": ["GPU0", "GPU7"],
+                "cross_numa_links": [[0, 2], [0, 2], [2, 0], [2, 0]],
+                "rank_zero_result": [1000, 1005, 1010, 1015],
+                "checked_values": 20,
+                "checked_contributors": 100,
+            },
+        )
+
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_hierarchical_allreduce_fits_scratch_budget(self):
         self.assertEqual(
