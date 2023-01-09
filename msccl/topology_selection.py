@@ -7,6 +7,19 @@ from collections.abc import Iterable
 from .model import CapacityGroup, Link, Topology, _integer
 
 
+def _topology_with_retained_links(ranks, previous_groups, links):
+    groups = []
+    for group in previous_groups:
+        selected = tuple(
+            (links[pair].source, links[pair].target)
+            for pair in group.links
+            if pair in links
+        )
+        if selected:
+            groups.append(CapacityGroup(group.name, group.capacity, selected))
+    return Topology(ranks, tuple(links.values()), tuple(groups))
+
+
 def select_topology_ranks(topology: Topology, ranks: Iterable[int]) -> Topology:
     """Retain links and group limits between the selected ranks in their new order."""
     if not isinstance(topology, Topology):
@@ -29,13 +42,6 @@ def select_topology_ranks(topology: Topology, ranks: Iterable[int]) -> Topology:
         for link in topology.links
         if link.source in old_to_new and link.target in old_to_new
     }
-    groups = []
-    for group in topology.capacity_groups:
-        selected = tuple(
-            (links[pair].source, links[pair].target)
-            for pair in group.links
-            if pair in links
-        )
-        if selected:
-            groups.append(CapacityGroup(group.name, group.capacity, selected))
-    return Topology(len(old_to_new), tuple(links.values()), tuple(groups))
+    return _topology_with_retained_links(
+        len(old_to_new), topology.capacity_groups, links
+    )
