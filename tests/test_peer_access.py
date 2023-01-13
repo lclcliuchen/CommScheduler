@@ -1,13 +1,22 @@
+import json
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from msccl import CapacityGroup, Link, Request, compile_plan, replay_plan
-from msccl.topology_import import parse_nvidia_smi_topology
-from msccl.topology_peer_access import (
+from test_cli import command
+
+from msccl import (
+    CapacityGroup,
+    Link,
+    Request,
+    compile_plan,
     parse_nvidia_peer_access,
+    replay_plan,
     restrict_nvidia_peer_access,
 )
+from msccl.io import read_topology
+from msccl.topology_import import parse_nvidia_smi_topology
 
 _TOPOLOGY = Path(__file__).resolve().parents[1] / "examples/numa-dual-socket.txt"
 _PEERS = """
@@ -104,3 +113,31 @@ class PeerAccessTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
                 parse_nvidia_peer_access(text)
+
+    def test_cli_uses_ordered_devices_and_multiple_reports_with_one_stdin_source(self):
+        with TemporaryDirectory() as directory:
+            capture = Path(directory) / "access.txt"
+            capture.write_text(_PEERS, encoding="utf-8")
+            result = command(
+                "import-topology",
+                _TOPOLOGY,
+                "--devices",
+                "GPU8",
+                "GPU0",
+                "GPU2",
+                "--peer-access",
+                capture,
+                "--peer-access",
+                "-",
+                stdin=_PEERS,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = restrict_nvidia_peer_access(
+                self.imported, (parse_nvidia_peer_access(_PEERS),)
+            )
+            self.assertEqual(
+                read_topology(json.loads(result.stdout)), expected.topology
+            )
+        invalid = command("import-topology", "-", "--peer-access", "-", stdin=_PEERS)
+        self.assertEqual(invalid.returncode, 2, invalid.stderr)
+        self.assertIn("only one input document", invalid.stderr)

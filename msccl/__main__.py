@@ -51,6 +51,7 @@ from . import (
     numa_rank_groups,
     pad_custom_plan,
     padded_layout_document,
+    parse_nvidia_peer_access,
     parse_nvidia_smi_topology,
     pipeline_document,
     read_cost_portfolio,
@@ -66,6 +67,7 @@ from . import (
     read_workload_jobs,
     read_workload_schedule,
     replay_plan,
+    restrict_nvidia_peer_access,
     select_fabric_devices,
     select_plan_by_cost,
     select_portfolio_plan,
@@ -167,17 +169,28 @@ def _topology(args):
     _write_json(args.output, topology_document(topology))
 
 
+def _capture_text(source):
+    return (
+        sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    )
+
+
 def _import_topology(args):
     if args.leader and args.format != "hierarchy":
         raise ValueError("--leader requires --format hierarchy")
-    capture = (
-        sys.stdin.read()
-        if args.capture == "-"
-        else Path(args.capture).read_text(encoding="utf-8")
-    )
-    imported = parse_nvidia_smi_topology(capture)
+    if [args.capture, *args.peer_access].count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    imported = parse_nvidia_smi_topology(_capture_text(args.capture))
     if args.devices is not None:
         imported = imported.select_devices(args.devices)
+    if args.peer_access:
+        imported = restrict_nvidia_peer_access(
+            imported,
+            (
+                parse_nvidia_peer_access(_capture_text(path))
+                for path in args.peer_access
+            ),
+        )
     if args.format == "hierarchy":
         document = hierarchy_document(numa_rank_groups(imported, leaders=args.leader))
     elif args.format == "ranks":
@@ -1550,6 +1563,13 @@ def _parser():
     imported.add_argument("capture", help="path to an nvidia-smi topo -m capture")
     imported.add_argument(
         "--devices", nargs="+", help="visible GPU labels in communicator rank order"
+    )
+    imported.add_argument(
+        "--peer-access",
+        action="append",
+        default=[],
+        metavar="CAPTURE",
+        help="require peer access in a saved nvidia-smi topo -p2p report (repeatable)",
     )
     imported.add_argument(
         "--format",

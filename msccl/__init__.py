@@ -184,6 +184,11 @@ from .topology_import import (
     NvidiaAffinity,
     parse_nvidia_smi_topology,
 )
+from .topology_peer_access import (
+    NvidiaPeerAccess,
+    parse_nvidia_peer_access,
+    restrict_nvidia_peer_access,
+)
 from .topology_selection import select_topology_ranks
 from .workload import (
     WorkloadJob,
@@ -236,6 +241,7 @@ __all__ = (
     "Link",
     "LinkPerformance",
     "NvidiaAffinity",
+    "NvidiaPeerAccess",
     "PaddedLayout",
     "PaddedPlan",
     "ParetoFrontier",
@@ -321,6 +327,7 @@ __all__ = (
     "pack_padded_inputs",
     "pad_custom_plan",
     "padded_layout_document",
+    "parse_nvidia_peer_access",
     "parse_nvidia_smi_topology",
     "performance_profile_document",
     "pipeline_document",
@@ -346,6 +353,7 @@ __all__ = (
     "replan_collective",
     "replay_plan",
     "replicate_fabric",
+    "restrict_nvidia_peer_access",
     "select_fabric_devices",
     "select_plan_by_cost",
     "select_portfolio_plan",

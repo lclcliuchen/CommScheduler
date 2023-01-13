@@ -59,6 +59,21 @@ msccl plan-hierarchical allreduce --topology numa-topology.json \
   --hierarchy numa-hierarchy.json --chunks 2 -o numa-allreduce.json
 ```
 
+Use `--peer-access CAPTURE` to restrict links with a saved capability report
+from `nvidia-smi topo -p2p`. The planner retains a pair when both directed
+cells report `OK` in every supplied capture. It keeps each surviving link's
+original cost and capacity. Python exposes `parse_nvidia_peer_access` and
+`restrict_nvidia_peer_access` for the same workflow.
+[NVIDIA peer capability command](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology) · [NVIDIA example status matrix](https://docs.nvidia.com/multi-node-nvlink-systems/mnnvl-user-guide/verifying.html)
+
+```sh
+nvidia-smi topo -m > gpu-topology.txt
+nvidia-smi topo -p2p r > peer-reads.txt
+nvidia-smi topo -p2p w > peer-writes.txt
+msccl import-topology gpu-topology.txt --peer-access peer-reads.txt \
+  --peer-access peer-writes.txt -o peer-topology.json
+```
+
 ### Compose a fabric from saved GPU maps
 
 Name each host and its leader device in an `msccl.fabric-layout/v2` document.
