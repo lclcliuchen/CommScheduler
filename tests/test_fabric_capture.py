@@ -8,6 +8,7 @@ from test_cli import command
 from test_fabric_io import named_layout_document
 
 from msccl import (
+    CapacityGroup,
     Link,
     RankGroup,
     compile_distributed_alltoall,
@@ -33,6 +34,62 @@ def _capture_layout(reference):
 
 
 class FabricCaptureTests(unittest.TestCase):
+    def test_peer_probe_removes_local_links_after_preserving_shared_group_limits(self):
+        source = Path(__file__).resolve().parents[1] / "examples/fabric-two-hosts"
+        with TemporaryDirectory() as folder:
+            capture_dir = Path(folder)
+            for name in ("left.txt", "right.txt"):
+                (capture_dir / name).write_bytes((source / name).read_bytes())
+            data = b"GPU1 GPU4 GPU7\nGPU4 OK X OK\nGPU7 U OK X\nGPU1 X OK OK\n"
+            (capture_dir / "gpu-peers.txt").write_bytes(data)
+            named = json.loads((source / "layout.json").read_text(encoding="utf-8"))
+            reference = {"path": "gpu-peers.txt", "sha256": sha256(data).hexdigest()}
+            named["hosts"][1]["capture"]["peer_access"] = [reference]
+            named["capacity_groups"].append(
+                {
+                    "name": "right-shared",
+                    "capacity": 1,
+                    "links": [
+                        [["right-host", "GPU7"], ["right-host", "GPU1"]],
+                        [["right-host", "GPU7"], ["right-host", "GPU4"]],
+                    ],
+                }
+            )
+            fabric = read_fabric_layout(named, capture_directory=capture_dir)
+            self.assertNotIn(Link(2, 4), fabric.topology.links)
+            self.assertNotIn(Link(4, 2), fabric.topology.links)
+            self.assertIn(Link(1, 2, 2, 5), fabric.topology.links)
+            self.assertIn(Link(4, 0, 1, 8), fabric.topology.links)
+            self.assertIn(
+                CapacityGroup("right-shared", 1, ((2, 3),)),
+                fabric.topology.capacity_groups,
+            )
+            distributed = compile_distributed_alltoall(fabric.topology, fabric.groups)
+            route = next(
+                route
+                for route in distributed.routes
+                if (route.source, route.target) == (2, 4)
+            )
+            self.assertEqual(route.path, (2, 3, 4))
+            inputs = tuple(
+                tuple(100 * rank + offset for offset in range(5)) for rank in range(5)
+            )
+            self.assertEqual(
+                replay_plan(distributed.plan, inputs).values,
+                tuple(
+                    tuple(100 * source + target for source in range(5))
+                    for target in range(5)
+                ),
+            )
+            reference["sha256"] = "0" * 64
+            with self.assertRaisesRegex(
+                ValueError, "peer access capture checksum differs"
+            ):
+                read_fabric_layout(named, capture_directory=capture_dir)
+            reference["path"] = "../gpu-peers.txt"
+            with self.assertRaisesRegex(ValueError, "relative local .txt path"):
+                read_fabric_layout(named, capture_directory=capture_dir)
+
     def test_selected_capture_devices_preserve_physical_direction_in_new_order(self):
         imported = parse_nvidia_smi_topology(_CAPTURE.decode("utf-8"))
         selected = imported.select_devices(("GPU0", "GPU2"))

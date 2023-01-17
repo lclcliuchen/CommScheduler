@@ -2,6 +2,7 @@
 
 """Read named fabric layouts and persist their resolved rank mappings."""
 
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -26,6 +27,8 @@ from .io import (
 )
 from .model import _integer
 from .topology_import import parse_nvidia_smi_topology
+from .topology_peer_access import parse_nvidia_peer_access, restrict_nvidia_peer_access
+from .topology_selection import _topology_with_retained_links
 
 FABRIC_LAYOUT_FORMAT = "msccl.fabric-layout/v2"
 COMPOSED_FABRIC_FORMAT = "msccl.composed-fabric/v2"
@@ -40,16 +43,15 @@ def _location(value):
     return RankLocation(*endpoints)
 
 
-def _capture(value, directory):
-    entry = _record(value, "fabric capture reference", ("path",), ("sha256", "devices"))
+def _capture_contents(entry, directory, kind):
     if directory is None:
-        raise ValueError("fabric capture paths require a capture directory")
+        raise ValueError(f"{kind} paths require a capture directory")
     file = directory.joinpath(
-        *_local_asset_parts(entry["path"], ".txt", "fabric capture path")
+        *_local_asset_parts(entry["path"], ".txt", f"{kind} path")
     ).resolve()
     if not file.is_relative_to(directory):
-        raise ValueError("fabric capture must resolve within the layout directory")
-    data = _read_local_file(file, _MAX_CAPTURE_BYTES, "topology capture")
+        raise ValueError(f"{kind} must resolve within the layout directory")
+    data = _read_local_file(file, _MAX_CAPTURE_BYTES, kind)
     if "sha256" in entry:
         expected = entry["sha256"]
         if (
@@ -57,17 +59,42 @@ def _capture(value, directory):
             or len(expected) != 64
             or any(digit not in "0123456789abcdef" for digit in expected)
         ):
-            raise ValueError(
-                "fabric capture sha256 must be a lowercase hexadecimal digest"
-            )
+            raise ValueError(f"{kind} sha256 must be a lowercase hexadecimal digest")
         if sha256(data).hexdigest() != expected:
-            raise ValueError(f"fabric capture checksum differs for {entry['path']!r}")
-    imported = parse_nvidia_smi_topology(data.decode("utf-8"))
+            raise ValueError(f"{kind} checksum differs for {entry['path']!r}")
+    return data.decode("utf-8")
+
+
+def _capture(value, directory):
+    entry = _record(
+        value,
+        "fabric capture reference",
+        ("path",),
+        ("sha256", "devices", "peer_access"),
+    )
+    imported = parse_nvidia_smi_topology(
+        _capture_contents(entry, directory, "fabric capture")
+    )
     if "devices" in entry:
         imported = imported.select_devices(
             _array(entry["devices"], "visible capture devices")
         )
-    return imported
+    references = _array(entry.get("peer_access", []), "peer access captures")
+    if not references:
+        return imported, imported
+    reports = (
+        parse_nvidia_peer_access(
+            _capture_contents(
+                _record(
+                    reference, "peer access capture reference", ("path",), ("sha256",)
+                ),
+                directory,
+                "peer access capture",
+            )
+        )
+        for reference in references
+    )
+    return imported, restrict_nvidia_peer_access(imported, reports)
 
 
 def _host(value, directory):
@@ -79,19 +106,32 @@ def _host(value, directory):
             raise ValueError(
                 "a fabric capture supplies both local topology and device labels"
             )
-        imported = _capture(entry["capture"], directory)
-        return FabricHost(
+        imported, restricted = _capture(entry["capture"], directory)
+        host = FabricHost(
             entry["name"], imported.topology, imported.gpu_labels, entry["leader"]
+        )
+        if restricted is imported:
+            return host, ()
+        links = set(imported.topology.links) - set(restricted.topology.links)
+        return host, tuple(
+            (
+                RankLocation(host.name, host.devices[link.source]),
+                RankLocation(host.name, host.devices[link.target]),
+            )
+            for link in links
         )
     if "topology" not in entry or "devices" not in entry:
         raise ValueError(
             "a fabric host needs a topology and device labels, or a capture reference"
         )
-    return FabricHost(
-        entry["name"],
-        read_topology(entry["topology"]),
-        tuple(_array(entry["devices"], "fabric host devices")),
-        entry["leader"],
+    return (
+        FabricHost(
+            entry["name"],
+            read_topology(entry["topology"]),
+            tuple(_array(entry["devices"], "fabric host devices")),
+            entry["leader"],
+        ),
+        (),
     )
 
 
@@ -126,12 +166,30 @@ def read_fabric_layout(value, *, capture_directory=None) -> ComposedFabric:
     directory = (
         Path(capture_directory).resolve() if capture_directory is not None else None
     )
-    return compose_fabric(
-        (_host(host, directory) for host in _array(document["hosts"], "fabric hosts")),
+    hosts = tuple(
+        _host(host, directory) for host in _array(document["hosts"], "fabric hosts")
+    )
+    fabric = compose_fabric(
+        (host for host, _ in hosts),
         map(_link, _array(document.get("links", []), "fabric links")),
         map(
             _group,
             _array(document.get("capacity_groups", []), "fabric capacity groups"),
+        ),
+    )
+    blocked = {edge for _, unavailable in hosts for edge in unavailable}
+    if not blocked:
+        return fabric
+    topology = fabric.topology
+    retained = {
+        (link.source, link.target): link
+        for link in topology.links
+        if (fabric.locations[link.source], fabric.locations[link.target]) not in blocked
+    }
+    return replace(
+        fabric,
+        topology=_topology_with_retained_links(
+            topology.ranks, topology.capacity_groups, retained
         ),
     )
 

@@ -86,6 +86,12 @@ A capture reference can set `"devices": ["GPU1", "GPU7"]` to select those GPUs
 in local rank order. A selected host must still include the devices named in
 its leader, inter-host links, and shared capacity groups.
 
+Set `"peer_access": [{"path": "peer-reads.txt"}]` inside a host's capture
+reference to apply saved capability reports to that host's local links.
+Each report resolves beside the layout and accepts an optional `sha256`.
+Capacity groups keep their original limits over surviving links. The
+layout defines the inter-host links.
+
 ```sh
 msccl compose-fabric examples/fabric-two-hosts/layout.json --format topology -o fabric.json
 msccl compose-fabric examples/fabric-two-hosts/layout.json --format hierarchy -o hosts.json
