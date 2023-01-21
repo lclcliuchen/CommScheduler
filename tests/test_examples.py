@@ -161,6 +161,19 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_peer_report_example_places_direct_exchange_on_an_approved_relay(self):
+        self.assertEqual(
+            self.run_example("route_around_peer_access"),
+            {
+                "right_host_path": ["GPU7", "GPU4", "GPU1"],
+                "rounds": 13,
+                "shared_fabric_peak": 1,
+                "rank_zero_output": [0, 100, 200, 300, 400],
+                "checked_values": 25,
+                "checked_origins": 25,
+            },
+        )
+
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_hierarchical_allreduce_fits_scratch_budget(self):
         self.assertEqual(

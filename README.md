@@ -134,6 +134,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [rerank_fabric_exchange.py](examples/rerank_fabric_exchange.py) | Move an AllToAll across host rank orders and restore its logical outputs and contributors. |
 | [reserve_checkpoint.py](examples/reserve_checkpoint.py) | Keep a checkpoint in its assigned round while routing a new broadcast through the other relay (exact). |
 | [route_allreduce_by_numa.py](examples/route_allreduce_by_numa.py) | Derive leaders for a two-node NUMA topology, then replay the AllReduce and verify its cross-node transfers. |
+| [route_around_peer_access.py](examples/route_around_peer_access.py) | Route a multi-host AllToAll through an alternate GPU when a saved peer probe excludes a direct link. |
 | [route_periodic_broadcast.py](examples/route_periodic_broadcast.py) | Choose a different relay to launch every round and verify the three repeated messages (exact). |
 | [select_broadcast_route.py](examples/select_broadcast_route.py) | Use a one-round shortcut for 384 bytes and a two-round relay for 4,800 bytes under a configured cost profile. |
 | [select_catalog_dtype.py](examples/select_catalog_dtype.py) | Load a catalog with equal-width FP16 and BF16 entries and check their selected protocols and values. |

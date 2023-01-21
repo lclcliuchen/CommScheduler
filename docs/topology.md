@@ -90,7 +90,7 @@ Set `"peer_access": [{"path": "peer-reads.txt"}]` inside a host's capture
 reference to apply saved capability reports to that host's local links.
 Each report resolves beside the layout and accepts an optional `sha256`.
 Capacity groups keep their original limits over surviving links. The
-layout defines the inter-host links.
+layout defines the inter-host links. [Executable peer-route example](../examples/route_around_peer_access.py)
 
 ```sh
 msccl compose-fabric examples/fabric-two-hosts/layout.json --format topology -o fabric.json

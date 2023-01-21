@@ -1,0 +1,9 @@
+        GPU1 GPU4 GPU7
+GPU4      OK    X   OK
+GPU7       U   OK    X
+GPU1       X   OK   OK
+
+Legend:
+  X = Self
+  OK = Status Ok
+  U = Unknown
