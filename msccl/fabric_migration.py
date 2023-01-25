@@ -1,13 +1,19 @@
 # Licensed under the MIT License.
 
-"""Move plans and scalar buffers between equivalent named fabric layouts."""
+"""Move plans and scalar buffers between named fabric layouts."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .fabric_topology import ComposedFabric, _rank_index
-from .isomorphism import _permute_peers, _rank_mapping, transplant_plan
+from .isomorphism import (
+    _permute_peers,
+    _rank_mapping,
+    relabel_topology,
+    transplant_plan,
+)
 from .message import RuntimeMessageResult
 from .model import Collective, Plan, Request, Slot, _integer
+from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, ReplanResult, replan_collective
 from .replay import PlanReplayResult
 from .runtime_reader import _input_rows
 
@@ -141,10 +147,7 @@ class FabricPlanMigration:
         return FabricReplay(values, origins, width)
 
 
-def migrate_fabric_plan(
-    plan: Plan, source: ComposedFabric, target: ComposedFabric
-) -> FabricPlanMigration:
-    """Transplant a plan using device identity and verify the destination topology."""
+def _fabric_rank_mapping(plan, source, target):
     old_ranks, new_ranks = _rank_index(source), _rank_index(target)
     if old_ranks.keys() != new_ranks.keys():
         raise ValueError(
@@ -152,5 +155,42 @@ def migrate_fabric_plan(
         )
     if not isinstance(plan, Plan) or plan.topology != source.topology:
         raise ValueError("source fabric must describe the plan's topology")
-    mapping = tuple(new_ranks[location] for location in source.locations)
+    return tuple(new_ranks[location] for location in source.locations)
+
+
+def migrate_fabric_plan(
+    plan: Plan, source: ComposedFabric, target: ComposedFabric
+) -> FabricPlanMigration:
+    """Transplant a plan using device identity and verify the destination topology."""
+    mapping = _fabric_rank_mapping(plan, source, target)
     return FabricPlanMigration(transplant_plan(plan, target.topology, mapping), mapping)
+
+
+def repair_fabric_plan(
+    plan: Plan,
+    source: ComposedFabric,
+    target: ComposedFabric,
+    *,
+    max_extra_transfers: int = DEFAULT_MAX_EXTRA_TRANSFERS,
+    max_rounds: int | None = None,
+    exact_suffix: bool = False,
+    timeout_ms: int | None = None,
+) -> ReplanResult:
+    """Rerank the devices, then repair the plan on the changed destination links."""
+    mapping = _fabric_rank_mapping(plan, source, target)
+    reordered = mapping != tuple(range(source.topology.ranks))
+    original = plan
+    if reordered:
+        original = transplant_plan(
+            plan, relabel_topology(source.topology, mapping), mapping
+        )
+    result = replan_collective(
+        original,
+        target.topology,
+        max_extra_transfers=max_extra_transfers,
+        max_rounds=max_rounds,
+        exact_suffix=exact_suffix,
+        timeout_ms=timeout_ms,
+    )
+    mode = "relabeled" if reordered and result.mode == "unchanged" else result.mode
+    return replace(result, mode=mode, rank_mapping=mapping)
