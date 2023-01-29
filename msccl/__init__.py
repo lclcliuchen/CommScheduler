@@ -62,7 +62,12 @@ from .fabric_io import (
     read_composed_fabric,
     read_fabric_layout,
 )
-from .fabric_migration import FabricPlanMigration, FabricReplay, migrate_fabric_plan
+from .fabric_migration import (
+    FabricPlanMigration,
+    FabricReplay,
+    migrate_fabric_plan,
+    repair_fabric_plan,
+)
 from .fabric_performance import (
     fabric_performance_profile_document,
     project_fabric_performance_profile,
@@ -350,6 +355,7 @@ __all__ = (
     "read_workload_jobs",
     "read_workload_schedule",
     "relabel_topology",
+    "repair_fabric_plan",
     "replan_collective",
     "replay_plan",
     "replicate_fabric",

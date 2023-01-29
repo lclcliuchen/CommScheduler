@@ -239,3 +239,20 @@ traffic above the previous suffix. `--timeout-ms` defaults to 10,000.
 the new suffix or exposed in its results. The proof covers schedules built
 from the original output expressions. Infeasible budgets, solver limits,
 and unfinished searches return errors.
+
+Use `repair-fabric-plan` when the replacement layout also renumbers devices.
+It maps each original device to its destination rank before checking the
+executable prefix. The `details` output includes the old-to-new rank mapping
+and reports conflicts in destination ranks. Use `--format inputs` to pack
+the original scalar buffers for the resulting plan.
+
+```sh
+msccl repair-fabric-plan source-plan.json source-fabric.json changed-fabric.json \
+  --format details -o repaired-fabric.json
+msccl repair-fabric-plan source-plan.json source-fabric.json changed-fabric.json \
+  --format inputs --inputs source-inputs.json --elements-per-chunk 2 -o repaired-inputs.json
+```
+
+Python callers can use `repair_fabric_plan` and pass its plan and
+`rank_mapping` to `FabricPlanMigration` to restore CPU results and their
+input offsets to the original device order.

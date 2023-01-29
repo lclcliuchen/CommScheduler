@@ -104,7 +104,11 @@ from .fabric_io import (
     read_composed_fabric,
     read_fabric_layout,
 )
-from .fabric_migration import migrate_fabric_plan
+from .fabric_migration import (
+    FabricPlanMigration,
+    migrate_fabric_plan,
+    repair_fabric_plan,
+)
 from .fabric_performance import (
     project_fabric_performance_profile,
     read_fabric_performance_profile,
@@ -288,6 +292,33 @@ def _migrate_fabric_plan(args):
     _write_json(args.output, document)
 
 
+def _repair_fabric_plan(args):
+    if (args.schedule, args.source, args.target, args.inputs).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    if args.format == "inputs" and args.inputs is None:
+        raise ValueError("--format inputs requires --inputs")
+    if args.format != "inputs" and (
+        args.inputs is not None or args.elements_per_chunk is not None
+    ):
+        raise ValueError("--inputs and --elements-per-chunk require --format inputs")
+    result = repair_fabric_plan(
+        read_plan(_read(args.schedule)),
+        read_composed_fabric(_read(args.source)),
+        read_composed_fabric(_read(args.target)),
+        max_extra_transfers=args.max_extra_transfers,
+        max_rounds=args.max_rounds,
+        exact_suffix=args.exact_suffix,
+        timeout_ms=args.timeout_ms,
+    )
+    if args.format == "inputs":
+        width = 1 if args.elements_per_chunk is None else args.elements_per_chunk
+        migration = FabricPlanMigration(result.plan, result.rank_mapping)
+        document = migration.pack_inputs(_read(args.inputs), elements_per_chunk=width)
+    else:
+        document = _replan_document(result, details=args.format == "details")
+    _write_json(args.output, document)
+
+
 def _match_topology(args):
     if args.source == args.target == "-":
         raise ValueError("only one topology can come from standard input")
@@ -329,8 +360,12 @@ def _replan_topology(args):
         exact_suffix=args.exact_suffix,
         timeout_ms=args.timeout_ms,
     )
+    _write_json(args.output, _replan_document(result, details=args.details))
+
+
+def _replan_document(result, *, details):
     document = plan_document(result.plan)
-    if args.details:
+    if details:
         document = {
             "plan": document,
             "mode": result.mode,
@@ -344,7 +379,7 @@ def _replan_topology(args):
         }
         if result.optimality is not None:
             document["optimality"] = asdict(result.optimality)
-    _write_json(args.output, document)
+    return document
 
 
 def _named_request(args, topology, *, chunks=None):
@@ -1357,6 +1392,21 @@ def _fabric_output_arguments(parser):
     _output_argument(parser)
 
 
+def _replan_budget_arguments(parser):
+    parser.add_argument(
+        "--max-extra-transfers", type=int, default=DEFAULT_MAX_EXTRA_TRANSFERS
+    )
+    parser.add_argument("--max-rounds", type=int)
+    parser.add_argument(
+        "--exact-suffix",
+        action="store_true",
+        help="keep the executable prefix and prove a minimum-transfer suffix with ordered reductions",
+    )
+    parser.add_argument(
+        "--timeout-ms", type=int, help="time limit for --exact-suffix (default: 10000)"
+    )
+
+
 def _fused_export_arguments(parser, choices, default):
     parser.add_argument("--format", choices=choices, default=default)
     parser.add_argument("--channels", type=int, help="maximum Simple XML channels")
@@ -1686,6 +1736,25 @@ def _parser():
     migration.set_defaults(handler=_migrate_fabric_plan)
     _output_argument(migration)
 
+    repaired_fabric = subcommands.add_parser(
+        "repair-fabric-plan", help="repair a plan after changes to a named fabric"
+    )
+    repaired_fabric.add_argument("schedule", help="portable plan in source rank order")
+    repaired_fabric.add_argument("source", help="original composed fabric bundle")
+    repaired_fabric.add_argument("target", help="updated composed fabric bundle")
+    repaired_fabric.add_argument(
+        "--format", choices=("schedule", "details", "inputs"), default="schedule"
+    )
+    repaired_fabric.add_argument(
+        "--inputs", help="per-rank JSON scalar arrays in source order"
+    )
+    repaired_fabric.add_argument(
+        "--elements-per-chunk", type=int, help="scalar width of each input chunk"
+    )
+    _replan_budget_arguments(repaired_fabric)
+    repaired_fabric.set_defaults(handler=_repair_fabric_plan)
+    _output_argument(repaired_fabric)
+
     matching = subcommands.add_parser(
         "match-topology", help="find a verified rank bijection"
     )
@@ -1711,19 +1780,8 @@ def _parser():
     replan.add_argument("schedule")
     replan.add_argument("topology")
     replan.add_argument("--allow-relabel", action="store_true")
-    replan.add_argument(
-        "--max-extra-transfers", type=int, default=DEFAULT_MAX_EXTRA_TRANSFERS
-    )
     replan.add_argument("--max-states", type=int, default=DEFAULT_ISOMORPHISM_STATES)
-    replan.add_argument("--max-rounds", type=int)
-    replan.add_argument(
-        "--exact-suffix",
-        action="store_true",
-        help="keep the executable prefix and prove a minimum-transfer suffix with ordered reductions",
-    )
-    replan.add_argument(
-        "--timeout-ms", type=int, help="time limit for --exact-suffix (default: 10000)"
-    )
+    _replan_budget_arguments(replan)
     replan.add_argument(
         "--details",
         action="store_true",

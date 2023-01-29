@@ -1,6 +1,10 @@
+import json
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from test_cli import command
 
 from msccl import (
     FabricHost,
@@ -10,15 +14,17 @@ from msccl import (
     Slot,
     Transfer,
     compose_fabric,
+    composed_fabric_document,
     export_msccl_xml,
     parse_nvidia_peer_access,
     parse_nvidia_smi_topology,
     read_msccl_xml,
+    repair_fabric_plan,
     replay_plan,
     restrict_nvidia_peer_access,
     verify_runtime_replay,
 )
-from msccl.fabric_migration import repair_fabric_plan
+from msccl.io import plan_document
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples/fabric-two-hosts"
 
@@ -59,6 +65,49 @@ def _prepared():
 
 
 class FabricRepairTests(unittest.TestCase):
+    def test_cli_reports_the_physical_mapping_and_packs_inputs_for_repaired_schedule(
+        self,
+    ):
+        plan, source, target = _prepared()
+        with TemporaryDirectory() as directory:
+            paths = [
+                Path(directory) / f"{name}.json"
+                for name in ("plan", "source", "target", "data")
+            ]
+            inputs = ((11, 12), (21, 22), (31, 32))
+            for path, content in zip(
+                paths,
+                (
+                    plan_document(plan),
+                    composed_fabric_document(source),
+                    composed_fabric_document(target),
+                    inputs,
+                ),
+                strict=True,
+            ):
+                path.write_text(json.dumps(content), encoding="utf-8")
+            flags = ("repair-fabric-plan", *paths[:3])
+            result = command(*flags, "--format", "details")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            details = json.loads(result.stdout)
+            self.assertEqual(details["rank_mapping"], [1, 2, 0])
+            self.assertEqual(details["preserved_rounds"], 1)
+            self.assertEqual(details["first_conflict"]["edge"], [1, 0])
+            packed = command(
+                *flags,
+                "--format",
+                "inputs",
+                "--inputs",
+                paths[-1],
+                "--elements-per-chunk",
+                2,
+            )
+            self.assertEqual(packed.returncode, 0, packed.stderr)
+            self.assertEqual(json.loads(packed.stdout), [[31, 32], [11, 12], [21, 22]])
+            rejected = command(*flags, "--format", "inputs")
+            self.assertEqual(rejected.returncode, 2, rejected.stderr)
+            self.assertIn("--format inputs requires --inputs", rejected.stderr)
+
     def test_reranks_repairs_and_restores_the_original_replay_layout(self):
         original, source, target = _prepared()
         repaired = repair_fabric_plan(original, source, target)
