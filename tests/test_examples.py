@@ -175,6 +175,20 @@ class ExampleTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
+    def test_peer_repair_example_reuses_old_chunks_in_the_new_rank_order(self):
+        self.assertEqual(
+            self.run_example("repair_peer_exchange"),
+            {
+                "source_to_target": [1, 2, 0],
+                "preserved_rounds": 1,
+                "repaired_rounds": 3,
+                "suffix_transfers": 3,
+                "restored_values": [[11, 12, 21, 22, 31, 32]] * 3,
+                "checked_origins": 18,
+            },
+        )
+
+    @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_hierarchical_allreduce_fits_scratch_budget(self):
         self.assertEqual(
             self.run_example("fit_hierarchical_scratch_budget"),

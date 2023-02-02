@@ -255,4 +255,4 @@ msccl repair-fabric-plan source-plan.json source-fabric.json changed-fabric.json
 
 Python callers can use `repair_fabric_plan` and pass its plan and
 `rank_mapping` to `FabricPlanMigration` to restore CPU results and their
-input offsets to the original device order.
+input offsets to the original device order. [Executable peer-repair example](../examples/repair_peer_exchange.py)
