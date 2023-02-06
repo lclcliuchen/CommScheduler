@@ -9,6 +9,7 @@ from test_cli import command
 from test_fabric_topology import _heterogeneous_fabric
 
 from msccl import (
+    CapacityGroup,
     GroupPerformance,
     Link,
     LinkPerformance,
@@ -58,6 +59,61 @@ def named_performance_case():
 
 
 class FabricPerformanceTests(unittest.TestCase):
+    def test_projection_can_keep_rates_after_an_explicit_link_removal(self):
+        source, _, profile = named_performance_case()
+        removed = (1, 2)
+        surviving_groups = tuple(
+            CapacityGroup(
+                group.name,
+                group.capacity,
+                tuple(edge for edge in group.links if edge != removed),
+            )
+            for group in source.topology.capacity_groups
+        )
+        degraded = replace(
+            source,
+            topology=replace(
+                source.topology,
+                links=tuple(
+                    link
+                    for link in source.topology.links
+                    if (link.source, link.target) != removed
+                ),
+                capacity_groups=surviving_groups,
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "graph induced"):
+            project_fabric_performance_profile(source, degraded, profile)
+        bound = project_fabric_performance_profile(
+            source, degraded, profile, allow_removed_links=True
+        )
+        self.assertEqual(
+            bound.links,
+            tuple(
+                link for link in profile.links if (link.source, link.target) != removed
+            ),
+        )
+        self.assertEqual(bound.groups, profile.groups)
+        self.assertEqual(bound.topology.capacity_groups[0].links, ((0, 1),))
+        changed_capacity = replace(
+            degraded,
+            topology=replace(
+                degraded.topology,
+                capacity_groups=(
+                    replace(surviving_groups[0], capacity=2),
+                    *surviving_groups[1:],
+                ),
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "group limits must match the source"):
+            project_fabric_performance_profile(
+                source, changed_capacity, profile, allow_removed_links=True
+            )
+        with self.assertRaisesRegex(TypeError, "must be a boolean"):
+            project_fabric_performance_profile(
+                source, degraded, profile, allow_removed_links=1
+            )
+
     def test_projecting_rates_keeps_physical_links_and_surviving_shared_groups(self):
         source, _, profile = named_performance_case()
         old_order = (3, 1, 0, 2)

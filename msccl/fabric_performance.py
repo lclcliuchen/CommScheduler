@@ -13,7 +13,7 @@ from .performance import (
     performance_profile_document,
     read_performance_profile,
 )
-from .topology_selection import select_topology_ranks
+from .topology_selection import _topology_with_retained_links, select_topology_ranks
 
 FABRIC_PERFORMANCE_FORMAT = "msccl.fabric-performance/v2"
 
@@ -88,10 +88,14 @@ def project_fabric_performance_profile(
     source: ComposedFabric,
     target: ComposedFabric,
     profile: PerformanceProfile,
+    *,
+    allow_removed_links: bool = False,
 ) -> PerformanceProfile:
-    """Rebind the source's link and group rates to an induced target communicator."""
+    """Rebind rates to the selected devices, optionally permitting removed links."""
     if not isinstance(profile, PerformanceProfile):
         raise TypeError("fabric timing profiles require a PerformanceProfile")
+    if type(allow_removed_links) is not bool:
+        raise TypeError("allow_removed_links must be a boolean")
     source_ranks = _rank_index(source)
     _rank_index(target)
     if profile.topology != source.topology:
@@ -105,12 +109,31 @@ def project_fabric_performance_profile(
                 f"target device {device.device!r} is absent on source host {device.host!r}"
             )
         old_ranks.append(source_ranks[device])
-    if select_topology_ranks(source.topology, old_ranks) != target.topology:
+    expected = select_topology_ranks(source.topology, old_ranks)
+    if allow_removed_links:
+        keys = {(link.source, link.target) for link in target.topology.links}
+        retained = {
+            (link.source, link.target): link
+            for link in expected.links
+            if (link.source, link.target) in keys
+        }
+        expected = _topology_with_retained_links(
+            expected.ranks, expected.capacity_groups, retained
+        )
+    if expected != target.topology:
+        if allow_removed_links:
+            raise ValueError(
+                "surviving links and group limits must match the source fabric"
+            )
         raise ValueError(
             "target topology differs from the graph induced by its source devices"
         )
 
     new_ranks = {old: new for new, old in enumerate(old_ranks)}
+    surviving = {
+        (old_ranks[link.source], old_ranks[link.target])
+        for link in target.topology.links
+    }
     group_names = {group.name for group in target.topology.capacity_groups}
     return replace(
         profile,
@@ -118,7 +141,7 @@ def project_fabric_performance_profile(
         links=tuple(
             replace(link, source=new_ranks[link.source], target=new_ranks[link.target])
             for link in profile.links
-            if link.source in new_ranks and link.target in new_ranks
+            if (link.source, link.target) in surviving
         ),
         groups=tuple(group for group in profile.groups if group.name in group_names),
     )
