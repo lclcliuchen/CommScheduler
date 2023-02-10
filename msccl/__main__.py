@@ -253,6 +253,8 @@ def _select_fabric(args):
 def _bind_fabric_profile(args):
     if (args.fabric, args.from_fabric, args.profile).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
+    if args.allow_removed_links and args.from_fabric is None:
+        raise ValueError("--allow-removed-links requires --from-fabric")
     fabric = read_composed_fabric(_read(args.fabric))
     source = (
         fabric
@@ -261,7 +263,9 @@ def _bind_fabric_profile(args):
     )
     profile = read_fabric_performance_profile(source, _read(args.profile))
     if args.from_fabric is not None:
-        profile = project_fabric_performance_profile(source, fabric, profile)
+        profile = project_fabric_performance_profile(
+            source, fabric, profile, allow_removed_links=args.allow_removed_links
+        )
     _write_json(args.output, performance_profile_document(profile))
 
 
@@ -1714,6 +1718,11 @@ def _parser():
     binding.add_argument(
         "--from-fabric",
         help="source bundle describing every device in the full profile",
+    )
+    binding.add_argument(
+        "--allow-removed-links",
+        action="store_true",
+        help="project rates when the target removes some source links",
     )
     binding.set_defaults(handler=_bind_fabric_profile)
     _output_argument(binding)

@@ -171,6 +171,11 @@ matches the selected source devices. It keeps the original rates for each
 surviving group, including a group with fewer links. Python callers can use
 `project_fabric_performance_profile`.
 
+When a peer report removes links, specify both `--from-fabric` and
+`--allow-removed-links` to use the existing rates on the surviving graph.
+The binder verifies every surviving link's capacity and routing cost and
+checks the remaining shared capacity groups.
+
 ```sh
 msccl bind-fabric-profile visible-fabric.json examples/fabric-two-hosts/performance.json \
   --from-fabric complete-fabric.json -o visible-profile.json

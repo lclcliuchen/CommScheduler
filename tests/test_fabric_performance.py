@@ -22,7 +22,7 @@ from msccl import (
     read_performance_profile,
     transplant_plan,
 )
-from msccl.fabric_io import composed_fabric_document
+from msccl.fabric_io import composed_fabric_document, read_fabric_layout
 from msccl.fabric_performance import (
     fabric_performance_profile_document,
     project_fabric_performance_profile,
@@ -59,6 +59,40 @@ def named_performance_case():
 
 
 class FabricPerformanceTests(unittest.TestCase):
+    def test_cli_projects_rates_to_a_peer_filtered_and_reordered_fabric(self):
+        fixtures = Path(__file__).resolve().parents[1] / "examples/fabric-two-hosts"
+        layout = json.loads((fixtures / "layout.json").read_text(encoding="utf-8"))
+        source = read_fabric_layout(layout, capture_directory=fixtures)
+        layout["hosts"][1]["capture"]["peer_access"] = [
+            {"path": "right-peer-access.txt"}
+        ]
+        layout["hosts"].reverse()
+        filtered = read_fabric_layout(layout, capture_directory=fixtures)
+        with TemporaryDirectory() as directory:
+            original = Path(directory) / "source.json"
+            original.write_text(
+                json.dumps(composed_fabric_document(source)), encoding="utf-8"
+            )
+            target = json.dumps(composed_fabric_document(filtered))
+            flags = (
+                "bind-fabric-profile",
+                "-",
+                fixtures / "performance.json",
+                "--from-fabric",
+                original,
+            )
+            failed = command(*flags, stdin=target)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            self.assertIn("graph induced", failed.stderr)
+            result = command(*flags, "--allow-removed-links", stdin=target)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            price = read_performance_profile(json.loads(result.stdout))
+            self.assertEqual(price.topology, filtered.topology)
+            self.assertEqual(len(price.links), len(source.topology.links) - 2)
+            failed = command(*flags[:3], "--allow-removed-links", stdin=target)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            self.assertIn("--allow-removed-links requires --from-fabric", failed.stderr)
+
     def test_projection_can_keep_rates_after_an_explicit_link_removal(self):
         source, _, profile = named_performance_case()
         removed = (1, 2)
