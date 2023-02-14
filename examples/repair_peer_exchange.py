@@ -13,9 +13,13 @@ from msccl import (
     Slot,
     Transfer,
     compose_fabric,
+    estimate_plan_cost,
     export_msccl_xml,
+    load_fabric_layout,
     parse_nvidia_peer_access,
     parse_nvidia_smi_topology,
+    project_fabric_performance_profile,
+    read_fabric_performance_profile,
     read_msccl_xml,
     repair_fabric_plan,
     restrict_nvidia_peer_access,
@@ -82,6 +86,14 @@ def main():
     expected = tuple(value for row in inputs for value in row)
     if any(row != expected for row in restored.values):
         raise ValueError("repaired plan differs from the original AllGather")
+    full = load_fabric_layout(folder / "layout.json")
+    rates = read_fabric_performance_profile(
+        full, json.loads((folder / "performance.json").read_text(encoding="utf-8"))
+    )
+    surviving_rates = project_fabric_performance_profile(
+        full, target, rates, allow_removed_links=True
+    )
+    cost = estimate_plan_cost(repair.plan, surviving_rates, count=2, element_bytes=4)
     print(
         json.dumps(
             {
@@ -89,6 +101,8 @@ def main():
                 "preserved_rounds": repair.preserved_rounds,
                 "repaired_rounds": len(repair.plan.rounds),
                 "suffix_transfers": repair.optimality.suffix_transfers,
+                "modeled_duration_ns": cost.duration_ns,
+                "wire_bytes": cost.wire_bytes,
                 "restored_values": restored.values,
                 "checked_origins": sum(map(len, restored.origins)),
             }

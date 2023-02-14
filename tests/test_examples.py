@@ -183,6 +183,8 @@ class ExampleTests(unittest.TestCase):
                 "preserved_rounds": 1,
                 "repaired_rounds": 3,
                 "suffix_transfers": 3,
+                "modeled_duration_ns": 316,
+                "wire_bytes": 48,
                 "restored_values": [[11, 12, 21, 22, 31, 32]] * 3,
                 "checked_origins": 18,
             },
