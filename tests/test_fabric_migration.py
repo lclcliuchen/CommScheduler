@@ -115,6 +115,23 @@ class FabricMigrationTests(unittest.TestCase):
         ):
             migration.restore_replay(wrong_origin)
 
+    def test_restore_rejects_in_range_contributors_that_belong_to_a_different_output(
+        self,
+    ):
+        source, target = _layouts()
+        plan = compile_plan(source.topology, Request("allgather", 1))
+        migration = migrate_fabric_plan(plan, source, target)
+        values = migration.pack_inputs(_inputs(plan, 2), elements_per_chunk=2)
+        replay = replay_plan(migration.plan, values, elements_per_chunk=2)
+        for alternative in ((Slot(1, 0),), (Slot(0, 1),), (Slot(0, 0), Slot(0, 0))):
+            with self.subTest(contributors=alternative):
+                first = (alternative, *replay.origins[0][1:])
+                forged = replace(replay, origins=(first, *replay.origins[1:]))
+                with self.assertRaisesRegex(
+                    ValueError, "destination plan at rank 0 scalar 0"
+                ):
+                    migration.restore_replay(forged)
+
     def test_cli_extracts_a_plan_and_packs_its_original_peer_buffers(self):
         original, moved = _layouts()
         plan = compile_distributed_alltoall(original.topology, original.groups).plan

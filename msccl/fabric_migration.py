@@ -13,6 +13,7 @@ from .isomorphism import (
 )
 from .message import RuntimeMessageResult
 from .model import Collective, Plan, Request, Slot, _integer
+from .provenance import output_rows
 from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, ReplanResult, replan_collective
 from .replay import PlanReplayResult
 from .runtime_reader import _input_rows
@@ -83,7 +84,9 @@ class FabricPlanMigration:
         if not isinstance(result, (PlanReplayResult, RuntimeMessageResult)):
             raise TypeError("fabric migration requires a Plan or runtime replay result")
         ranks = self.plan.topology.ranks
-        expected = tuple(map(len, self.plan.outputs))
+        request = self.plan.request
+        expected_origins = output_rows(self.plan.topology, request)
+        expected = tuple(map(len, expected_origins))
         if len(result.values) != ranks or len(result.origins) != ranks:
             raise ValueError(
                 "replay result rank count differs from the destination plan"
@@ -104,7 +107,6 @@ class FabricPlanMigration:
                 "replay outputs do not match the destination plan's buffer shape"
             )
 
-        request = self.plan.request
         input_span = output_span = None
         if isinstance(request, Request):
             if request.collective in _PEER_INPUTS:
@@ -131,19 +133,35 @@ class FabricPlanMigration:
             )
             return Slot(self.target_to_source[origin.rank], index)
 
+        def restore_row(rank):
+            origins = []
+            for chunk, contributors in enumerate(expected_origins[rank]):
+                expected_bases = tuple(
+                    sorted(
+                        restore_origin(Slot(slot.rank, slot.index * width))
+                        for slot in contributors
+                    )
+                )
+                for lane in range(width):
+                    offset = chunk * width + lane
+                    observed = tuple(
+                        sorted(map(restore_origin, result.origins[rank][offset]))
+                    )
+                    if len(observed) != len(expected_bases) or any(
+                        value.rank != base.rank or value.index != base.index + lane
+                        for value, base in zip(observed, expected_bases, strict=True)
+                    ):
+                        raise ValueError(
+                            f"replay contributors differ from the destination plan at rank {rank} scalar {offset}"
+                        )
+                    origins.append(observed)
+            return _reorder_segments(tuple(origins), output_span, self.source_to_target)
+
         values = tuple(
             _reorder_segments(result.values[rank], output_span, self.source_to_target)
             for rank in self.source_to_target
         )
-        origins = tuple(
-            tuple(
-                tuple(sorted(map(restore_origin, contributors)))
-                for contributors in _reorder_segments(
-                    result.origins[rank], output_span, self.source_to_target
-                )
-            )
-            for rank in self.source_to_target
-        )
+        origins = tuple(restore_row(rank) for rank in self.source_to_target)
         return FabricReplay(values, origins, width)
 
 
