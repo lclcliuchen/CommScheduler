@@ -45,6 +45,15 @@ Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capac
 
 Use `--format ranks` to inspect GPU labels, CPU affinity, memory NUMA
 affinity, and GPU NUMA IDs in the selected communicator order.
+`--gpu-inventory` adds the GPU UUID and normalized PCI bus address.
+Capture the inventory and topology under the same NVIDIA enumeration
+so each index refers to the same device. [NVIDIA device identifiers](https://docs.nvidia.com/deploy/nvidia-smi/index.html#id-id)
+
+```sh
+nvidia-smi --query-gpu=index,uuid,pci.bus_id --format=csv,noheader > gpu-inventory.csv
+msccl import-topology gpu-topology.txt --gpu-inventory gpu-inventory.csv --format ranks
+```
+
 `--format hierarchy` groups the selected devices by their reported memory
 NUMA nodes. Within a group the default leader minimizes the sum of directed
 routing costs to and from its members. You can override a group's leader

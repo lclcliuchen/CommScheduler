@@ -22,6 +22,7 @@ from . import (
     Topology,
     WorkloadRequest,
     WorkloadReservation,
+    bind_nvidia_gpu_inventory,
     certify_bounds,
     compile_distributed_alltoall,
     compile_exact_hierarchical_reduction,
@@ -51,6 +52,7 @@ from . import (
     numa_rank_groups,
     pad_custom_plan,
     padded_layout_document,
+    parse_nvidia_gpu_inventory,
     parse_nvidia_peer_access,
     parse_nvidia_smi_topology,
     pipeline_document,
@@ -182,7 +184,7 @@ def _capture_text(source):
 def _import_topology(args):
     if args.leader and args.format != "hierarchy":
         raise ValueError("--leader requires --format hierarchy")
-    if [args.capture, *args.peer_access].count("-") > 1:
+    if [args.capture, args.gpu_inventory, *args.peer_access].count("-") > 1:
         raise ValueError("only one input document can come from standard input")
     imported = parse_nvidia_smi_topology(_capture_text(args.capture))
     if args.devices is not None:
@@ -195,6 +197,13 @@ def _import_topology(args):
                 for path in args.peer_access
             ),
         )
+    identities = (
+        bind_nvidia_gpu_inventory(
+            imported, parse_nvidia_gpu_inventory(_capture_text(args.gpu_inventory))
+        )
+        if args.gpu_inventory is not None
+        else ()
+    )
     if args.format == "hierarchy":
         document = hierarchy_document(numa_rank_groups(imported, leaders=args.leader))
     elif args.format == "ranks":
@@ -204,6 +213,9 @@ def _import_topology(args):
                 zip(imported.gpu_labels, imported.affinities, strict=True)
             )
         ]
+        if identities:
+            for row, identity in zip(document, identities, strict=True):
+                row.update(uuid=identity.uuid, pci_bus_id=identity.pci_bus_id)
     else:
         document = topology_document(imported.topology)
     _write_json(args.output, document)
@@ -1617,6 +1629,9 @@ def _parser():
     imported.add_argument("capture", help="path to an nvidia-smi topo -m capture")
     imported.add_argument(
         "--devices", nargs="+", help="visible GPU labels in communicator rank order"
+    )
+    imported.add_argument(
+        "--gpu-inventory", help="saved NVIDIA GPU index, UUID, and PCI bus address CSV"
     )
     imported.add_argument(
         "--peer-access",

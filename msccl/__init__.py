@@ -189,6 +189,11 @@ from .topology_import import (
     NvidiaAffinity,
     parse_nvidia_smi_topology,
 )
+from .topology_inventory import (
+    NvidiaGpuIdentity,
+    bind_nvidia_gpu_inventory,
+    parse_nvidia_gpu_inventory,
+)
 from .topology_peer_access import (
     NvidiaPeerAccess,
     parse_nvidia_peer_access,
@@ -246,6 +251,7 @@ __all__ = (
     "Link",
     "LinkPerformance",
     "NvidiaAffinity",
+    "NvidiaGpuIdentity",
     "NvidiaPeerAccess",
     "PaddedLayout",
     "PaddedPlan",
@@ -295,6 +301,7 @@ __all__ = (
     "WorkloadReservation",
     "WorkloadSchedule",
     "WorkloadStats",
+    "bind_nvidia_gpu_inventory",
     "certify_bounds",
     "compile_distributed_alltoall",
     "compile_exact_hierarchical_reduction",
@@ -332,6 +339,7 @@ __all__ = (
     "pack_padded_inputs",
     "pad_custom_plan",
     "padded_layout_document",
+    "parse_nvidia_gpu_inventory",
     "parse_nvidia_peer_access",
     "parse_nvidia_smi_topology",
     "performance_profile_document",
