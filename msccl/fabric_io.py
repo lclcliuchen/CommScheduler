@@ -2,7 +2,7 @@
 
 """Read named fabric layouts and persist their resolved rank mappings."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from .io import (
 )
 from .model import _integer
 from .topology_import import parse_nvidia_smi_topology
+from .topology_inventory import bind_nvidia_gpu_inventory, parse_nvidia_gpu_inventory
 from .topology_peer_access import parse_nvidia_peer_access, restrict_nvidia_peer_access
 from .topology_selection import _topology_with_retained_links
 
@@ -36,18 +37,26 @@ _MAX_LAYOUT_BYTES = 32 * 1024 * 1024
 _MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 
 
-def _location(value):
+@dataclass(frozen=True, slots=True)
+class _LayoutHost:
+    host: FabricHost
+    blocked: tuple[tuple[RankLocation, RankLocation], ...] = ()
+    aliases: tuple[tuple[RankLocation, RankLocation], ...] = ()
+
+
+def _location(value, aliases=None):
     endpoints = _array(value, "rank location")
     if len(endpoints) != 2:
         raise ValueError("rank location must contain a host and device label")
-    return RankLocation(*endpoints)
+    location = RankLocation(*endpoints)
+    return location if aliases is None else aliases.get(location, location)
 
 
-def _capture_contents(entry, directory, kind):
+def _capture_contents(entry, directory, kind, *, suffix=".txt"):
     if directory is None:
         raise ValueError(f"{kind} paths require a capture directory")
     file = directory.joinpath(
-        *_local_asset_parts(entry["path"], ".txt", f"{kind} path")
+        *_local_asset_parts(entry["path"], suffix, f"{kind} path")
     ).resolve()
     if not file.is_relative_to(directory):
         raise ValueError(f"{kind} must resolve within the layout directory")
@@ -70,7 +79,7 @@ def _capture(value, directory):
         value,
         "fabric capture reference",
         ("path",),
-        ("sha256", "devices", "peer_access"),
+        ("sha256", "devices", "peer_access", "inventory"),
     )
     imported = parse_nvidia_smi_topology(
         _capture_contents(entry, directory, "fabric capture")
@@ -79,9 +88,18 @@ def _capture(value, directory):
         imported = imported.select_devices(
             _array(entry["devices"], "visible capture devices")
         )
+    identities = ()
+    if "inventory" in entry:
+        inventory = _record(
+            entry["inventory"], "GPU inventory reference", ("path",), ("sha256",)
+        )
+        data = _capture_contents(inventory, directory, "GPU inventory", suffix=".csv")
+        identities = bind_nvidia_gpu_inventory(
+            imported, parse_nvidia_gpu_inventory(data)
+        )
     references = _array(entry.get("peer_access", []), "peer access captures")
     if not references:
-        return imported, imported
+        return imported, imported, identities
     reports = (
         parse_nvidia_peer_access(
             _capture_contents(
@@ -94,7 +112,7 @@ def _capture(value, directory):
         )
         for reference in references
     )
-    return imported, restrict_nvidia_peer_access(imported, reports)
+    return imported, restrict_nvidia_peer_access(imported, reports), identities
 
 
 def _host(value, directory):
@@ -106,53 +124,62 @@ def _host(value, directory):
             raise ValueError(
                 "a fabric capture supplies both local topology and device labels"
             )
-        imported, restricted = _capture(entry["capture"], directory)
+        imported, restricted, identities = _capture(entry["capture"], directory)
+        names = {device.label: device.uuid for device in identities}
+        leader = entry["leader"]
         host = FabricHost(
-            entry["name"], imported.topology, imported.gpu_labels, entry["leader"]
+            entry["name"],
+            imported.topology,
+            tuple(names.get(label, label) for label in imported.gpu_labels),
+            names.get(leader, leader) if isinstance(leader, str) else leader,
+        )
+        aliases = tuple(
+            (RankLocation(host.name, label), RankLocation(host.name, uuid))
+            for label, uuid in names.items()
         )
         if restricted is imported:
-            return host, ()
+            return _LayoutHost(host, aliases=aliases)
         links = set(imported.topology.links) - set(restricted.topology.links)
-        return host, tuple(
+        blocked = tuple(
             (
                 RankLocation(host.name, host.devices[link.source]),
                 RankLocation(host.name, host.devices[link.target]),
             )
             for link in links
         )
+        return _LayoutHost(host, blocked, aliases)
     if "topology" not in entry or "devices" not in entry:
         raise ValueError(
             "a fabric host needs a topology and device labels, or a capture reference"
         )
-    return (
+    return _LayoutHost(
         FabricHost(
             entry["name"],
             read_topology(entry["topology"]),
             tuple(_array(entry["devices"], "fabric host devices")),
             entry["leader"],
         ),
-        (),
     )
 
 
-def _link(value):
+def _link(value, aliases):
     entry = _record(value, "fabric link", ("source", "target"), ("capacity", "cost"))
     return FabricLink(
-        _location(entry["source"]),
-        _location(entry["target"]),
+        _location(entry["source"], aliases),
+        _location(entry["target"], aliases),
         entry.get("capacity", 1),
         entry.get("cost", 1),
     )
 
 
-def _group(value):
+def _group(value, aliases):
     entry = _record(value, "fabric capacity group", ("name", "capacity", "links"))
     edges = []
     for pair in _array(entry["links"], "fabric capacity group links"):
         endpoints = _array(pair, "fabric capacity group link")
         if len(endpoints) != 2:
             raise ValueError("fabric capacity group link must name two locations")
-        edges.append(tuple(map(_location, endpoints)))
+        edges.append(tuple(_location(endpoint, aliases) for endpoint in endpoints))
     return FabricCapacityGroup(entry["name"], entry["capacity"], tuple(edges))
 
 
@@ -169,27 +196,36 @@ def read_fabric_layout(value, *, capture_directory=None) -> ComposedFabric:
     hosts = tuple(
         _host(host, directory) for host in _array(document["hosts"], "fabric hosts")
     )
+    aliases = {label: location for host in hosts for label, location in host.aliases}
+    if len({location.device for location in aliases.values()}) != len(aliases):
+        raise ValueError(
+            "fabric host inventories must name distinct physical GPU UUIDs"
+        )
     fabric = compose_fabric(
-        (host for host, _ in hosts),
-        map(_link, _array(document.get("links", []), "fabric links")),
-        map(
-            _group,
-            _array(document.get("capacity_groups", []), "fabric capacity groups"),
+        (host.host for host in hosts),
+        (
+            _link(link, aliases)
+            for link in _array(document.get("links", []), "fabric links")
+        ),
+        (
+            _group(group, aliases)
+            for group in _array(
+                document.get("capacity_groups", []), "fabric capacity groups"
+            )
         ),
     )
-    blocked = {edge for _, unavailable in hosts for edge in unavailable}
+    blocked = {edge for host in hosts for edge in host.blocked}
     if not blocked:
         return fabric
-    topology = fabric.topology
     retained = {
         (link.source, link.target): link
-        for link in topology.links
+        for link in fabric.topology.links
         if (fabric.locations[link.source], fabric.locations[link.target]) not in blocked
     }
     return replace(
         fabric,
         topology=_topology_with_retained_links(
-            topology.ranks, topology.capacity_groups, retained
+            fabric.topology.ranks, fabric.topology.capacity_groups, retained
         ),
     )
 
