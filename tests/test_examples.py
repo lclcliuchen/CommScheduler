@@ -82,6 +82,22 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_stable_uuid_migration_restores_each_scalar_after_gpu_renumbering(self):
+        self.assertEqual(
+            self.run_example("move_plan_after_gpu_renumbering"),
+            {
+                "source_to_target": [1, 2, 0],
+                "leader_ranks": [0, 1],
+                "rounds": 1,
+                "restored_values": [
+                    [0, 1, 100, 101, 200, 201],
+                    [2, 3, 102, 103, 202, 203],
+                    [4, 5, 104, 105, 204, 205],
+                ],
+                "checked_origins": 18,
+            },
+        )
+
     def test_fused_reduce_scatter_accumulates_without_scratch(self):
         self.assertEqual(
             self.run_example("fused_reduce_scatter_without_scratch"),

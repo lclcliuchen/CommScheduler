@@ -1,0 +1,4 @@
+     GPU0 GPU3 GPU6
+GPU6  NV2  NV3    X
+GPU3  NV1    X  NV2
+GPU0    X  NV4  NV1

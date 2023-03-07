@@ -1,0 +1,13 @@
+{
+  "format": "msccl.fabric-layout/v2",
+  "hosts": [
+    {
+      "name": "trainer",
+      "leader": "GPU-13371337-8080-4070-8030-0123456789ab",
+      "capture": {
+        "path": "before.txt",
+        "inventory": {"path": "before.csv"}
+      }
+    }
+  ]
+}

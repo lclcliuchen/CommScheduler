@@ -103,6 +103,10 @@ the captured GPU indices. Leaders, inter-host links, and shared groups accept
 either a captured GPU label or the canonical UUID from `import-topology
 --format ranks`. Use UUIDs there when updating captures after an enumeration
 change, so each named link still connects the same physical devices.
+Run `python examples/move_plan_after_gpu_renumbering.py` to compare two example
+captures in which GPU indices change from `7,4,1` to `0,3,6`. The stable rank
+map moves an existing AllToAll to the new order and CPU replay verifies the
+values and original input offsets. [Before](../examples/gpu-renumbering/before.json) · [After](../examples/gpu-renumbering/after.json)
 
 Set `"peer_access": [{"path": "peer-reads.txt"}]` inside a host's capture
 reference to apply saved capability reports to that host's local links.
