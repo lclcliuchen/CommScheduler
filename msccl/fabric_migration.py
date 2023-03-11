@@ -2,9 +2,10 @@
 
 """Move plans and scalar buffers between named fabric layouts."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
-from .fabric_topology import ComposedFabric, _rank_index
+from .fabric_topology import ComposedFabric, RankLocation, _rank_index
 from .isomorphism import (
     _permute_peers,
     _rank_mapping,
@@ -165,22 +166,51 @@ class FabricPlanMigration:
         return FabricReplay(values, origins, width)
 
 
-def _fabric_rank_mapping(plan, source, target):
+def _fabric_rank_mapping(plan, source, target, replacements):
     old_ranks, new_ranks = _rank_index(source), _rank_index(target)
-    if old_ranks.keys() != new_ranks.keys():
+    removed = old_ranks.keys() - new_ranks.keys()
+    added = new_ranks.keys() - old_ranks.keys()
+    assigned, claimed = {}, set()
+    for pair in replacements:
+        if (
+            not isinstance(pair, (list, tuple))
+            or len(pair) != 2
+            or any(not isinstance(location, RankLocation) for location in pair)
+        ):
+            raise TypeError("each fabric replacement requires two RankLocation records")
+        departed, spare = pair
+        if departed not in removed:
+            raise ValueError("replacement source must name a departed fabric device")
+        if spare not in added:
+            raise ValueError("replacement destination must name an added fabric device")
+        if departed in assigned or spare in claimed:
+            raise ValueError("fabric replacements must use each device only once")
+        assigned[departed] = spare
+        claimed.add(spare)
+    if not assigned and (removed or added):
         raise ValueError(
             "source and destination fabrics must contain the same device locations"
         )
+    if assigned.keys() != removed or claimed != added:
+        raise ValueError(
+            "fabric replacements must cover all departed and added devices"
+        )
     if not isinstance(plan, Plan) or plan.topology != source.topology:
         raise ValueError("source fabric must describe the plan's topology")
-    return tuple(new_ranks[location] for location in source.locations)
+    return tuple(
+        new_ranks[assigned.get(location, location)] for location in source.locations
+    )
 
 
 def migrate_fabric_plan(
-    plan: Plan, source: ComposedFabric, target: ComposedFabric
+    plan: Plan,
+    source: ComposedFabric,
+    target: ComposedFabric,
+    *,
+    replacements: Iterable[tuple[RankLocation, RankLocation]] = (),
 ) -> FabricPlanMigration:
-    """Transplant a plan using device identity and verify the destination topology."""
-    mapping = _fabric_rank_mapping(plan, source, target)
+    """Transplant a plan by physical identity and explicitly declared replacements."""
+    mapping = _fabric_rank_mapping(plan, source, target, replacements)
     return FabricPlanMigration(transplant_plan(plan, target.topology, mapping), mapping)
 
 
@@ -189,13 +219,14 @@ def repair_fabric_plan(
     source: ComposedFabric,
     target: ComposedFabric,
     *,
+    replacements: Iterable[tuple[RankLocation, RankLocation]] = (),
     max_extra_transfers: int = DEFAULT_MAX_EXTRA_TRANSFERS,
     max_rounds: int | None = None,
     exact_suffix: bool = False,
     timeout_ms: int | None = None,
 ) -> ReplanResult:
-    """Rerank the devices, then repair the plan on the changed destination links."""
-    mapping = _fabric_rank_mapping(plan, source, target)
+    """Rerank surviving devices and declared spares, then repair the destination plan."""
+    mapping = _fabric_rank_mapping(plan, source, target, replacements)
     reordered = mapping != tuple(range(source.topology.ranks))
     original = plan
     if reordered:
