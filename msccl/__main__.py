@@ -281,6 +281,13 @@ def _bind_fabric_profile(args):
     _write_json(args.output, performance_profile_document(profile))
 
 
+def _fabric_replacements(args):
+    return (
+        (RankLocation(old_host, old_device), RankLocation(new_host, new_device))
+        for old_host, old_device, new_host, new_device in args.replace_device
+    )
+
+
 def _migrate_fabric_plan(args):
     if (args.schedule, args.source, args.target, args.inputs).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
@@ -294,6 +301,7 @@ def _migrate_fabric_plan(args):
         read_plan(_read(args.schedule)),
         read_composed_fabric(_read(args.source)),
         read_composed_fabric(_read(args.target)),
+        replacements=_fabric_replacements(args),
     )
     if args.format == "mapping":
         document = {
@@ -321,6 +329,7 @@ def _repair_fabric_plan(args):
         read_plan(_read(args.schedule)),
         read_composed_fabric(_read(args.source)),
         read_composed_fabric(_read(args.target)),
+        replacements=_fabric_replacements(args),
         max_extra_transfers=args.max_extra_transfers,
         max_rounds=args.max_rounds,
         exact_suffix=args.exact_suffix,
@@ -1408,6 +1417,17 @@ def _fabric_output_arguments(parser):
     _output_argument(parser)
 
 
+def _fabric_replacement_argument(parser):
+    parser.add_argument(
+        "--replace-device",
+        nargs=4,
+        action="append",
+        default=[],
+        metavar=("OLD_HOST", "OLD_DEVICE", "NEW_HOST", "NEW_DEVICE"),
+        help="give a departed device's logical rank to a named spare",
+    )
+
+
 def _replan_budget_arguments(parser):
     parser.add_argument(
         "--max-extra-transfers", type=int, default=DEFAULT_MAX_EXTRA_TRANSFERS
@@ -1757,6 +1777,7 @@ def _parser():
     migration.add_argument(
         "--elements-per-chunk", type=int, help="scalar width of each input chunk"
     )
+    _fabric_replacement_argument(migration)
     migration.set_defaults(handler=_migrate_fabric_plan)
     _output_argument(migration)
 
@@ -1775,6 +1796,7 @@ def _parser():
     repaired_fabric.add_argument(
         "--elements-per-chunk", type=int, help="scalar width of each input chunk"
     )
+    _fabric_replacement_argument(repaired_fabric)
     _replan_budget_arguments(repaired_fabric)
     repaired_fabric.set_defaults(handler=_repair_fabric_plan)
     _output_argument(repaired_fabric)
