@@ -1,0 +1,35 @@
+{
+  "format": "msccl.fabric-layout/v2",
+  "hosts": [
+    {
+      "name": "right",
+      "leader": "GPU-relay",
+      "devices": ["GPU-spare", "GPU-relay"],
+      "topology": {
+        "format": "msccl.topology/v2",
+        "ranks": 2,
+        "links": [{"source": 1, "target": 0}]
+      }
+    },
+    {
+      "name": "left",
+      "leader": "GPU-root",
+      "devices": ["GPU-local", "GPU-root"],
+      "topology": {
+        "format": "msccl.topology/v2",
+        "ranks": 2,
+        "links": [{"source": 1, "target": 0}]
+      }
+    }
+  ],
+  "links": [
+    {"source": ["left", "GPU-root"], "target": ["right", "GPU-relay"]}
+  ],
+  "capacity_groups": [
+    {
+      "name": "shared-egress",
+      "capacity": 1,
+      "links": [[["left", "GPU-root"], ["right", "GPU-relay"]]]
+    }
+  ]
+}

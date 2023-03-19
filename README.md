@@ -130,6 +130,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
 | [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link and keep the first two executable rounds of a broadcast. |
 | [repair_peer_exchange.py](examples/repair_peer_exchange.py) | Rerank an AllGather after a peer link is lost, reuse already delivered chunks, and restore all caller buffers (exact). |
+| [replace_a_failed_gpu.py](examples/replace_a_failed_gpu.py) | Replace a departed GPU, preserve a broadcast round, and verify the rerouted values in the original input order (exact). |
 | [replay_float_widths.py](examples/replay_float_widths.py) | Compare binary32 and binary64 rounding of the same aligned AllReduce. |
 | [replay_inplace_shards.py](examples/replay_inplace_shards.py) | ReduceScatter and AllGather into the original rank buffers, with zero scratch and all contributors checked. |
 | [replay_rank_buffers.py](examples/replay_rank_buffers.py) | Read big-endian rank inputs, replay AllReduce, and verify the published little-endian results. |

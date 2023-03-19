@@ -1,81 +1,39 @@
+import json
 import unittest
 from dataclasses import replace
 from importlib.util import find_spec
+from pathlib import Path
 
 from msccl import (
     CustomRequest,
-    FabricCapacityGroup,
-    FabricHost,
-    FabricLink,
     FabricPlanMigration,
-    Link,
-    Plan,
     RankLocation,
-    Request,
     Slot,
-    Topology,
-    Transfer,
-    compose_fabric,
     export_msccl_xml,
+    load_fabric_layout,
     migrate_fabric_plan,
     read_msccl_xml,
     repair_fabric_plan,
     verify_runtime_replay,
 )
+from msccl.io import read_plan
 
 ROOT = RankLocation("left", "GPU-root")
 LOCAL = RankLocation("left", "GPU-local")
 RELAY = RankLocation("right", "GPU-relay")
 RETIRED = RankLocation("right", "GPU-retired")
 SPARE = RankLocation("right", "GPU-spare")
+_FIXTURE = Path(__file__).resolve().parents[1] / "examples/fabric-spare"
 
 
 def spare_fixture():
-    source = compose_fabric(
-        (
-            FabricHost(
-                "left",
-                Topology(2, (Link(0, 1),)),
-                (ROOT.device, LOCAL.device),
-                ROOT.device,
-            ),
-            FabricHost(
-                "right", Topology(2, ()), (RELAY.device, RETIRED.device), RELAY.device
-            ),
+    return (
+        read_plan(
+            json.loads((_FIXTURE / "original-plan.json").read_text(encoding="utf-8"))
         ),
-        (FabricLink(ROOT, RELAY), FabricLink(ROOT, RETIRED)),
-        (FabricCapacityGroup("shared-egress", 1, ((ROOT, RELAY), (ROOT, RETIRED))),),
+        load_fabric_layout(_FIXTURE / "source-layout.json"),
+        load_fabric_layout(_FIXTURE / "spare-layout.json"),
     )
-    target = compose_fabric(
-        (
-            FabricHost(
-                "right",
-                Topology(2, (Link(1, 0),)),
-                (SPARE.device, RELAY.device),
-                RELAY.device,
-            ),
-            FabricHost(
-                "left",
-                Topology(2, (Link(1, 0),)),
-                (LOCAL.device, ROOT.device),
-                ROOT.device,
-            ),
-        ),
-        (FabricLink(ROOT, RELAY),),
-        (FabricCapacityGroup("shared-egress", 1, ((ROOT, RELAY),)),),
-    )
-    plan = Plan(
-        source.topology,
-        Request("broadcast", 2, root=0),
-        (
-            (Transfer(Slot(0, 0), Slot(1, 0)), Transfer(Slot(0, 0), Slot(2, 0))),
-            (Transfer(Slot(0, 1), Slot(1, 1)), Transfer(Slot(0, 0), Slot(3, 0))),
-            (Transfer(Slot(0, 1), Slot(2, 1)),),
-            (Transfer(Slot(0, 1), Slot(3, 1)),),
-        ),
-        ((0, 1),) * 4,
-    )
-    return plan, source, target
 
 
 class FabricReplacementTests(unittest.TestCase):

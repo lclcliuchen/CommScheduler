@@ -98,6 +98,21 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    @unittest.skipUnless(find_spec("z3"), "spare repair example requires z3-solver")
+    def test_spare_repair_keeps_the_first_round_and_restores_the_old_root(self):
+        self.assertEqual(
+            self.run_example("replace_a_failed_gpu"),
+            {
+                "source_to_target": [3, 2, 1, 0],
+                "broadcast_root": 3,
+                "preserved_rounds": 1,
+                "repaired_rounds": 3,
+                "suffix_transfers": 4,
+                "restored_values": [[11, -4, 37, -26]] * 4,
+                "checked_origins": 16,
+            },
+        )
+
     def test_fused_reduce_scatter_accumulates_without_scratch(self):
         self.assertEqual(
             self.run_example("fused_reduce_scatter_without_scratch"),

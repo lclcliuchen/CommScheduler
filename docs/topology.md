@@ -284,3 +284,30 @@ Python callers can use `repair_fabric_plan` and pass its plan and
 `rank_mapping` to `FabricPlanMigration` to restore CPU results and their
 input offsets to the original device order. The example estimates the repaired
 schedule with the original named rates for surviving links. [Executable peer-repair example](../examples/repair_peer_exchange.py)
+
+When a device leaves the communicator, designate its replacement in the
+new fabric using `--replace-device OLD_HOST OLD_DEVICE NEW_HOST NEW_DEVICE`.
+Supply one flag for each departed device. Each replacement must be a device
+added to the new fabric. The caller supplies the original logical inputs in
+source order, including any data previously assigned to a departed device.
+Repacking gives those inputs to the replacement rank. The reported prefix
+counts rounds of the original schedule that can execute on the new fabric.
+
+```sh
+msccl compose-fabric examples/fabric-spare/source-layout.json -o original-fabric.json
+msccl compose-fabric examples/fabric-spare/spare-layout.json -o spare-fabric.json
+msccl repair-fabric-plan examples/fabric-spare/original-plan.json original-fabric.json spare-fabric.json \
+  --replace-device right GPU-retired right GPU-spare --exact-suffix --max-rounds 3 \
+  --format details -o replacement-plan.json
+```
+
+`migrate-fabric-plan` accepts the same flag for a spare whose topology matches
+the original after applying the checked rank mapping. Python accepts
+`replacements` as pairs of source and destination `RankLocation` records on
+both functions.
+
+Run `python examples/replace_a_failed_gpu.py` to verify a replacement that
+preserves the first broadcast round and delivers the missing chunks via a
+relay. The legacy XML selector cannot identify a broadcast root. The example
+exports the explicit single-root layout as `custom` and verifies all 16
+values and source offsets through CPU replay.
