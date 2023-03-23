@@ -87,6 +87,37 @@ def _step(
 
 
 class RuntimeReaderTests(unittest.TestCase):
+    def test_empty_local_threadblocks_keep_native_ids_and_have_no_replay_steps(self):
+        root = _simple("custom", 1, [(1, 1, 0), (0, 1, 0)])
+        _block(root[0])
+        copy = _block(root[0])
+        _step(copy, "cpy", source=("i", 0), target=("o", 0), publish=1)
+        sender = _block(root[0], send=1)
+        send = _step(sender, "s", source=("o", 0), wait=(1, 0))
+        receiver = _block(root[1], recv=0)
+        _step(receiver, "r", target=("o", 0))
+        spare = _block(root[1])
+
+        request = CustomRequest((1, 0), (((Slot(0, 0),),),) * 2)
+        program = read_msccl_xml(_document(root))
+        stats = validate_runtime_program(program, request=request)
+        self.assertEqual(stats.threadblocks, (3, 2))
+        self.assertEqual(stats.instructions, (2, 1))
+        self.assertEqual(stats.traffic, ((0, 0, 1, 1),))
+        result = simulate_runtime_program(program, ((17,), ()), request=request)
+        self.assertEqual(result.values, ((17,), (17,)))
+        self.assertEqual(result.origins, (((Slot(0, 0),),),) * 2)
+
+        send.set("depid", "0")
+        with self.assertRaisesRegex(ValueError, "publishing step"):
+            read_msccl_xml(_document(root))
+        send.set("depid", "1")
+        spare.set("recv", "0")
+        with self.assertRaisesRegex(
+            ValueError, "empty runtime XML threadblock cannot declare a peer"
+        ):
+            read_msccl_xml(_document(root))
+
     def test_accepts_native_distributed_names_beyond_the_display_limit(self):
         plan = compile_plan(Topology.preset("line", 2), Request("alltoall", 1))
         root = XML.fromstring(export_msccl_xml(plan))

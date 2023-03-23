@@ -18,6 +18,11 @@ The caller's message must divide evenly into the declared loop chunks. The exclu
 
 The exporter checks offset, peer, threadblock, and step limits. CPU replay verifies FIFO pairing, cross-block dependencies, and buffer results. The XML retains data dependencies and per-peer order. Device execution can overlap independent ranks, so physical timing and hardware bandwidth require a GPU run. [Pinned runtime XML parser](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc)
 
+The reader accepts empty local threadblocks emitted by the legacy exporter.
+These blocks retain their native IDs and count toward the per-rank limit.
+They contribute zero instructions and cannot publish a dependency or
+declare a send or receive peer.
+
 Use `--inplace` for a multi-rank `Simple` AllGather when the local input
 already occupies its rank's shard in the receive buffer. The input pointer is
 the output base plus `rank * count` elements in the NCCL call. The exporter

@@ -429,8 +429,12 @@ def _read_blocks(gpu, layout, ranks, channels, protocol, *, allow_input_writes):
                 peers[channel, direction] += 1
                 if peers[channel, direction] > _MAX_PEERS:
                     raise ValueError("runtime XML exceeds the channel peer limit")
-        if not 0 < len(element) <= _MAX_STEPS:
-            raise ValueError("runtime XML threadblock must contain 1 to 256 steps")
+        if len(element) > _MAX_STEPS:
+            raise ValueError(
+                f"runtime XML threadblock may contain at most {_MAX_STEPS} steps"
+            )
+        if len(element) == 0 and (send >= 0 or receive >= 0):
+            raise ValueError("empty runtime XML threadblock cannot declare a peer")
         steps = tuple(
             _read_step(
                 step, position, layout, protocol, allow_input_writes=allow_input_writes

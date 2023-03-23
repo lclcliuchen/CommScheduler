@@ -311,8 +311,9 @@ class RuntimeProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "repeats rank 0 threadblock"):
             read_msccl_xml(_document(parsed))
         parsed[0][1].set("id", "1")
-        del parsed[0][1][:]
-        with self.assertRaisesRegex(ValueError, "must contain 1 to 256 steps"):
+        for _ in range(257):
+            _step(parsed[0][1], "cpy", source=("i", 0), target=("o", 0))
+        with self.assertRaisesRegex(ValueError, "at most 256 steps"):
             read_msccl_xml(_document(parsed))
         parsed = XML.fromstring(baseline)
         parsed.set("maxBytes", str((1 << 63) - 1))
