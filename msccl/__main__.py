@@ -23,6 +23,7 @@ from . import (
     WorkloadRequest,
     WorkloadReservation,
     bind_nvidia_gpu_inventory,
+    broadcast_as_custom_plan,
     certify_bounds,
     compile_distributed_alltoall,
     compile_exact_hierarchical_reduction,
@@ -933,6 +934,11 @@ def _check(args):
     if group_peaks:
         report["capacity_group_peaks"] = dict(group_peaks)
     _write_json(args.output, report)
+
+
+def _lower_broadcast(args):
+    plan = broadcast_as_custom_plan(read_plan(_read(args.schedule)))
+    _write_json(args.output, plan_document(plan))
 
 
 def _simulate(args):
@@ -2287,6 +2293,14 @@ def _parser():
     )
     composition.set_defaults(handler=_compose)
     _output_argument(composition)
+
+    broadcast = subcommands.add_parser(
+        "lower-broadcast",
+        help="express a fixed-root broadcast as an explicit custom plan",
+    )
+    broadcast.add_argument("schedule", help="built-in broadcast plan or - for stdin")
+    broadcast.set_defaults(handler=_lower_broadcast)
+    _output_argument(broadcast)
 
     check_xml = subcommands.add_parser("check-xml", help="verify an MSCCL XML program")
     replay_xml = subcommands.add_parser(

@@ -35,7 +35,7 @@ from .catalog import (
     load_runtime_catalog,
 )
 from .check import PlanStats, simulate, validate
-from .collectives import StockCollective, stock_request
+from .collectives import StockCollective, broadcast_as_custom_plan, stock_request
 from .composition import compose_plans
 from .cost_portfolio import (
     CostPortfolio,
@@ -302,6 +302,7 @@ __all__ = (
     "WorkloadSchedule",
     "WorkloadStats",
     "bind_nvidia_gpu_inventory",
+    "broadcast_as_custom_plan",
     "certify_bounds",
     "compile_distributed_alltoall",
     "compile_exact_hierarchical_reduction",

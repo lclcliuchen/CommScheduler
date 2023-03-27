@@ -3,18 +3,17 @@
 """Repair a broadcast after replacing one GPU and changing the host order."""
 
 import json
-from dataclasses import replace
 from pathlib import Path
 
 from msccl import (
     FabricPlanMigration,
     RankLocation,
     Slot,
+    broadcast_as_custom_plan,
     export_msccl_xml,
     load_fabric_layout,
     read_msccl_xml,
     repair_fabric_plan,
-    stock_request,
     verify_runtime_replay,
 )
 from msccl.io import read_plan
@@ -42,15 +41,7 @@ def main():
     migration = FabricPlanMigration(result.plan, result.rank_mapping)
     moved_root = result.plan.request.root
     # The legacy XML selector lacks a root filter. Export the explicit layout under custom.
-    explicit = replace(
-        result.plan,
-        request=stock_request(
-            "multiroot-broadcast",
-            after.topology.ranks,
-            original.request.chunks,
-            roots=(moved_root,),
-        ),
-    )
+    explicit = broadcast_as_custom_plan(result.plan)
     values = (11, -4, 37, -26)
     packed = migration.pack_inputs((values, (), (), ()), elements_per_chunk=2)
     program = read_msccl_xml(export_msccl_xml(explicit))

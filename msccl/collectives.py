@@ -3,9 +3,11 @@
 """Construct named collective contracts from input-slot provenance."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from enum import StrEnum
 
-from .model import CustomRequest, Slot, _integer
+from .check import validate
+from .model import Collective, CustomRequest, Plan, Request, Slot, _integer
 
 MAX_STOCK_WORK_ITEMS = 100_000
 
@@ -160,3 +162,24 @@ def stock_request(
         for chunk in range(chunks)
     )
     return CustomRequest(counts, (outputs,) * ranks)
+
+
+def broadcast_as_custom_plan(plan: Plan) -> Plan:
+    """Represent a checked fixed-root broadcast as an explicit custom layout."""
+    if not isinstance(plan, Plan):
+        raise TypeError("broadcast lowering requires a Plan")
+    request = plan.request
+    if (
+        not isinstance(request, Request)
+        or request.collective is not Collective.BROADCAST
+    ):
+        raise ValueError("broadcast lowering requires a built-in broadcast plan")
+    custom = stock_request(
+        StockCollective.MULTIROOT_BROADCAST,
+        plan.topology.ranks,
+        request.chunks,
+        roots=(request.root,),
+    )
+    lowered = replace(plan, request=custom)
+    validate(lowered)
+    return lowered

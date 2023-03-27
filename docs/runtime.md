@@ -23,6 +23,29 @@ These blocks retain their native IDs and count toward the per-rank limit.
 They contribute zero instructions and cannot publish a dependency or
 declare a send or receive peer.
 
+Use `lower-broadcast` when a caller can select a fixed-root program through
+`ncclCustomCollective`. Lowering preserves the original transfers, output
+slots, and root provenance. The result is a portable custom plan that uses
+the ordinary XML export and replay commands.
+[Pinned custom-call declaration](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/nccl.h.in)
+
+```sh
+msccl topology line --ranks 3 -o broadcast-topology.json
+msccl plan broadcast --topology broadcast-topology.json --root 2 --chunks 2 -o broadcast-plan.json
+msccl lower-broadcast broadcast-plan.json -o custom-broadcast.json
+msccl export custom-broadcast.json --format msccl-xml -o custom-broadcast.xml
+printf '%s\n' '[[], [], [17, 23]]' | msccl replay custom-broadcast.json --xml custom-broadcast.xml --inputs -
+```
+
+The host replay supplies data only at the declared root. For a pinned
+native launch, register one root-specific XML in `MSCCL_XML_FILES` before
+creating the communicator, with `MSCCL_CONFIG` unset. Confirm that the
+program registered, then call `ncclCustomCollective` with the full message
+element count and algorithm index 0. Pass distinct device input and output
+pointers on each rank, including ranks whose XML reads no inputs. In Python,
+call `broadcast_as_custom_plan(plan)`.
+[Pinned algorithm loading](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc) · [Pinned selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc) · [Pinned argument checks](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/misc/argcheck.cc)
+
 Use `--inplace` for a multi-rank `Simple` AllGather when the local input
 already occupies its rank's shard in the receive buffer. The input pointer is
 the output base plus `rank * count` elements in the NCCL call. The exporter
