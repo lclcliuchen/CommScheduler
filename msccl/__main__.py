@@ -47,6 +47,7 @@ from . import (
     find_topology_isomorphism,
     fused_reduction_document,
     hierarchy_document,
+    inspect_custom_launch,
     load_rank_buffers,
     load_runtime_catalog,
     materialize_pipeline,
@@ -939,6 +940,29 @@ def _check(args):
 def _lower_broadcast(args):
     plan = broadcast_as_custom_plan(read_plan(_read(args.schedule)))
     _write_json(args.output, plan_document(plan))
+
+
+def _check_custom_launch(args):
+    if args.schedule == args.xml == "-":
+        raise ValueError("only one input document can come from standard input")
+    plan = read_plan(_read(args.schedule))
+    validate(plan)
+    report = inspect_custom_launch(
+        _runtime_program(args.xml),
+        plan.request,
+        count=args.count,
+        dtype=args.dtype,
+        topology=plan.topology,
+    )
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.custom-launch/v1",
+            "entry_point": "ncclCustomCollective",
+            "reduction_op": "ncclSum",
+            **asdict(report),
+        },
+    )
 
 
 def _simulate(args):
@@ -2301,6 +2325,21 @@ def _parser():
     broadcast.add_argument("schedule", help="built-in broadcast plan or - for stdin")
     broadcast.set_defaults(handler=_lower_broadcast)
     _output_argument(broadcast)
+
+    custom_launch = subcommands.add_parser(
+        "check-custom-launch",
+        help="check a custom runtime call and report rank buffer sizes",
+    )
+    custom_launch.add_argument("schedule", help="portable custom plan or - for stdin")
+    custom_launch.add_argument(
+        "--xml", required=True, help="custom runtime XML program"
+    )
+    custom_launch.add_argument(
+        "--count", required=True, type=int, help="total message elements"
+    )
+    custom_launch.add_argument("--dtype", required=True, choices=tuple(DType))
+    custom_launch.set_defaults(handler=_check_custom_launch)
+    _output_argument(custom_launch)
 
     check_xml = subcommands.add_parser("check-xml", help="verify an MSCCL XML program")
     replay_xml = subcommands.add_parser(

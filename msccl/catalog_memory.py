@@ -40,14 +40,6 @@ def entry_scratch(entry: CatalogEntry) -> EntryScratch:
     if not isinstance(entry, CatalogEntry):
         raise TypeError("entry scratch inspection requires a catalog entry")
     stats = entry.program.stats
-    reserved = []
-    for rank, slots in enumerate(stats.scratch_chunks):
-        product = stats.max_bytes * slots
-        if product >= 1 << 64:
-            raise ValueError(
-                f"entry {entry.id!r} rank {rank} exceeds the native scratch byte range"
-            )
-        reserved.append(product // stats.chunks_per_loop)
     return EntryScratch(
         id=entry.id,
         sha256=entry.sha256,
@@ -57,8 +49,20 @@ def entry_scratch(entry: CatalogEntry) -> EntryScratch:
         xml_max_bytes=stats.max_bytes,
         selection_max_bytes=min(entry.max_bytes, stats.supported_max_bytes),
         slots=stats.scratch_chunks,
-        reserved_bytes=tuple(reserved),
+        reserved_bytes=_registration_scratch_bytes(stats, f"entry {entry.id!r}"),
     )
+
+
+def _registration_scratch_bytes(stats, description):
+    reserved = []
+    for rank, slots in enumerate(stats.scratch_chunks):
+        product = stats.max_bytes * slots
+        if product >= 1 << 64:
+            raise ValueError(
+                f"{description} rank {rank} exceeds the native scratch byte range"
+            )
+        reserved.append(product // stats.chunks_per_loop)
+    return tuple(reserved)
 
 
 @dataclass(frozen=True, slots=True)

@@ -34,6 +34,7 @@ msccl topology line --ranks 3 -o broadcast-topology.json
 msccl plan broadcast --topology broadcast-topology.json --root 2 --chunks 2 -o broadcast-plan.json
 msccl lower-broadcast broadcast-plan.json -o custom-broadcast.json
 msccl export custom-broadcast.json --format msccl-xml -o custom-broadcast.xml
+msccl check-custom-launch custom-broadcast.json --xml custom-broadcast.xml --count 2 --dtype int32
 printf '%s\n' '[[], [], [17, 23]]' | msccl replay custom-broadcast.json --xml custom-broadcast.xml --inputs -
 ```
 
@@ -45,6 +46,13 @@ element count and algorithm index 0. Pass distinct device input and output
 pointers on each rank, including ranks whose XML reads no inputs. In Python,
 call `broadcast_as_custom_plan(plan)`.
 [Pinned algorithm loading](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc) · [Pinned selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc) · [Pinned argument checks](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/misc/argcheck.cc)
+
+`check-custom-launch` verifies the custom XML contract against the plan
+and reports the device buffer byte lengths, the runtime scratch required
+for the call, and the reservation at the XML maximum. The report budgets
+one scalar of backing when a logical buffer is empty so both arguments
+can point to device storage. It checks message alignment and protocol limits without
+initializing a communicator. Python exposes `inspect_custom_launch`.
 
 Use `--inplace` for a multi-rank `Simple` AllGather when the local input
 already occupies its rank's shard in the receive buffer. The input pointer is

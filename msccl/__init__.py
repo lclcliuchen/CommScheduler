@@ -48,6 +48,7 @@ from .cost_portfolio import (
     validate_cost_portfolio,
     verify_cost_portfolio,
 )
+from .custom_launch import CustomLaunch, CustomLaunchRank, inspect_custom_launch
 from .distributed import (
     DistributedAlltoall,
     DistributedRoute,
@@ -229,6 +230,8 @@ __all__ = (
     "CostProof",
     "CostSelection",
     "CostSynthesis",
+    "CustomLaunch",
+    "CustomLaunchRank",
     "CustomRequest",
     "CutBound",
     "DType",
@@ -331,6 +334,7 @@ __all__ = (
     "find_topology_isomorphism",
     "fused_reduction_document",
     "hierarchy_document",
+    "inspect_custom_launch",
     "load_fabric_layout",
     "load_rank_buffers",
     "load_runtime_catalog",
