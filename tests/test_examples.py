@@ -35,6 +35,25 @@ class ExampleTests(unittest.TestCase):
             {"rounds": 6, "outputs": [[10, 49, 131]] * 3},
         )
 
+    def test_custom_launch_parses_real_buffer_sizes_and_relay_scratch(self):
+        report = self.run_example("check_a_custom_launch")
+        self.assertEqual(report["count"], 4)
+        self.assertEqual(report["message_bytes"], 16)
+        self.assertEqual(report["received_values"], [17, -9, 21, -13])
+        self.assertEqual(report["checked_origins"], 4)
+        self.assertEqual(
+            [row["send_allocation_bytes"] for row in report["by_rank"]], [4, 4, 16]
+        )
+        self.assertEqual(
+            [row["receive_allocation_bytes"] for row in report["by_rank"]], [16, 4, 4]
+        )
+        self.assertEqual(
+            [row["scratch_bytes"] for row in report["by_rank"]], [0, 16, 0]
+        )
+        self.assertEqual(
+            [row["registered_scratch_bytes"] for row in report["by_rank"]], [0, 49, 0]
+        )
+
     def test_reranked_exchange_restores_sources_despite_finer_runtime_chunks(self):
         self.assertEqual(
             self.run_example("rerank_fabric_exchange"),

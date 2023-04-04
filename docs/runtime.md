@@ -51,8 +51,10 @@ call `broadcast_as_custom_plan(plan)`.
 and reports the device buffer byte lengths, the runtime scratch required
 for the call, and the reservation at the XML maximum. The report budgets
 one scalar of backing when a logical buffer is empty so both arguments
-can point to device storage. It checks message alignment and protocol limits without
-initializing a communicator. Python exposes `inspect_custom_launch`.
+can point to device storage. It checks message alignment and protocol limits
+without initializing a communicator. Run `python examples/check_a_custom_launch.py`
+to inspect a three-rank delivery with one relay and verify its input offsets.
+Python exposes `inspect_custom_launch`.
 
 Use `--inplace` for a multi-rank `Simple` AllGather when the local input
 already occupies its rank's shard in the receive buffer. The input pointer is
