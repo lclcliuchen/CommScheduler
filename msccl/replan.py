@@ -278,6 +278,7 @@ def replan_collective(
     max_rounds: int | None = None,
     max_isomorphism_states: int = DEFAULT_ISOMORPHISM_STATES,
     exact_suffix: bool = False,
+    preserve_rounds: int | None = None,
     timeout_ms: int | None = None,
 ) -> ReplanResult:
     """Repair unavailable links and changed budgets while retaining valid phases.
@@ -294,7 +295,8 @@ def replan_collective(
     With `exact_suffix`, keep the same executable prefix and search from its
     resident values for a minimum-transfer suffix, breaking ties by rounds.
     It preserves each output's original ordered reduction expression and
-    can assign new suffix slots.
+    can assign new suffix slots. Supply `preserve_rounds` to retain a shorter
+    executable prefix and reconsider the released operations.
     """
     if not isinstance(plan, Plan) or not isinstance(target, Topology):
         raise ValueError("replanning requires a Plan and a replacement Topology")
@@ -306,6 +308,12 @@ def replan_collective(
         raise ValueError("exact_suffix must be a Boolean")
     if timeout_ms is not None and not exact_suffix:
         raise ValueError("timeout_ms requires exact_suffix")
+    if preserve_rounds is not None:
+        _integer(preserve_rounds, "preserved rounds", 0)
+        if not exact_suffix:
+            raise ValueError("preserve_rounds requires exact_suffix")
+        if preserve_rounds > len(plan.rounds):
+            raise ValueError("preserved rounds exceed the original schedule length")
     deadline = (
         _exact_deadline(DEFAULT_EXACT_TIMEOUT_MS if timeout_ms is None else timeout_ms)
         if exact_suffix
@@ -321,31 +329,51 @@ def replan_collective(
 
     ranks = target.ranks
     identity = tuple(range(ranks))
+    mapping = identity
     conflict = _first_conflict(plan, target)
-    if conflict is None:
-        _check_round_budget(len(plan.rounds) - 1, max_rounds)
-        result = Plan(target, plan.request, plan.rounds, plan.outputs)
-        validate(result)
-        return ReplanResult(result, "unchanged", len(plan.rounds), identity)
-    if allow_relabel and (max_rounds is None or len(plan.rounds) <= max_rounds):
+    prefix_limit = len(plan.rounds) if conflict is None else conflict.round_index
+    if (
+        conflict is not None
+        and allow_relabel
+        and (
+            preserve_rounds is not None
+            or max_rounds is None
+            or len(plan.rounds) <= max_rounds
+        )
+    ):
         match = find_topology_isomorphism(
             plan.topology,
             target,
             max_states=max_isomorphism_states,
         )
         if match.mapping is not None:
-            result = transplant_plan(plan, target, match.mapping)
-            return ReplanResult(
-                result,
-                "relabeled",
-                len(plan.rounds),
-                match.mapping,
-                first_conflict=conflict,
-            )
+            mapping = match.mapping
+            plan = transplant_plan(plan, target, mapping)
+            prefix_limit = len(plan.rounds)
+    prefix = prefix_limit if preserve_rounds is None else preserve_rounds
+    if prefix > prefix_limit:
+        assert conflict is not None
+        raise ReplanFailure(
+            "prefix-conflict",
+            f"cannot preserve {prefix} rounds on the replacement topology; only {prefix_limit} are executable",
+            edge=conflict.edge,
+            round_index=conflict.round_index,
+            operation_index=conflict.operation_index,
+        )
+    if prefix == len(plan.rounds):
+        _check_round_budget(prefix - 1, max_rounds)
+        result = Plan(target, plan.request, plan.rounds, plan.outputs)
+        validate(result)
+        return ReplanResult(
+            result,
+            "unchanged" if mapping == identity else "relabeled",
+            prefix,
+            mapping,
+            first_conflict=conflict,
+        )
 
     routes = _routes(target)
     _check_output_reachability(plan.request, routes)
-    prefix = conflict.round_index
     if deadline is not None:
         _check_round_budget(prefix - 1, max_rounds)
         original_sends = sum(
@@ -376,7 +404,7 @@ def replan_collective(
             result,
             "optimized",
             prefix,
-            identity,
+            mapping,
             extra_transfers=max(0, proof.suffix_transfers - original_sends),
             first_conflict=conflict,
             optimality=proof,
