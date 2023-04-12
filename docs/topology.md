@@ -267,6 +267,13 @@ the new suffix or exposed in its results. The proof covers schedules built
 from the original output expressions. Infeasible budgets, solver limits,
 and unfinished searches return errors.
 
+Use `--preserve-rounds N` with `--exact-suffix` to retain a specific
+number of executable original rounds. This lets the exact planner reconsider
+earlier transfers when a shorter deadline matters. Use zero to search from
+the initial input state. A count beyond the first conflict returns that
+round and its offending edge. Both `replan` and `repair-fabric-plan` accept
+this option. Python exposes `preserve_rounds` on both repair functions.
+
 Use `repair-fabric-plan` when the replacement layout also renumbers devices.
 It maps each original device to its destination rank before checking the
 executable prefix. The `details` output includes the old-to-new rank mapping

@@ -335,6 +335,7 @@ def _repair_fabric_plan(args):
         max_extra_transfers=args.max_extra_transfers,
         max_rounds=args.max_rounds,
         exact_suffix=args.exact_suffix,
+        preserve_rounds=args.preserve_rounds,
         timeout_ms=args.timeout_ms,
     )
     if args.format == "inputs":
@@ -385,6 +386,7 @@ def _replan_topology(args):
         max_rounds=args.max_rounds,
         max_isomorphism_states=args.max_states,
         exact_suffix=args.exact_suffix,
+        preserve_rounds=args.preserve_rounds,
         timeout_ms=args.timeout_ms,
     )
     _write_json(args.output, _replan_document(result, details=args.details))
@@ -1467,6 +1469,11 @@ def _replan_budget_arguments(parser):
         "--exact-suffix",
         action="store_true",
         help="keep the executable prefix and prove a minimum-transfer suffix with ordered reductions",
+    )
+    parser.add_argument(
+        "--preserve-rounds",
+        type=int,
+        help="keep this many executable original rounds with --exact-suffix",
     )
     parser.add_argument(
         "--timeout-ms", type=int, help="time limit for --exact-suffix (default: 10000)"
