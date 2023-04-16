@@ -1,5 +1,6 @@
 import unittest
 from importlib.util import find_spec
+from unittest.mock import patch
 
 from msccl import (
     CustomRequest,
@@ -14,6 +15,7 @@ from msccl import (
     replay_plan,
     verify_runtime_replay,
 )
+from msccl.exact import _ExactUnproved
 from msccl.replan import ReplanFailure
 
 
@@ -25,6 +27,71 @@ def prefix_fixture():
 
 
 class ReplanPrefixTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("z3"), "exact prefix fitting requires z3-solver")
+    def test_fits_the_largest_prefix_under_the_deadline(self):
+        plan, target = prefix_fixture()
+        result = replan_collective(
+            plan,
+            target,
+            exact_suffix=True,
+            fit_prefix=True,
+            max_rounds=2,
+            max_extra_transfers=0,
+        )
+        self.assertEqual(result.preserved_rounds, 1)
+        self.assertEqual(result.prefix_fit.maximum_candidate, 2)
+        self.assertEqual(result.prefix_fit.rejected, ((2, "round-budget"),))
+        self.assertEqual(result.plan.rounds[:1], plan.rounds[:1])
+        self.assertEqual(len(result.plan.rounds), 2)
+        self.assertEqual(result.optimality.suffix_rounds, 1)
+
+        unmodified = replan_collective(
+            plan, plan.topology, exact_suffix=True, fit_prefix=True, max_rounds=3
+        )
+        self.assertEqual(unmodified.mode, "unchanged")
+        self.assertEqual(unmodified.prefix_fit.maximum_candidate, 3)
+        self.assertEqual(unmodified.prefix_fit.rejected, ())
+
+    @unittest.skipUnless(find_spec("z3"), "exact prefix fitting requires z3-solver")
+    def test_ordered_sum_fits_only_after_releasing_all_earlier_transfers(self):
+        copies, target = prefix_fixture()
+        request = CustomRequest((1, 0, 0, 1), ((), (), (), ((Slot(0, 0), Slot(3, 0)),)))
+        original = compile_plan(copies.topology, request)
+        fitted = replan_collective(
+            original, target, fit_prefix=True, exact_suffix=True, max_rounds=2
+        )
+        self.assertEqual(fitted.preserved_rounds, 0)
+        self.assertEqual(
+            tuple(prefix for prefix, _ in fitted.prefix_fit.rejected), (2, 1)
+        )
+        self.assertEqual(
+            (fitted.optimality.suffix_transfers, fitted.optimality.suffix_rounds),
+            (1, 2),
+        )
+        inputs = ((11, 25), (), (), (31, -7))
+        xml = read_msccl_xml(export_msccl_xml(fitted.plan))
+        checked = verify_runtime_replay(
+            fitted.plan, xml, inputs, elements_per_chunk=2, dtype="int32"
+        ).runtime
+        expected = replay_plan(original, inputs, elements_per_chunk=2, dtype="int32")
+        self.assertEqual(
+            (checked.values, checked.origins), (expected.values, expected.origins)
+        )
+
+    def test_timeout_does_not_certify_a_shorter_prefix(self):
+        plan, target = prefix_fixture()
+        with patch(
+            "msccl.replan._optimize_copy_suffix",
+            side_effect=_ExactUnproved("timeout", "deadline expired"),
+        ) as optimize:
+            with self.assertRaises(ReplanFailure) as failed:
+                replan_collective(
+                    plan, target, exact_suffix=True, fit_prefix=True, max_rounds=2
+                )
+        self.assertEqual(failed.exception.reason, "exact-timeout")
+        self.assertEqual(optimize.call_count, 1)
+        self.assertEqual(optimize.call_args.args[2], 2)
+
     @unittest.skipUnless(find_spec("z3"), "exact suffix repair requires z3-solver")
     def test_releasing_legal_rounds_meets_a_shorter_deadline_with_same_provenance(self):
         plan, target = prefix_fixture()
@@ -101,3 +168,15 @@ class ReplanPrefixTests(unittest.TestCase):
             replan_collective(plan, target, exact_suffix=True, preserve_rounds=3)
         self.assertEqual(infeasible.exception.reason, "prefix-conflict")
         self.assertEqual(infeasible.exception.edge, (2, 3))
+
+        with self.assertRaisesRegex(ValueError, "requires exact_suffix and max_rounds"):
+            replan_collective(plan, target, exact_suffix=True, fit_prefix=True)
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            replan_collective(
+                plan,
+                target,
+                exact_suffix=True,
+                fit_prefix=True,
+                preserve_rounds=1,
+                max_rounds=2,
+            )

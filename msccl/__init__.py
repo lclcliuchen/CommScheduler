@@ -165,7 +165,13 @@ from .pipeline import (
 from .pipeline_joint import synthesize_pipeline
 from .planner import compile_plan
 from .portfolio_catalog import export_cost_portfolio_catalog
-from .replan import ReplanConflict, ReplanFailure, ReplanResult, replan_collective
+from .replan import (
+    ReplanConflict,
+    ReplanFailure,
+    ReplanPrefixFit,
+    ReplanResult,
+    replan_collective,
+)
 from .replay import (
     PlanReplayResult,
     RuntimeReplayComparison,
@@ -278,6 +284,7 @@ __all__ = (
     "ReductionPerformance",
     "ReplanConflict",
     "ReplanFailure",
+    "ReplanPrefixFit",
     "ReplanResult",
     "Request",
     "RuntimeCatalog",

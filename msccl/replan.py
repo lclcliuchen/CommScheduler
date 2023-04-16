@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .check import validate
-from .exact import DEFAULT_EXACT_TIMEOUT_MS, _exact_deadline, _ExactUnproved
+from .exact import DEFAULT_EXACT_TIMEOUT_MS, _budget_ms, _exact_deadline, _ExactUnproved
 from .isomorphism import (
     DEFAULT_ISOMORPHISM_STATES,
     find_topology_isomorphism,
@@ -19,6 +19,7 @@ from .replan_exact import ReplanProof, _optimize_copy_suffix
 from .replan_ordered import _optimize_ordered_suffix
 
 DEFAULT_MAX_EXTRA_TRANSFERS = 65_536
+_PROVED_BUDGET_FAILURES = {"extra-transfer-budget", "round-budget", "suffix-budget"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +55,14 @@ class ReplanFailure(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class ReplanPrefixFit:
+    """The initial retention bound and any longer prefixes ruled out by proof."""
+
+    maximum_candidate: int
+    rejected: tuple[tuple[int, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ReplanResult:
     """A validated plan and the extent of the changes needed to repair it."""
 
@@ -65,6 +74,7 @@ class ReplanResult:
     extra_transfers: int = 0
     first_conflict: ReplanConflict | None = None
     optimality: ReplanProof | None = None
+    prefix_fit: ReplanPrefixFit | None = None
 
 
 def _first_conflict(plan, target):
@@ -269,6 +279,51 @@ def _repair_suffix(plan, target, prefix, paths, maximum):
     return result
 
 
+def _find_exact_repair(
+    plan, target, prefix, *, max_extra_transfers, max_rounds, deadline, fit_prefix
+):
+    send_counts = tuple(
+        sum(isinstance(op, Transfer) for op in row) for row in plan.rounds
+    )
+    original_sends = sum(send_counts[prefix:])
+    optimize = (
+        _optimize_ordered_suffix
+        if _has_sum_outputs(plan.request, target.ranks)
+        else _optimize_copy_suffix
+    )
+    rejected = []
+    candidates = range(prefix, -1, -1) if fit_prefix else (prefix,)
+    for candidate in candidates:
+        _check_round_budget(candidate - 1, max_rounds)
+        try:
+            _budget_ms(deadline)
+            result, proof = optimize(
+                plan,
+                target,
+                candidate,
+                transfer_cap=original_sends + max_extra_transfers,
+                max_rounds=max_rounds,
+                deadline=deadline,
+            )
+        except _ExactUnproved as error:
+            if fit_prefix and candidate > 0 and error.reason in _PROVED_BUDGET_FAILURES:
+                rejected.append((candidate, error.reason))
+                original_sends += send_counts[candidate - 1]
+                continue
+            reason = error.reason
+            if reason not in {"extra-transfer-budget", "round-budget"}:
+                reason = f"exact-{reason}"
+            raise ReplanFailure(reason, str(error)) from error
+        retention = ReplanPrefixFit(prefix, tuple(rejected)) if fit_prefix else None
+        return (
+            result,
+            proof,
+            candidate,
+            max(0, proof.suffix_transfers - original_sends),
+            retention,
+        )
+
+
 def replan_collective(
     plan: Plan,
     target: Topology,
@@ -279,6 +334,7 @@ def replan_collective(
     max_isomorphism_states: int = DEFAULT_ISOMORPHISM_STATES,
     exact_suffix: bool = False,
     preserve_rounds: int | None = None,
+    fit_prefix: bool = False,
     timeout_ms: int | None = None,
 ) -> ReplanResult:
     """Repair unavailable links and changed budgets while retaining valid phases.
@@ -297,6 +353,8 @@ def replan_collective(
     It preserves each output's original ordered reduction expression and
     can assign new suffix slots. Supply `preserve_rounds` to retain a shorter
     executable prefix and reconsider the released operations.
+    With `fit_prefix`, find the longest prefix that leaves a feasible suffix
+    within both budgets, using one deadline for the complete search.
     """
     if not isinstance(plan, Plan) or not isinstance(target, Topology):
         raise ValueError("replanning requires a Plan and a replacement Topology")
@@ -306,6 +364,12 @@ def replan_collective(
         raise ValueError("allow_relabel must be a Boolean")
     if type(exact_suffix) is not bool:
         raise ValueError("exact_suffix must be a Boolean")
+    if type(fit_prefix) is not bool:
+        raise ValueError("fit_prefix must be a Boolean")
+    if fit_prefix and (not exact_suffix or max_rounds is None):
+        raise ValueError("fit_prefix requires exact_suffix and max_rounds")
+    if fit_prefix and preserve_rounds is not None:
+        raise ValueError("fit_prefix and preserve_rounds are mutually exclusive")
     if timeout_ms is not None and not exact_suffix:
         raise ValueError("timeout_ms requires exact_suffix")
     if preserve_rounds is not None:
@@ -337,6 +401,7 @@ def replan_collective(
         and allow_relabel
         and (
             preserve_rounds is not None
+            or fit_prefix
             or max_rounds is None
             or len(plan.rounds) <= max_rounds
         )
@@ -360,6 +425,8 @@ def replan_collective(
             round_index=conflict.round_index,
             operation_index=conflict.operation_index,
         )
+    if fit_prefix:
+        prefix = min(prefix, max_rounds)
     if prefix == len(plan.rounds):
         _check_round_budget(prefix - 1, max_rounds)
         result = Plan(target, plan.request, plan.rounds, plan.outputs)
@@ -370,44 +437,30 @@ def replan_collective(
             prefix,
             mapping,
             first_conflict=conflict,
+            prefix_fit=ReplanPrefixFit(prefix) if fit_prefix else None,
         )
 
     routes = _routes(target)
     _check_output_reachability(plan.request, routes)
     if deadline is not None:
-        _check_round_budget(prefix - 1, max_rounds)
-        original_sends = sum(
-            isinstance(operation, Transfer)
-            for row in plan.rounds[prefix:]
-            for operation in row
+        result, proof, prefix, extra, retention = _find_exact_repair(
+            plan,
+            target,
+            prefix,
+            max_extra_transfers=max_extra_transfers,
+            max_rounds=max_rounds,
+            deadline=deadline,
+            fit_prefix=fit_prefix,
         )
-        optimize = (
-            _optimize_ordered_suffix
-            if _has_sum_outputs(plan.request, ranks)
-            else _optimize_copy_suffix
-        )
-        try:
-            result, proof = optimize(
-                plan,
-                target,
-                prefix,
-                transfer_cap=original_sends + max_extra_transfers,
-                max_rounds=max_rounds,
-                deadline=deadline,
-            )
-        except _ExactUnproved as error:
-            reason = error.reason
-            if reason not in {"extra-transfer-budget", "round-budget"}:
-                reason = f"exact-{reason}"
-            raise ReplanFailure(reason, str(error)) from error
         return ReplanResult(
             result,
             "optimized",
             prefix,
             mapping,
-            extra_transfers=max(0, proof.suffix_transfers - original_sends),
+            extra_transfers=extra,
             first_conflict=conflict,
             optimality=proof,
+            prefix_fit=retention,
         )
     available = {(link.source, link.target) for link in target.links}
     paths, rerouted, extra = _alternate_paths(
