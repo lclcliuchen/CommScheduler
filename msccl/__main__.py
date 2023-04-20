@@ -336,6 +336,7 @@ def _repair_fabric_plan(args):
         max_rounds=args.max_rounds,
         exact_suffix=args.exact_suffix,
         preserve_rounds=args.preserve_rounds,
+        fit_prefix=args.fit_prefix,
         timeout_ms=args.timeout_ms,
     )
     if args.format == "inputs":
@@ -387,6 +388,7 @@ def _replan_topology(args):
         max_isomorphism_states=args.max_states,
         exact_suffix=args.exact_suffix,
         preserve_rounds=args.preserve_rounds,
+        fit_prefix=args.fit_prefix,
         timeout_ms=args.timeout_ms,
     )
     _write_json(args.output, _replan_document(result, details=args.details))
@@ -408,6 +410,8 @@ def _replan_document(result, *, details):
         }
         if result.optimality is not None:
             document["optimality"] = asdict(result.optimality)
+        if result.prefix_fit is not None:
+            document["prefix_fit"] = asdict(result.prefix_fit)
     return document
 
 
@@ -1470,10 +1474,16 @@ def _replan_budget_arguments(parser):
         action="store_true",
         help="keep the executable prefix and prove a minimum-transfer suffix with ordered reductions",
     )
-    parser.add_argument(
+    prefix = parser.add_mutually_exclusive_group()
+    prefix.add_argument(
         "--preserve-rounds",
         type=int,
         help="keep this many executable original rounds with --exact-suffix",
+    )
+    prefix.add_argument(
+        "--fit-prefix",
+        action="store_true",
+        help="find the longest executable prefix within --max-rounds and the transfer budget",
     )
     parser.add_argument(
         "--timeout-ms", type=int, help="time limit for --exact-suffix (default: 10000)"

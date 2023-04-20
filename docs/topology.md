@@ -274,6 +274,13 @@ the initial input state. A count beyond the first conflict returns that
 round and its offending edge. Both `replan` and `repair-fabric-plan` accept
 this option. Python exposes `preserve_rounds` on both repair functions.
 
+Use `--fit-prefix` with `--exact-suffix` and `--max-rounds` to choose the
+longest retained prefix that meets the deadline and transfer limit. The
+details include the first candidate length and each longer prefix proven
+infeasible. All candidates share the same solver deadline. When a solver
+limit prevents a proof, the command returns the search error. In Python, pass
+`fit_prefix=True` with the same budgets.
+
 Use `repair-fabric-plan` when the replacement layout also renumbers devices.
 It maps each original device to its destination rank before checking the
 executable prefix. The `details` output includes the old-to-new rank mapping

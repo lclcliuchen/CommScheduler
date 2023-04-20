@@ -43,6 +43,15 @@ class ReplanPrefixCliTests(unittest.TestCase):
             self.assertEqual(len(detail["plan"]["rounds"]), 2)
             self.assertEqual(detail["optimality"]["suffix_transfers"], 1)
 
+            automatic = command(*args, "--fit-prefix")
+            self.assertEqual(automatic.returncode, 0, automatic.stderr)
+            fitted = json.loads(automatic.stdout)
+            self.assertEqual(fitted["preserved_rounds"], detail["preserved_rounds"])
+            self.assertEqual(
+                fitted["prefix_fit"],
+                {"maximum_candidate": 2, "rejected": [[2, "round-budget"]]},
+            )
+
     def test_named_fabric_cli_preserves_the_explicit_prefix_after_device_relabeling(
         self,
     ):
@@ -71,12 +80,10 @@ class ReplanPrefixCliTests(unittest.TestCase):
                 "--exact-suffix",
                 "--max-rounds",
                 1,
-                "--preserve-rounds",
-                0,
                 "--format",
                 "details",
             )
-            result = command(*arguments)
+            result = command(*arguments, "--preserve-rounds", 0)
             self.assertEqual(result.returncode, 0, result.stderr)
             detail = json.loads(result.stdout)
             self.assertEqual(detail["preserved_rounds"], 0)
@@ -85,4 +92,13 @@ class ReplanPrefixCliTests(unittest.TestCase):
             self.assertEqual(
                 detail["plan"]["rounds"],
                 [[{"kind": "transfer", "source": [2, 0], "target": [1, 0]}]],
+            )
+
+            automatic = command(*arguments, "--fit-prefix")
+            self.assertEqual(automatic.returncode, 0, automatic.stderr)
+            fitted = json.loads(automatic.stdout)
+            self.assertEqual(fitted["plan"], detail["plan"])
+            self.assertEqual(
+                fitted["prefix_fit"],
+                {"maximum_candidate": 1, "rejected": [[1, "round-budget"]]},
             )

@@ -224,6 +224,7 @@ def repair_fabric_plan(
     max_rounds: int | None = None,
     exact_suffix: bool = False,
     preserve_rounds: int | None = None,
+    fit_prefix: bool = False,
     timeout_ms: int | None = None,
 ) -> ReplanResult:
     """Rerank surviving devices and declared spares, then repair the destination plan."""
@@ -241,6 +242,7 @@ def repair_fabric_plan(
         max_rounds=max_rounds,
         exact_suffix=exact_suffix,
         preserve_rounds=preserve_rounds,
+        fit_prefix=fit_prefix,
         timeout_ms=timeout_ms,
     )
     mode = "relabeled" if reordered and result.mode == "unchanged" else result.mode
