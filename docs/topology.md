@@ -281,6 +281,11 @@ infeasible. All candidates share the same solver deadline. When a solver
 limit prevents a proof, the command returns the search error. In Python, pass
 `fit_prefix=True` with the same budgets.
 
+Run `python examples/fit_repair_to_deadline.py` to check one-, two-, and
+three-round deadlines. The repairs preserve zero, one, and two of the
+original rounds respectively, and each restores the same output and input
+offsets.
+
 Use `repair-fabric-plan` when the replacement layout also renumbers devices.
 It maps each original device to its destination rank before checking the
 executable prefix. The `details` output includes the old-to-new rank mapping

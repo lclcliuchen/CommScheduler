@@ -124,6 +124,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [exchange_across_named_hosts.py](examples/exchange_across_named_hosts.py) | Resolve two saved GPU maps, plan an asymmetric exchange, and verify every XML output. |
 | [exchange_on_visible_devices.py](examples/exchange_on_visible_devices.py) | Run the same fabric's four-rank communicator with an explicit visible GPU order and check every source offset. |
 | [fit_hierarchical_scratch_budget.py](examples/fit_hierarchical_scratch_budget.py) | Export a two-host AllReduce under an eight-slot budget and replay each rank's result (exact). |
+| [fit_repair_to_deadline.py](examples/fit_repair_to_deadline.py) | Prove how many original rounds can be kept at three different deadlines, then replay each repaired delivery (exact). |
 | [fused_allreduce.py](examples/fused_allreduce.py) | Sum four ranks with two fabric transfers and replay the fused XML (exact). |
 | [fused_reduce_scatter_without_scratch.py](examples/fused_reduce_scatter_without_scratch.py) | Accumulate each final ReduceScatter value in the owner's output with zero scratch slots. |
 | [gather_with_padding.py](examples/gather_with_padding.py) | Gather to repeated roots with unequal output sizes, recovering logical values and input offsets from the packed XML. |

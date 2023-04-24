@@ -54,6 +54,17 @@ class ExampleTests(unittest.TestCase):
             [row["registered_scratch_bytes"] for row in report["by_rank"]], [0, 49, 0]
         )
 
+    @unittest.skipUnless(find_spec("z3"), "prefix fitting example requires z3-solver")
+    def test_repair_fits_each_deadline_and_keeps_the_same_output(self):
+        repairs = self.run_example("fit_repair_to_deadline")["repairs"]
+        self.assertEqual([row["preserved_rounds"] for row in repairs], [0, 1, 2])
+        self.assertEqual([row["repaired_rounds"] for row in repairs], [1, 2, 3])
+        self.assertEqual([row["checked_values"] for row in repairs], [[17, -9]] * 3)
+        self.assertEqual(
+            [row["excluded_prefixes"] for row in repairs],
+            [[[1, "round-budget"]], [[2, "round-budget"]], []],
+        )
+
     def test_reranked_exchange_restores_sources_despite_finer_runtime_chunks(self):
         self.assertEqual(
             self.run_example("rerank_fabric_exchange"),
