@@ -1604,7 +1604,7 @@ def _input_write_argument(parser):
     parser.add_argument(
         "--allow-input-writes",
         action="store_true",
-        help="accept a verified legacy ReduceScatter input accumulator",
+        help="accept checked input accumulation in ReduceScatter or custom XML",
     )
 
 

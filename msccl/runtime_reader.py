@@ -346,7 +346,7 @@ def _read_step(step, index, layout, protocol, *, allow_input_writes):
             kind == "re" or (kind in {"rrc", "rrcs"} and source == target)
         ):
             raise ValueError(
-                "mutable ReduceScatter inputs only support single-chunk accumulation into the same input slot"
+                "mutable runtime inputs only support single-chunk accumulation into the same input slot"
             )
     if (
         source
@@ -639,7 +639,8 @@ def read_msccl_xml(
             ranks,
             channels,
             protocol,
-            allow_input_writes=allow_input_writes and collective == "reduce_scatter",
+            allow_input_writes=allow_input_writes
+            and collective in {"reduce_scatter", "custom"},
         )
         for gpu, layout, _, _ in gpu_layouts
     )
@@ -797,6 +798,32 @@ def _execute(program, inputs, request):
     return RuntimeResult(*_execute_chunks(program, rows, request, _numeric_sum))
 
 
+def _custom_input_accumulators(program, request, starts):
+    writes = Counter(
+        Slot(action.target.rank, action.target.offset)
+        for action in program._actions
+        if action.target is not None and action.target.buffer == "i"
+    )
+    permitted = {slot: set() for slot in writes}
+    for row in request.output_sources:
+        for contributors in row:
+            anchors = [slot for slot in contributors if slot in permitted]
+            if anchors:
+                mask = sum(
+                    1 << (starts[slot.rank] + slot.index) for slot in contributors
+                )
+                for anchor in anchors:
+                    permitted[anchor].add(mask)
+    if (
+        sum(count * len(permitted[slot]) for slot, count in writes.items())
+        > _MAX_OUTPUT_ORIGINS
+    ):
+        raise ValueError(
+            "custom input accumulation exceeds the contributor check limit"
+        )
+    return permitted
+
+
 def _execute_chunks(program, rows, request, combine):
     """Run the checked interpreter on prepared chunk values."""
     stats = program.stats
@@ -807,12 +834,16 @@ def _execute_chunks(program, rows, request, combine):
         for offset, value in enumerate(row)
     }
     mutable_columns = 0
+    custom_accumulators = None
     if stats.mutates_inputs:
-        # A ReduceScatter input column contains the same offset at all ranks.
-        # Mark the rank starts so a shift selects any column without scanning it.
-        mutable_columns = ((1 << (stats.ranks * stats.chunks_per_loop)) - 1) // (
-            (1 << stats.chunks_per_loop) - 1
-        )
+        if request is not None:
+            custom_accumulators = _custom_input_accumulators(program, request, starts)
+        else:
+            # A ReduceScatter input column contains the same offset at all ranks.
+            # Mark the rank starts so a shift selects any column without scanning it.
+            mutable_columns = ((1 << (stats.ranks * stats.chunks_per_loop)) - 1) // (
+                (1 << stats.chunks_per_loop) - 1
+            )
     writers, readers = {}, defaultdict(int)
     payloads = {}
     action_bits = [1 << index for index in range(len(program._actions))]
@@ -883,7 +914,17 @@ def _execute_chunks(program, rows, request, combine):
             if stats.mutates_inputs and target.buffer == "i":
                 previous = memory[target][1]
                 origins = result[1]
-                if previous & ~origins or origins & ~(mutable_columns << target.offset):
+                if custom_accumulators is not None:
+                    permitted = custom_accumulators[Slot(target.rank, target.offset)]
+                    if previous & ~origins or not any(
+                        origins & ~mask == 0 for mask in permitted
+                    ):
+                        raise ValueError(
+                            f"{location} custom input accumulation must fit one declared output's contributors"
+                        )
+                elif previous & ~origins or origins & ~(
+                    mutable_columns << target.offset
+                ):
                     raise ValueError(
                         f"{location} must preserve the original input column of the updated ReduceScatter slot"
                     )

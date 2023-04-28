@@ -36,6 +36,14 @@ publishing wait must order conflicting input accesses. `check-xml` reports
 its caller's input buffer. CPU replay updates private storage and returns the
 collective outputs and their original input slots. [Pinned interpreter buffer offsets](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L142-L197)
 
+The same opt-in accepts a custom input accumulator when the custom
+contract authorizes it. The accumulating slot retains all its current
+contributors. Its updated contributor set must fit inside one declared
+output's source set. Distinct output declarations therefore cannot
+authorize one mixed accumulation. `check-xml` and `replay-xml` take the
+custom contract with `--spec`. The native caller supplies a writable CUDA
+input buffer on every rank whose inputs the XML updates.
+
 The checker pairs each directed peer FIFO by channel and transfer count
 and tracks progress with the protocol's credit window. It follows
 threadblock dependencies, checks initialized and ordered buffer accesses,
