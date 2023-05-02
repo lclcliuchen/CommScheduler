@@ -56,6 +56,12 @@ without initializing a communicator. Run `python examples/check_a_custom_launch.
 to inspect a three-rank delivery with one relay and verify its input offsets.
 Python exposes `inspect_custom_launch`.
 
+For a custom XML with an authorized input accumulator, add
+`--allow-input-writes`. The launch report lists `written_input_chunks` per
+rank, in zero-based XML chunk order. Multiply each chunk index by
+`elements_per_chunk` to locate its start in the corresponding input buffer.
+Python uses `allow_input_writes=True` for the same check.
+
 Use `--inplace` for a multi-rank `Simple` AllGather when the local input
 already occupies its rank's shard in the receive buffer. The input pointer is
 the output base plus `rank * count` elements in the NCCL call. The exporter

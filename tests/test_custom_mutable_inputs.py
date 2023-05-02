@@ -9,13 +9,17 @@ from test_runtime_reader import _block, _document, _simple, _step
 from msccl import (
     CatalogQuery,
     CustomRequest,
+    Link,
     Slot,
+    Topology,
+    compile_plan,
+    inspect_custom_launch,
     read_msccl_xml,
     simulate_runtime_message,
     simulate_runtime_program,
     validate_runtime_program,
 )
-from msccl.io import custom_collective_document
+from msccl.io import custom_collective_document, plan_document
 
 
 def _custom_accumulator():
@@ -36,6 +40,43 @@ def _custom_accumulator():
 
 
 class CustomMutableInputTests(unittest.TestCase):
+    def test_custom_launch_reports_only_the_input_chunks_written_by_the_program(self):
+        xml, request = _custom_accumulator()
+        program = read_msccl_xml(_document(xml), allow_input_writes=True)
+        with self.assertRaisesRegex(ValueError, "writes to its separate input buffer"):
+            inspect_custom_launch(program, request, count=4, dtype="int32")
+        report = inspect_custom_launch(
+            program, request, count=4, dtype="int32", allow_input_writes=True
+        )
+        self.assertEqual(report.elements_per_chunk, 2)
+        self.assertEqual(
+            tuple(rank.written_input_chunks for rank in report.by_rank), ((), (), (1,))
+        )
+
+        topology = Topology(3, (Link(0, 2), Link(1, 2)))
+        plan = compile_plan(topology, request)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "sum.xml"
+            path.write_text(_document(xml), encoding="utf-8")
+            result = command(
+                "check-custom-launch",
+                "-",
+                "--xml",
+                path,
+                "--count",
+                4,
+                "--dtype",
+                "int32",
+                "--allow-input-writes",
+                stdin=json.dumps(plan_document(plan)),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            checked = json.loads(result.stdout)
+            self.assertEqual(
+                [rank["written_input_chunks"] for rank in checked["by_rank"]],
+                [[], [], [1]],
+            )
+
     def test_accumulation_can_mix_declared_input_offsets_and_keeps_host_inputs(self):
         root, contract = _custom_accumulator()
         xml = _document(root)

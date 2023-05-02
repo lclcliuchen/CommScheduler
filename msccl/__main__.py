@@ -954,11 +954,12 @@ def _check_custom_launch(args):
     plan = read_plan(_read(args.schedule))
     validate(plan)
     report = inspect_custom_launch(
-        _runtime_program(args.xml),
+        _runtime_program(args.xml, allow_input_writes=args.allow_input_writes),
         plan.request,
         count=args.count,
         dtype=args.dtype,
         topology=plan.topology,
+        allow_input_writes=args.allow_input_writes,
     )
     _write_json(
         args.output,
@@ -2355,6 +2356,7 @@ def _parser():
         "--count", required=True, type=int, help="total message elements"
     )
     custom_launch.add_argument("--dtype", required=True, choices=tuple(DType))
+    _input_write_argument(custom_launch)
     custom_launch.set_defaults(handler=_check_custom_launch)
     _output_argument(custom_launch)
 
