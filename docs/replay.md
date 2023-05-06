@@ -43,6 +43,9 @@ output's source set. Distinct output declarations therefore cannot
 authorize one mixed accumulation. `check-xml` and `replay-xml` take the
 custom contract with `--spec`. The native caller supplies a writable CUDA
 input buffer on every rank whose inputs the XML updates.
+Run `python examples/replay_a_mutable_custom_sum.py` to check a receive-sum
+that writes one declared input chunk and produces two scalar outputs with
+zero scratch bytes.
 
 The checker pairs each directed peer FIFO by channel and transfer count
 and tracks progress with the protocol's credit window. It follows

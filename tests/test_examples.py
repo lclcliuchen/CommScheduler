@@ -65,6 +65,17 @@ class ExampleTests(unittest.TestCase):
             [[[1, "round-budget"]], [[2, "round-budget"]], []],
         )
 
+    def test_custom_sum_reports_the_writable_slot_and_checks_each_contributor(self):
+        self.assertEqual(
+            self.run_example("replay_a_mutable_custom_sum"),
+            {
+                "written_input_chunks": [[], [0]],
+                "scratch_bytes": [0, 0],
+                "values": [[], [40, 6]],
+                "checked_contributors": 4,
+            },
+        )
+
     def test_reranked_exchange_restores_sources_despite_finer_runtime_chunks(self):
         self.assertEqual(
             self.run_example("rerank_fabric_exchange"),
