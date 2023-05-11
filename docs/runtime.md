@@ -112,10 +112,14 @@ covers one grid. Set `--max-bytes` to allow larger messages. Export and
 whole-message replay enforce the 65,536-iteration space in the pinned
 dependency flags. Imported XML byte windows still apply. Use
 `protocol=RuntimeProtocol.LL128` and `max_bytes=16777216` in Python.
-Compact export covers `Simple` schedules and `LL` or `LL128` in-place
-AllGather and AllReduce rings and direct ReduceScatter. CPU replay checks buffer order, numeric values,
-and contributors. Device timing and selecting protocols on a GPU depend on
-the communicator and runtime settings. [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
+Compact export covers `Simple`, `LL`, and `LL128` with separate buffers,
+including single-channel receive-and-forward and receive-and-sum patterns.
+Eligible in-place AllGather and AllReduce rings and direct ReduceScatter
+also support compact export. The exporter uses ordinary lowering when a
+schedule needs an additional peer block or cannot satisfy FIFO ordering.
+CPU replay checks buffer order, numeric values, and contributors. Device
+timing and protocol selection depend on the communicator and runtime settings.
+[Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)
 
 Add `--inplace` for a `Simple`, `LL`, or `LL128` AllReduce export that uses the same
 input and output buffer on each rank. The exporter stages intermediate values

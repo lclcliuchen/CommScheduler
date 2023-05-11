@@ -252,8 +252,6 @@ class RuntimeProtocolTests(unittest.TestCase):
             step.set("hasdep", "0")
         with self.assertRaisesRegex(ValueError, "publishing step"):
             read_msccl_xml(_document(root))
-        with self.assertRaisesRegex(ValueError, "ordinary lowering"):
-            export_msccl_xml(_program(), compact=True, protocol="LL128")
         singleton = compile_plan(Topology(1, ()), Request("allreduce", 1))
         with self.assertRaisesRegex(ValueError, "multiple ranks"):
             export_msccl_xml(singleton, protocol="LL")

@@ -405,7 +405,7 @@ def _ordered_compact_blocks(blocks, queues, *, fifo_chunks):
     return True
 
 
-def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks):
+def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks, max_copy_count):
     initial = {
         Slot(rank, index): _Address("i", index)
         for rank, count in enumerate(input_counts)
@@ -496,7 +496,7 @@ def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks):
             initial_outputs[slot.rank].append((initial[slot], output, slot))
     for rank, copies in initial_outputs.items():
         steps = result.setdefault(block_for(rank), [])
-        for batch in _contiguous_batches(copies):
+        for batch in _contiguous_batches(copies, max_copy_count):
             source, target, _ = batch[0]
             steps.append(_Step("cpy", source, target, len(batch), None))
     for steps in result.values():
@@ -925,12 +925,8 @@ def export_msccl_xml(
         Collective.ALLREDUCE,
         Collective.REDUCE_SCATTER,
     )
-    if low_latency and (
-        plan.topology.ranks == 1 or (compact and not supported_inplace)
-    ):
-        raise ValueError(
-            "low-latency XML export requires multiple ranks and ordinary lowering"
-        )
+    if low_latency and plan.topology.ranks == 1:
+        raise ValueError("low-latency XML export requires multiple ranks")
     kind, chunks, inputs, outputs = _collective_layout(plan)
     if inplace and (not supported_inplace or plan.topology.ranks == 1):
         raise ValueError(
@@ -960,6 +956,7 @@ def export_msccl_xml(
                 inputs,
                 inplace_kind=inplace_kind,
                 fifo_chunks=protocol.fifo_chunks,
+                max_copy_count=_MAX_NATIVE_COUNT if batch or not low_latency else 1,
             )
         )
     if blocks is not None:
