@@ -800,13 +800,17 @@ def _render(
             raise ValueError(
                 f"rank {rank} exceeds the MSCCL XML scratch byte address range"
             )
-        blocks = by_rank[rank]
+        # The pinned group-launch path skips its CPU barrier for zero blocks.
+        blocks = by_rank[rank] or [_Block(rank)]
         if len(blocks) > _MAX_BLOCKS:
             raise ValueError(
                 f"rank {rank} exceeds the MSCCL XML threadblock dependency index limit"
             )
         if (
-            1 + ranks + len(blocks) + sum(len(block_steps[block]) for block in blocks)
+            1
+            + ranks
+            + len(blocks)
+            + sum(len(block_steps.get(block, ())) for block in blocks)
             >= _MAX_XML_NODES
         ):
             raise ValueError(
@@ -834,7 +838,7 @@ def _render(
                     "chan": str(block.channel),
                 },
             )
-            for index, step in enumerate(block_steps[block]):
+            for index, step in enumerate(block_steps.get(block, ())):
                 source, target = (
                     step.source or _Address("i", -1),
                     step.target or _Address("o", -1),

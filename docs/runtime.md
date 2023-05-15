@@ -23,6 +23,10 @@ These blocks retain their native IDs and count toward the per-rank limit.
 They contribute zero instructions and cannot publish a dependency or
 declare a send or receive peer.
 
+The exporter gives an idle rank one peerless, empty local threadblock. Its
+native grid retains one block for the group-launch barrier, with zero
+instructions during CPU replay. [Pinned launch barrier](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/enqueue.cc)
+
 Use `lower-broadcast` when a caller can select a fixed-root program through
 `ncclCustomCollective`. Lowering preserves the original transfers, output
 slots, and root provenance. The result is a portable custom plan that uses
