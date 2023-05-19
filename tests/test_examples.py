@@ -54,6 +54,20 @@ class ExampleTests(unittest.TestCase):
             [row["registered_scratch_bytes"] for row in report["by_rank"]], [0, 49, 0]
         )
 
+    def test_compact_low_latency_ring_replays_the_same_values_on_both_protocols(self):
+        observation = self.run_example("compact_a_low_latency_ring")
+        self.assertEqual(observation["values"], [17, -3, 23, 9, -13, 41])
+        self.assertEqual(observation["checked_origins_per_protocol"], 18)
+        for protocol in ("LL", "LL128"):
+            self.assertEqual(
+                observation["protocols"][protocol],
+                {
+                    "ordinary_blocks": [3] * 3,
+                    "compact_blocks": [1] * 3,
+                    "scratch_chunks": [0] * 3,
+                },
+            )
+
     @unittest.skipUnless(find_spec("z3"), "prefix fitting example requires z3-solver")
     def test_repair_fits_each_deadline_and_keeps_the_same_output(self):
         repairs = self.run_example("fit_repair_to_deadline")["repairs"]

@@ -119,6 +119,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | --- | --- |
 | [author_ring.py](examples/author_ring.py) | Compile hand-authored transfers and sums, then replay compact XML. All three ranks get `[10, 49, 131]`. |
 | [check_a_custom_launch.py](examples/check_a_custom_launch.py) | Check rank buffer sizes, relay scratch, and the four values delivered through a rank with empty logical buffers. |
+| [compact_a_low_latency_ring.py](examples/compact_a_low_latency_ring.py) | Compare ordinary and compact AllGather blocks in LL and LL128, with separate input and output buffers. |
 | [cost_a_named_fabric.py](examples/cost_a_named_fabric.py) | Preserve an AllToAll cost estimate while rebinding the profile after host reranking. |
 | [distribute_alltoall.py](examples/distribute_alltoall.py) | Plan a two-host exchange in five rounds and replay the transposed values (exact). |
 | [exchange_across_named_hosts.py](examples/exchange_across_named_hosts.py) | Resolve two saved GPU maps, plan an asymmetric exchange, and verify every XML output. |
