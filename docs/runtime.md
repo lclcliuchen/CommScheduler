@@ -121,6 +121,8 @@ including single-channel receive-and-forward and receive-and-sum patterns.
 Eligible in-place AllGather and AllReduce rings and direct ReduceScatter
 also support compact export. The exporter uses ordinary lowering when a
 schedule needs an additional peer block or cannot satisfy FIFO ordering.
+For separate buffers, it can reorder independent instructions while keeping
+the plan's per-peer send and receive order and checking every FIFO credit.
 CPU replay checks buffer order, numeric values, and contributors. Device
 timing and protocol selection depend on the communicator and runtime settings.
 [Pinned buffers](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/init.cc#L451-L468) · [Protocol primitives](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/primitives.h#L45-L74) · [Device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153) · [Dependency flags](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L12-L19)

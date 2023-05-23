@@ -5,7 +5,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from graphlib import CycleError, TopologicalSorter
-from itertools import chain, groupby
+from itertools import chain, groupby, pairwise
 from xml.etree import ElementTree as XML
 
 from .check import validate
@@ -371,7 +371,7 @@ def _fuse_receive(transfer, users, initial, outputs):
     )
 
 
-def _ordered_compact_blocks(blocks, queues, *, fifo_chunks):
+def _schedule_compact_blocks(blocks, queues, *, fifo_chunks, preserve_order=True):
     """Check matching transfer identities and a bounded one-channel FIFO DAG."""
     prerequisites = {}
     sends, receives = defaultdict(dict), defaultdict(dict)
@@ -379,8 +379,12 @@ def _ordered_compact_blocks(blocks, queues, *, fifo_chunks):
         previous = None
         for index, step in enumerate(steps):
             key = _Reference(block, index)
-            prerequisites[key] = [] if previous is None else [previous]
+            prerequisites[key] = (
+                [previous] if preserve_order and previous is not None else []
+            )
             if step.instruction.dependency is not None:
+                if not preserve_order:
+                    return None
                 prerequisites[key].append(step.instruction.dependency)
             previous = key
             if step.send is not None:
@@ -389,8 +393,16 @@ def _ordered_compact_blocks(blocks, queues, *, fifo_chunks):
                 receives[block.recv, block.rank][step.receive] = key
     for edge, transfers in queues.items():
         sender, receiver = sends[edge], receives[edge]
-        if tuple(sender) != tuple(transfers) or tuple(receiver) != tuple(transfers):
-            return False
+        if preserve_order:
+            if tuple(sender) != tuple(transfers) or tuple(receiver) != tuple(transfers):
+                return None
+        else:
+            expected = set(transfers)
+            if sender.keys() != expected or receiver.keys() != expected:
+                return None
+            for queue in (sender, receiver):
+                for prior, current in pairwise(queue[item] for item in transfers):
+                    prerequisites[current].append(prior)
         for index, transfer in enumerate(transfers):
             prerequisites[receiver[transfer]].append(sender[transfer])
             if index >= fifo_chunks:
@@ -398,11 +410,22 @@ def _ordered_compact_blocks(blocks, queues, *, fifo_chunks):
                 # credit. Require enough credit even with atomic execution.
                 prior = transfers[index - fifo_chunks]
                 prerequisites[sender[transfer]].append(receiver[prior])
+    graph = TopologicalSorter(prerequisites)
+    if not preserve_order:
+        ordered = {block: [] for block in blocks}
+        try:
+            for reference in graph.static_order():
+                ordered[reference.block].append(
+                    blocks[reference.block][reference.index]
+                )
+        except CycleError:
+            return None
+        return ordered
     try:
-        TopologicalSorter(prerequisites).prepare()
+        graph.prepare()
     except CycleError:
-        return False
-    return True
+        return None
+    return blocks
 
 
 def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks, max_copy_count):
@@ -485,10 +508,15 @@ def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks, max_copy_c
         block_for(rank): [step for _, step in sorted(entries, key=lambda item: item[0])]
         for rank, entries in timeline.items()
     }
-    if not _ordered_compact_blocks(blocks, queues, fifo_chunks=fifo_chunks):
+    ordered = _schedule_compact_blocks(blocks, queues, fifo_chunks=fifo_chunks)
+    if ordered is None and inplace_kind is None:
+        ordered = _schedule_compact_blocks(
+            blocks, queues, fifo_chunks=fifo_chunks, preserve_order=False
+        )
+    if ordered is None:
         return None
     result = {
-        block: [step.instruction for step in steps] for block, steps in blocks.items()
+        block: [step.instruction for step in steps] for block, steps in ordered.items()
     }
     initial_outputs = defaultdict(list)
     for slot, output in outputs.items():
@@ -566,7 +594,7 @@ def _compact_inplace_scatter_blocks(plan, *, fifo_chunks):
                 step = _Step("rrc", output, output, 1, prior)
                 prior = _Reference(receiver, len(blocks[receiver]))
                 blocks[receiver].append(_CompactStep(step, receive=transfer))
-    if not _ordered_compact_blocks(blocks, queues, fifo_chunks=fifo_chunks):
+    if _schedule_compact_blocks(blocks, queues, fifo_chunks=fifo_chunks) is None:
         return None
     return {
         block: [step.instruction for step in steps] for block, steps in blocks.items()

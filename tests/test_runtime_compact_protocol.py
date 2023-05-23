@@ -1,4 +1,5 @@
 import unittest
+from collections import defaultdict
 from xml.etree import ElementTree as XML
 
 from msccl import (
@@ -19,6 +20,65 @@ from msccl import (
 
 
 class CompactProtocolTests(unittest.TestCase):
+    def test_capacity_one_ring_keeps_each_peer_fifo_under_a_new_block_order(self):
+        ranks, chunks = 3, 9
+        plan = compile_plan(
+            Topology.preset("ring", ranks), Request("allgather", chunks)
+        )
+        flows = defaultdict(list)
+        memory = {
+            Slot(rank, i): rank * chunks + i
+            for rank in range(ranks)
+            for i in range(chunks)
+        }
+        for round_ in plan.rounds:
+            for transfer in round_:
+                payload = memory[transfer.source]
+                flows[transfer.source.rank, transfer.target.rank].append(payload)
+                memory[transfer.target] = payload
+        self.assertEqual(tuple(map(len, flows.values())), (18, 18, 18))
+
+        inputs = tuple(
+            tuple(rank * 100 + i for i in range(chunks)) for rank in range(ranks)
+        )
+        for protocol in RuntimeProtocol:
+            with self.subTest(protocol=protocol):
+                xml = export_msccl_xml(
+                    plan, protocol=protocol, compact=True, max_scratch_slots=0
+                )
+                program = read_msccl_xml(xml)
+                self.assertEqual(program.stats.threadblocks, (1, 1, 1))
+                observed = defaultdict(list)
+                for gpu in XML.fromstring(xml):
+                    rank = int(gpu.get("id"))
+                    block = gpu[0]
+                    target = int(block.get("send"))
+                    for step in block:
+                        if step.get("type") == "s":
+                            self.assertEqual(step.get("srcbuf"), "i")
+                            observed[rank, target].append(
+                                rank * chunks + int(step.get("srcoff"))
+                            )
+                        elif step.get("type") == "rcs":
+                            observed[rank, target].append(int(step.get("dstoff")))
+                self.assertEqual(observed, flows)
+                verified = verify_runtime_replay(
+                    plan, program, inputs, dtype="int32"
+                ).runtime
+                self.assertEqual(
+                    verified.values,
+                    (tuple(value for row in inputs for value in row),) * ranks,
+                )
+
+    def test_four_rank_interleaving_keeps_the_ordinary_blocks_when_the_fifo_graph_cannot_be_ordered(
+        self,
+    ):
+        plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 2))
+        self.assertEqual(
+            export_msccl_xml(plan, protocol="LL128", compact=True),
+            export_msccl_xml(plan, protocol="LL128"),
+        )
+
     def test_out_of_place_custom_receive_sum_uses_no_scratch_for_both_low_latency_protocols(
         self,
     ):
