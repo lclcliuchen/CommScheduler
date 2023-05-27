@@ -1,5 +1,6 @@
 import unittest
 from collections import defaultdict
+from importlib.util import find_spec
 from xml.etree import ElementTree as XML
 
 from msccl import (
@@ -70,14 +71,52 @@ class CompactProtocolTests(unittest.TestCase):
                     (tuple(value for row in inputs for value in row),) * ranks,
                 )
 
-    def test_four_rank_interleaving_keeps_the_ordinary_blocks_when_the_fifo_graph_cannot_be_ordered(
+    def test_four_rank_ring_splits_forwarding_to_keep_one_block_and_zero_scratch(
         self,
     ):
         plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 2))
-        self.assertEqual(
-            export_msccl_xml(plan, protocol="LL128", compact=True),
-            export_msccl_xml(plan, protocol="LL128"),
+        document = export_msccl_xml(
+            plan, protocol="LL128", compact=True, max_scratch_bytes=0
         )
+        program = read_msccl_xml(document)
+        self.assertEqual(program.stats.threadblocks, (1, 1, 1, 1))
+        for gpu in XML.fromstring(document):
+            initialized = set()
+            forwards = 0
+            for step in gpu[0]:
+                if step.get("type") == "r":
+                    initialized.add(step.get("dstoff"))
+                if step.get("type") == "s" and step.get("srcbuf") == "o":
+                    forwards += 1
+                    self.assertIn(step.get("srcoff"), initialized)
+            self.assertEqual(forwards, 4)
+        values = tuple(tuple(100 * rank + i for i in range(2)) for rank in range(4))
+        checked = verify_runtime_replay(plan, program, values, dtype="int32").runtime
+        self.assertEqual(
+            checked.values, (tuple(value for row in values for value in row),) * 4
+        )
+
+    @unittest.skipUnless(
+        find_spec("z3"), "minimum-round ring planning requires z3-solver"
+    )
+    def test_exact_capacity_one_ring_keeps_the_round_bound_and_the_same_wire_traffic(
+        self,
+    ):
+        plan = compile_plan(
+            Topology.preset("ring", 3),
+            Request("allgather", 2),
+            routing="exact",
+            max_rounds=4,
+        )
+        before = read_msccl_xml(export_msccl_xml(plan, protocol="LL"))
+        compact = read_msccl_xml(export_msccl_xml(plan, protocol="LL", compact=True))
+        self.assertEqual(len(plan.rounds), 4)
+        self.assertEqual(before.stats.threadblocks, (3, 3, 3))
+        self.assertEqual(compact.stats.threadblocks, (1, 1, 1))
+        self.assertEqual(compact.stats.traffic, before.stats.traffic)
+        data = ((1, 2), (3, 4), (5, 6))
+        result = verify_runtime_replay(plan, compact, data, dtype="int32").runtime
+        self.assertEqual(result.values, ((1, 2, 3, 4, 5, 6),) * 3)
 
     def test_out_of_place_custom_receive_sum_uses_no_scratch_for_both_low_latency_protocols(
         self,

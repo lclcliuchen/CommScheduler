@@ -375,6 +375,7 @@ def _schedule_compact_blocks(blocks, queues, *, fifo_chunks, preserve_order=True
     """Check matching transfer identities and a bounded one-channel FIFO DAG."""
     prerequisites = {}
     sends, receives = defaultdict(dict), defaultdict(dict)
+    output_writers, forwarded_reads = {}, []
     for block, steps in blocks.items():
         previous = None
         for index, step in enumerate(steps):
@@ -391,6 +392,21 @@ def _schedule_compact_blocks(blocks, queues, *, fifo_chunks, preserve_order=True
                 sends[block.rank, block.send][step.send] = key
             if step.receive is not None:
                 receives[block.recv, block.rank][step.receive] = key
+            if not preserve_order:
+                instruction = step.instruction
+                if instruction.target is not None and instruction.target.buffer == "o":
+                    output_writers[block.rank, instruction.target] = key
+                if (
+                    instruction.kind == "s"
+                    and instruction.source is not None
+                    and instruction.source.buffer == "o"
+                ):
+                    forwarded_reads.append((key, instruction.source))
+    for key, address in forwarded_reads:
+        writer = output_writers.get((key.block.rank, address))
+        if writer is None:
+            return None
+        prerequisites[key].append(writer)
     for edge, transfers in queues.items():
         sender, receiver = sends[edge], receives[edge]
         if preserve_order:
@@ -426,6 +442,26 @@ def _schedule_compact_blocks(blocks, queues, *, fifo_chunks, preserve_order=True
     except CycleError:
         return None
     return blocks
+
+
+def _split_output_forwards(blocks):
+    """Separate forwarding sends where the received value has a final output slot."""
+    revised = {}
+    split = False
+    for block, operations in blocks.items():
+        steps = []
+        for step in operations:
+            kind = step.instruction.kind
+            if kind not in {"rcs", "rrcs"}:
+                steps.append(step)
+                continue
+            split = True
+            receive = replace(step.instruction, kind="r" if kind == "rcs" else "rrc")
+            send = _Step("s", receive.target, None, 1, None)
+            steps.append(replace(step, instruction=receive, send=None))
+            steps.append(_CompactStep(send, send=step.send))
+        revised[block] = steps
+    return revised if split else None
 
 
 def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks, max_copy_count):
@@ -513,6 +549,12 @@ def _compact_blocks(plan, input_counts, *, inplace_kind, fifo_chunks, max_copy_c
         ordered = _schedule_compact_blocks(
             blocks, queues, fifo_chunks=fifo_chunks, preserve_order=False
         )
+        if ordered is None:
+            separated = _split_output_forwards(blocks)
+            if separated is not None:
+                ordered = _schedule_compact_blocks(
+                    separated, queues, fifo_chunks=fifo_chunks, preserve_order=False
+                )
     if ordered is None:
         return None
     result = {
