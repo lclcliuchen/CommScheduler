@@ -135,6 +135,11 @@ protocols with ordinary lowering. The three-rank AllGather uses one block
 per rank after compaction and replays all 18 scalar results and input
 offsets for each protocol.
 
+Run `python examples/compact_an_exact_ring.py` for a four-rank,
+capacity-one AllGather. The exact planner uses six rounds and 24 transfers.
+The LL128 export keeps one block per rank by separating the forwarding
+sends, then checks all 32 output positions and their source offsets.
+
 Add `--inplace` for a `Simple`, `LL`, or `LL128` AllReduce export that uses the same
 input and output buffer on each rank. The exporter stages intermediate values
 in scratch and waits for each rank's input readers before overwriting its

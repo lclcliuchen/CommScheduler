@@ -68,6 +68,20 @@ class ExampleTests(unittest.TestCase):
                 },
             )
 
+    @unittest.skipUnless(find_spec("z3"), "exact ring example requires z3-solver")
+    def test_exact_ring_keeps_its_round_bound_and_one_block_per_rank(self):
+        self.assertEqual(
+            self.run_example("compact_an_exact_ring"),
+            {
+                "model_rounds": 6,
+                "transfers": 24,
+                "ordinary_blocks": [3] * 4,
+                "compact_blocks": [1] * 4,
+                "scratch_chunks": [0] * 4,
+                "checked_origins": 32,
+            },
+        )
+
     @unittest.skipUnless(find_spec("z3"), "prefix fitting example requires z3-solver")
     def test_repair_fits_each_deadline_and_keeps_the_same_output(self):
         repairs = self.run_example("fit_repair_to_deadline")["repairs"]
