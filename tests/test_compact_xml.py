@@ -256,22 +256,25 @@ class CompactXMLTests(unittest.TestCase):
         root, _ = self.assert_replays_compact(within_credit, (((0,), (2,), (4,)),))
         self.assertEqual(len(root.findall(".//step[@type='rcs']")), 3)
         self.assertEqual(len(root.findall(".//step[@type='cpy']")), 3)
-        # Two pending sends fill the peer window, leaving each rank
-        # waiting for credit before it can receive and forward.
-        # Staggering the forwards also fails the original receive order.
+        # Two pending sends fill the peer window. Splitting the forward lets
+        # every rank return a credit before waiting to send its received chunk.
         cases = (
             _early_send_allgather(2),
             _early_send_allgather(2, forward_together=False),
         )
         for plan in cases:
             with self.subTest(rounds=len(plan.rounds)):
-                default = export_msccl_xml(plan)
-                self.assertEqual(export_msccl_xml(plan, compact=True), default)
                 inputs = tuple(
                     tuple(range(rank * 10, rank * 10 + plan.request.chunks))
                     for rank in range(3)
                 )
-                self.assertEqual(_replay(default, inputs)[0], simulate(plan, inputs))
+                following = tuple(tuple(value + 100 for value in row) for row in inputs)
+                root, sent = self.assert_replays_compact(
+                    plan, (inputs, following), permutations(range(3))
+                )
+                self.assertEqual(len(root.findall(".//tb")), 3)
+                self.assertEqual(root.findall(".//step[@type='rcs']"), [])
+                self.assertEqual(sent, {(0, 1): 8, (1, 2): 8, (2, 0): 8})
 
     def test_branching_and_multichannel_plans_keep_the_regular_lowering(self):
         topology = Topology.preset("complete", 3)
