@@ -581,7 +581,7 @@ def _program_for_message(program, chunk_bytes):
 def read_msccl_xml(
     document: str | bytes, *, allow_input_writes: bool = False
 ) -> RuntimeProgram:
-    """Parse and match peer FIFOs, optionally allowing legacy ReduceScatter accumulators."""
+    """Parse peer FIFOs and optionally accept checked ReduceScatter or custom input accumulators."""
     if type(allow_input_writes) is not bool:
         raise TypeError("allow_input_writes must be a boolean")
     root = _parse_xml(document)

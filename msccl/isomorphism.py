@@ -252,6 +252,18 @@ def _permute_peers(index, chunks, mapping):
     return mapping[peer] * chunks + offset
 
 
+def _relabel_custom_request(request, mapping):
+    counts = [0] * len(mapping)
+    sources = [()] * len(mapping)
+    for rank, row in enumerate(request.output_sources):
+        counts[mapping[rank]] = request.input_counts[rank]
+        sources[mapping[rank]] = tuple(
+            tuple(Slot(mapping[origin.rank], origin.index) for origin in contributors)
+            for contributors in row
+        )
+    return CustomRequest(tuple(counts), tuple(sources))
+
+
 def transplant_plan(plan: Plan, target: Topology, mapping: Iterable[int]) -> Plan:
     """Move a verified plan to a constraint-equivalent topology and verify it again."""
     if not isinstance(plan, Plan) or not isinstance(target, Topology):
@@ -300,14 +312,7 @@ def transplant_plan(plan: Plan, target: Topology, mapping: Iterable[int]) -> Pla
         outputs[mapping[rank]] = tuple(positions)
 
     if isinstance(request, CustomRequest):
-        custom_counts = [0] * ranks
-        custom_sources = [()] * ranks
-        for rank, row in enumerate(request.output_sources):
-            custom_counts[mapping[rank]] = input_counts[rank]
-            custom_sources[mapping[rank]] = tuple(
-                tuple(map(slot, origins)) for origins in row
-            )
-        result_request = CustomRequest(tuple(custom_counts), tuple(custom_sources))
+        result_request = _relabel_custom_request(request, mapping)
     elif request.root is not None:
         result_request = Request(
             request.collective, request.chunks, mapping[request.root]

@@ -179,6 +179,7 @@ from .replay import (
     verify_runtime_replay,
 )
 from .replication import expand_plan_instances
+from .runtime_migration import RuntimeRankMigration, relabel_msccl_xml
 from .runtime_protocol import RuntimeProtocol
 from .runtime_reader import (
     RuntimeProgram,
@@ -291,6 +292,7 @@ __all__ = (
     "RuntimeMessageResult",
     "RuntimeProgram",
     "RuntimeProtocol",
+    "RuntimeRankMigration",
     "RuntimeReplayComparison",
     "RuntimeResult",
     "RuntimeStats",
@@ -374,6 +376,7 @@ __all__ = (
     "read_program",
     "read_workload_jobs",
     "read_workload_schedule",
+    "relabel_msccl_xml",
     "relabel_topology",
     "repair_fabric_plan",
     "replan_collective",
