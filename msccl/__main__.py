@@ -70,6 +70,7 @@ from . import (
     read_program,
     read_workload_jobs,
     read_workload_schedule,
+    relabel_msccl_xml,
     replay_plan,
     restrict_nvidia_peer_access,
     select_fabric_devices,
@@ -122,6 +123,7 @@ from .fused_reduction import DEFAULT_FUSED_WORK_ITEMS
 from .hierarchical_exact import DEFAULT_HIERARCHICAL_WORK_ITEMS
 from .hierarchy import HIERARCHY_FORMAT
 from .io import (
+    custom_collective_document,
     export_csv,
     export_dot,
     plan_document,
@@ -1157,13 +1159,17 @@ def _compose(args):
     _write_json(args.output, plan_document(plan))
 
 
-def _runtime_program(path, *, allow_input_writes=False):
+def _runtime_xml_document(path):
     if path == "-":
-        document = sys.stdin.buffer.read(MAX_XML_BYTES + 1)
-    else:
-        with Path(path).open("rb") as stream:
-            document = stream.read(MAX_XML_BYTES + 1)
-    return read_msccl_xml(document, allow_input_writes=allow_input_writes)
+        return sys.stdin.buffer.read(MAX_XML_BYTES + 1)
+    with Path(path).open("rb") as stream:
+        return stream.read(MAX_XML_BYTES + 1)
+
+
+def _runtime_program(path, *, allow_input_writes=False):
+    return read_msccl_xml(
+        _runtime_xml_document(path), allow_input_writes=allow_input_writes
+    )
 
 
 def _runtime(args):
@@ -1178,6 +1184,37 @@ def _runtime(args):
     else:
         result = simulate_runtime_program(program, _read(args.inputs), request=request)
     _write_json(args.output, asdict(result))
+
+
+def _relabel_xml(args):
+    if (args.xml, args.spec).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    request = (
+        read_custom_collective(_read(args.spec)) if args.spec is not None else None
+    )
+    result = relabel_msccl_xml(
+        _runtime_xml_document(args.xml),
+        args.mapping,
+        request=request,
+        allow_input_writes=args.allow_input_writes,
+    )
+    if args.format == "xml":
+        _write(args.output, result.xml)
+    else:
+        _write_json(
+            args.output,
+            {
+                "format": "msccl.runtime-rank-migration/v1",
+                "source_to_target": result.source_to_target,
+                "allow_input_writes": args.allow_input_writes,
+                "xml": result.xml,
+                "spec": (
+                    custom_collective_document(result.request)
+                    if result.request is not None
+                    else None
+                ),
+            },
+        )
 
 
 def _catalog_query(args):
@@ -2375,6 +2412,28 @@ def _parser():
     replay_xml.add_argument(
         "--inputs", required=True, help="JSON array of per-rank numeric inputs"
     )
+
+    relabel_xml = subcommands.add_parser(
+        "relabel-xml", help="move validated runtime XML to another rank order"
+    )
+    relabel_xml.add_argument("xml", help="MSCCL runtime XML file or - for stdin")
+    relabel_xml.add_argument(
+        "--mapping",
+        type=int,
+        required=True,
+        nargs="+",
+        help="target rank for each source rank",
+    )
+    relabel_xml.add_argument("--spec", help="v2 custom collective specification")
+    relabel_xml.add_argument(
+        "--format",
+        choices=("xml", "bundle"),
+        default="xml",
+        help="include the remapped spec in a JSON bundle",
+    )
+    _input_write_argument(relabel_xml)
+    relabel_xml.set_defaults(handler=_relabel_xml)
+    _output_argument(relabel_xml)
 
     for name, analyze, description in (
         (
