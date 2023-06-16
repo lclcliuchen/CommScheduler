@@ -179,7 +179,11 @@ from .replay import (
     verify_runtime_replay,
 )
 from .replication import expand_plan_instances
-from .runtime_migration import RuntimeRankMigration, relabel_msccl_xml
+from .runtime_migration import (
+    RuntimeRankMigration,
+    migrate_fabric_xml,
+    relabel_msccl_xml,
+)
 from .runtime_protocol import RuntimeProtocol
 from .runtime_reader import (
     RuntimeProgram,
@@ -349,6 +353,7 @@ __all__ = (
     "load_runtime_catalog",
     "materialize_pipeline",
     "migrate_fabric_plan",
+    "migrate_fabric_xml",
     "numa_rank_groups",
     "pack_padded_inputs",
     "pad_custom_plan",

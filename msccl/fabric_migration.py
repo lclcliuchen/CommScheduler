@@ -166,7 +166,7 @@ class FabricPlanMigration:
         return FabricReplay(values, origins, width)
 
 
-def _fabric_rank_mapping(plan, source, target, replacements):
+def _fabric_device_mapping(source, target, replacements):
     old_ranks, new_ranks = _rank_index(source), _rank_index(target)
     removed = old_ranks.keys() - new_ranks.keys()
     added = new_ranks.keys() - old_ranks.keys()
@@ -195,11 +195,16 @@ def _fabric_rank_mapping(plan, source, target, replacements):
         raise ValueError(
             "fabric replacements must cover all departed and added devices"
         )
-    if not isinstance(plan, Plan) or plan.topology != source.topology:
-        raise ValueError("source fabric must describe the plan's topology")
     return tuple(
         new_ranks[assigned.get(location, location)] for location in source.locations
     )
+
+
+def _fabric_rank_mapping(plan, source, target, replacements):
+    mapping = _fabric_device_mapping(source, target, replacements)
+    if not isinstance(plan, Plan) or plan.topology != source.topology:
+        raise ValueError("source fabric must describe the plan's topology")
+    return mapping
 
 
 def migrate_fabric_plan(

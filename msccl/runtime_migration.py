@@ -6,7 +6,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from xml.etree import ElementTree as XML
 
-from .isomorphism import _permute_peers, _rank_mapping, _relabel_custom_request
+from .fabric_migration import _fabric_device_mapping
+from .fabric_topology import ComposedFabric, RankLocation
+from .isomorphism import (
+    _equivalent_under_mapping,
+    _permute_peers,
+    _rank_mapping,
+    _relabel_custom_request,
+)
 from .model import CustomRequest
 from .runtime_reader import (
     _READ,
@@ -50,8 +57,50 @@ def relabel_msccl_xml(
     allow_input_writes: bool = False,
 ) -> RuntimeRankMigration:
     """Permute ranks, remap peer-relative ranges, and verify the native XML again."""
+    return _relabel_xml(document, mapping, request, allow_input_writes)
+
+
+def migrate_fabric_xml(
+    document: str | bytes,
+    source: ComposedFabric,
+    target: ComposedFabric,
+    *,
+    replacements: Iterable[tuple[RankLocation, RankLocation]] = (),
+    request: CustomRequest | None = None,
+    allow_input_writes: bool = False,
+) -> RuntimeRankMigration:
+    """Move validated XML between fabric devices with equivalent link constraints."""
+    mapping = _fabric_device_mapping(source, target, replacements)
+    if not _equivalent_under_mapping(source.topology, target.topology, mapping):
+        raise ValueError(
+            "XML rank mapping does not preserve the target topology constraints"
+        )
+    return _relabel_xml(document, mapping, request, allow_input_writes, source.topology)
+
+
+def _check_runtime_links(root, topology):
+    required = set()
+    for gpu in root:
+        rank = int(gpu.get("id"))
+        for block in gpu:
+            send, receive = int(block.get("send")), int(block.get("recv"))
+            if send >= 0:
+                required.add((rank, send))
+            if receive >= 0:
+                required.add((receive, rank))
+    missing = sorted(required - {(link.source, link.target) for link in topology.links})
+    if missing:
+        edges = ", ".join(f"{source}->{target}" for source, target in missing)
+        raise ValueError(
+            f"runtime XML declares links absent from the source fabric: {edges}"
+        )
+
+
+def _relabel_xml(document, mapping, request, allow_input_writes, topology=None):
     program = read_msccl_xml(document, allow_input_writes=allow_input_writes)
     stats = validate_runtime_program(program, request=request)
+    if topology is not None and topology.ranks != stats.ranks:
+        raise ValueError("runtime XML rank count differs from the source fabric")
     mapping = _rank_mapping(mapping, stats.ranks)
     peer_buffers = set()
     if stats.collective in {"alltoall", "reduce_scatter"}:
@@ -61,6 +110,8 @@ def relabel_msccl_xml(
     span = stats.chunks_per_loop // stats.ranks
 
     root = _parse_xml(document)
+    if topology is not None:
+        _check_runtime_links(root, topology)
     for gpu in root:
         source = int(gpu.get("id"))
         gpu.set("id", str(mapping[source]))

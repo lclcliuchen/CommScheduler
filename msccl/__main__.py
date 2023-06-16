@@ -51,6 +51,7 @@ from . import (
     load_rank_buffers,
     load_runtime_catalog,
     materialize_pipeline,
+    migrate_fabric_xml,
     numa_rank_groups,
     pad_custom_plan,
     padded_layout_document,
@@ -1187,17 +1188,31 @@ def _runtime(args):
 
 
 def _relabel_xml(args):
-    if (args.xml, args.spec).count("-") > 1:
+    if (args.xml, args.spec, *(args.fabric or ())).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
+    if args.replace_device and not args.fabric:
+        raise ValueError("--replace-device requires --fabric")
     request = (
         read_custom_collective(_read(args.spec)) if args.spec is not None else None
     )
-    result = relabel_msccl_xml(
-        _runtime_xml_document(args.xml),
-        args.mapping,
-        request=request,
-        allow_input_writes=args.allow_input_writes,
-    )
+    document = _runtime_xml_document(args.xml)
+    if args.fabric:
+        source, target = (read_composed_fabric(_read(path)) for path in args.fabric)
+        result = migrate_fabric_xml(
+            document,
+            source,
+            target,
+            replacements=_fabric_replacements(args),
+            request=request,
+            allow_input_writes=args.allow_input_writes,
+        )
+    else:
+        result = relabel_msccl_xml(
+            document,
+            args.mapping,
+            request=request,
+            allow_input_writes=args.allow_input_writes,
+        )
     if args.format == "xml":
         _write(args.output, result.xml)
     else:
@@ -2417,12 +2432,18 @@ def _parser():
         "relabel-xml", help="move validated runtime XML to another rank order"
     )
     relabel_xml.add_argument("xml", help="MSCCL runtime XML file or - for stdin")
-    relabel_xml.add_argument(
+    xml_mapping = relabel_xml.add_mutually_exclusive_group(required=True)
+    xml_mapping.add_argument(
         "--mapping",
         type=int,
-        required=True,
         nargs="+",
         help="target rank for each source rank",
+    )
+    xml_mapping.add_argument(
+        "--fabric",
+        nargs=2,
+        metavar=("SOURCE", "TARGET"),
+        help="map devices between equivalent fabric bundles",
     )
     relabel_xml.add_argument("--spec", help="v2 custom collective specification")
     relabel_xml.add_argument(
@@ -2431,6 +2452,7 @@ def _parser():
         default="xml",
         help="include the remapped spec in a JSON bundle",
     )
+    _fabric_replacement_argument(relabel_xml)
     _input_write_argument(relabel_xml)
     relabel_xml.set_defaults(handler=_relabel_xml)
     _output_argument(relabel_xml)
