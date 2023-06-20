@@ -46,6 +46,13 @@ def _rank_mapping(mapping: Iterable[int], ranks: int) -> tuple[int, ...]:
     return mapping
 
 
+def _inverse_rank_mapping(mapping):
+    inverse = [0] * len(mapping)
+    for source, target in enumerate(mapping):
+        inverse[target] = source
+    return tuple(inverse)
+
+
 def relabel_topology(topology: Topology, mapping: Iterable[int]) -> Topology:
     """Relabel every directed edge and shared group using mapping[old_rank]."""
     if not isinstance(topology, Topology):

@@ -3,26 +3,35 @@
 """Relabel native XML while retaining its peer instruction and buffer order."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from xml.etree import ElementTree as XML
 
-from .fabric_migration import _fabric_device_mapping
+from .fabric_migration import _fabric_device_mapping, _reorder_segments
 from .fabric_topology import ComposedFabric, RankLocation
 from .isomorphism import (
     _equivalent_under_mapping,
+    _inverse_rank_mapping,
     _permute_peers,
     _rank_mapping,
     _relabel_custom_request,
 )
-from .model import CustomRequest
+from .message import RuntimeMessageResult
+from .model import CustomRequest, Slot, _integer
 from .runtime_reader import (
     _READ,
     _WRITE,
     MAX_XML_BYTES,
+    RuntimeResult,
+    RuntimeStats,
+    _expected_origins,
+    _input_rows,
     _parse_xml,
     read_msccl_xml,
     validate_runtime_program,
 )
+
+_PEER_INPUTS = {"alltoall", "reduce_scatter"}
+_PEER_OUTPUTS = {"allgather", "alltoall"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,21 +41,118 @@ class RuntimeRankMigration:
     xml: str
     request: CustomRequest | None
     source_to_target: tuple[int, ...]
+    stats: RuntimeStats
+    target_to_source: tuple[int, ...] = field(init=False)
+
+    def __post_init__(self):
+        mapping = _rank_mapping(self.source_to_target, self.stats.ranks)
+        object.__setattr__(self, "source_to_target", mapping)
+        object.__setattr__(self, "target_to_source", _inverse_rank_mapping(mapping))
+
+    def _peer_span(self, peer_layouts, width):
+        if self.stats.collective in peer_layouts:
+            return self.stats.chunks_per_loop // self.stats.ranks * width
+        return None
+
+    def pack_inputs(self, values, *, elements_per_chunk: int = 1):
+        """Convert source-rank numeric buffers to the relocated XML's input layout."""
+        _integer(elements_per_chunk, "elements per chunk", 1)
+        counts = tuple(
+            self.stats.input_chunks[target] * elements_per_chunk
+            for target in self.source_to_target
+        )
+        rows = _input_rows(values, counts)
+        span = self._peer_span(_PEER_INPUTS, elements_per_chunk)
+        return tuple(
+            _reorder_segments(rows[source], span, self.target_to_source)
+            for source in self.target_to_source
+        )
+
+    def restore_replay(
+        self, result: RuntimeResult | RuntimeMessageResult
+    ) -> RuntimeResult:
+        """Verify destination origins and restore outputs to the original rank layout."""
+        if not isinstance(result, (RuntimeResult, RuntimeMessageResult)):
+            raise TypeError(
+                "restoring a rank migration requires a runtime replay result"
+            )
+        width = (
+            result.elements_per_chunk if isinstance(result, RuntimeMessageResult) else 1
+        )
+        _integer(width, "elements per chunk", 1)
+        if (
+            len(result.values) != self.stats.ranks
+            or len(result.origins) != self.stats.ranks
+        ):
+            raise ValueError("replay result rank count differs from the relocated XML")
+        input_span = self._peer_span(_PEER_INPUTS, width)
+        output_span = self._peer_span(_PEER_OUTPUTS, width)
+        values, origins = [], []
+        for rank in self.source_to_target:
+            count = self.stats.output_chunks[rank]
+            if (
+                len(result.values[rank]) != count * width
+                or len(result.origins[rank]) != count * width
+            ):
+                raise ValueError(
+                    f"replay outputs do not match the relocated XML buffer shape at rank {rank}"
+                )
+            origins_row = []
+            for chunk in range(count):
+                expected = _expected_origins(self.stats, rank, chunk, self.request)
+                for lane in range(width):
+                    scalar = chunk * width + lane
+                    contributors = tuple(
+                        Slot(slot.rank, slot.index * width + lane) for slot in expected
+                    )
+                    if result.origins[rank][scalar] != contributors:
+                        raise ValueError(
+                            f"replay contributors differ from the relocated XML at rank {rank} scalar {scalar}"
+                        )
+                    origins_row.append(
+                        tuple(
+                            sorted(
+                                self._restore_origin(slot, input_span)
+                                for slot in contributors
+                            )
+                        )
+                    )
+            values.append(
+                _reorder_segments(
+                    result.values[rank], output_span, self.source_to_target
+                )
+            )
+            origins.append(
+                _reorder_segments(
+                    tuple(origins_row), output_span, self.source_to_target
+                )
+            )
+        return RuntimeResult(tuple(values), tuple(origins))
+
+    def _restore_origin(self, slot, span):
+        index = (
+            slot.index
+            if span is None
+            else _permute_peers(slot.index, span, self.target_to_source)
+        )
+        return Slot(self.target_to_source[slot.rank], index)
 
 
 def _relabel_instruction(step, peer_buffers, span, mapping, location):
     kind = step.get("type")
-    for field, used in (("src", _READ), ("dst", _WRITE)):
-        if kind not in used or step.get(f"{field}buf") not in peer_buffers:
+    for prefix, used in (("src", _READ), ("dst", _WRITE)):
+        if kind not in used or step.get(f"{prefix}buf") not in peer_buffers:
             continue
-        start, count = int(step.get(f"{field}off")), int(step.get("cnt"))
+        start, count = int(step.get(f"{prefix}off")), int(step.get("cnt"))
         first, last = start // span, (start + count - 1) // span
         if any(
             mapping[peer] != mapping[first] + peer - first
             for peer in range(first + 1, last + 1)
         ):
-            raise ValueError(f"{location} {field} access spans reordered peer segments")
-        step.set(f"{field}off", str(_permute_peers(start, span, mapping)))
+            raise ValueError(
+                f"{location} {prefix} access spans reordered peer segments"
+            )
+        step.set(f"{prefix}off", str(_permute_peers(start, span, mapping)))
 
 
 def relabel_msccl_xml(
@@ -103,9 +209,9 @@ def _relabel_xml(document, mapping, request, allow_input_writes, topology=None):
         raise ValueError("runtime XML rank count differs from the source fabric")
     mapping = _rank_mapping(mapping, stats.ranks)
     peer_buffers = set()
-    if stats.collective in {"alltoall", "reduce_scatter"}:
+    if stats.collective in _PEER_INPUTS:
         peer_buffers.add("i")
-    if stats.collective in {"allgather", "alltoall"}:
+    if stats.collective in _PEER_OUTPUTS:
         peer_buffers.add("o")
     span = stats.chunks_per_loop // stats.ranks
 
@@ -116,10 +222,10 @@ def _relabel_xml(document, mapping, request, allow_input_writes, topology=None):
         source = int(gpu.get("id"))
         gpu.set("id", str(mapping[source]))
         for block in gpu:
-            for field in ("send", "recv"):
-                peer = int(block.get(field))
+            for role in ("send", "recv"):
+                peer = int(block.get(role))
                 if peer >= 0:
-                    block.set(field, str(mapping[peer]))
+                    block.set(role, str(mapping[peer]))
             if peer_buffers:
                 for step in block:
                     location = (
@@ -135,5 +241,5 @@ def _relabel_xml(document, mapping, request, allow_input_writes, topology=None):
         text = XML.tostring(root, encoding="unicode") + "\n"
     custom = _relabel_custom_request(request, mapping) if request is not None else None
     moved = read_msccl_xml(text, allow_input_writes=allow_input_writes)
-    validate_runtime_program(moved, request=custom)
-    return RuntimeRankMigration(text, custom, mapping)
+    moved_stats = validate_runtime_program(moved, request=custom)
+    return RuntimeRankMigration(text, custom, mapping, moved_stats)

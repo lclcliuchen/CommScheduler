@@ -1221,6 +1221,7 @@ def _relabel_xml(args):
             {
                 "format": "msccl.runtime-rank-migration/v1",
                 "source_to_target": result.source_to_target,
+                "target_to_source": result.target_to_source,
                 "allow_input_writes": args.allow_input_writes,
                 "xml": result.xml,
                 "spec": (

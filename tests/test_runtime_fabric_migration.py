@@ -84,6 +84,7 @@ class RuntimeFabricMigrationTests(unittest.TestCase):
         )
         self.assertEqual(result.values, ((19, -31),) * 4)
         self.assertEqual(result.origins, (((Slot(0, 0),), (Slot(0, 1),)),) * 4)
+        self.assertEqual(moved.restore_replay(result), result)
 
     def test_cli_maps_devices_from_checked_fabric_bundles(self):
         source, target = _layouts()
@@ -109,6 +110,7 @@ class RuntimeFabricMigrationTests(unittest.TestCase):
             self.assertEqual(moved.returncode, 0, moved.stderr)
             bundle = json.loads(moved.stdout)
             self.assertEqual(bundle["source_to_target"], [3, 4, 0, 1, 2])
+            self.assertEqual(bundle["target_to_source"], [2, 3, 4, 0, 1])
             self.assertIsNone(bundle["spec"])
             self.assertEqual(
                 bundle["xml"], migrate_fabric_xml(document, source, target).xml

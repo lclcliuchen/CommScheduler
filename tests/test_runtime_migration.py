@@ -1,10 +1,12 @@
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
 from test_runtime_reader import _block, _document, _step
 
 from msccl import (
+    CatalogQuery,
     CustomRequest,
     FabricPlanMigration,
     Request,
@@ -17,6 +19,7 @@ from msccl import (
     relabel_msccl_xml,
     relabel_topology,
     replay_plan,
+    simulate_runtime_message,
     transplant_plan,
     validate_runtime_program,
     verify_runtime_replay,
@@ -47,6 +50,7 @@ class RuntimeMigrationTests(unittest.TestCase):
                 )
                 migration = relabel_msccl_xml(xml, iter(mapping))
                 self.assertEqual(migration.source_to_target, mapping)
+                self.assertEqual(migration.target_to_source, (1, 2, 0))
                 self.assertIsNone(migration.request)
                 target = relabel_topology(graph, mapping)
                 destination = transplant_plan(original, target, mapping)
@@ -83,10 +87,14 @@ class RuntimeMigrationTests(unittest.TestCase):
                         for old_step, new_step in zip(left, right, strict=True):
                             for key in ("s", "type", "cnt", "depid", "deps", "hasdep"):
                                 self.assertEqual(old_step.get(key), new_step.get(key))
+                packed = migration.pack_inputs(inputs, elements_per_chunk=2)
+                self.assertEqual(
+                    packed, ports.pack_inputs(inputs, elements_per_chunk=2)
+                )
                 actual = verify_runtime_replay(
                     destination,
                     program,
-                    ports.pack_inputs(inputs, elements_per_chunk=2),
+                    packed,
                     dtype="int32",
                     elements_per_chunk=2,
                 ).runtime
@@ -97,6 +105,10 @@ class RuntimeMigrationTests(unittest.TestCase):
                 self.assertEqual(
                     (restored.values, restored.origins),
                     (expected.values, expected.origins),
+                )
+                direct = migration.restore_replay(actual)
+                self.assertEqual(
+                    (direct.values, direct.origins), (expected.values, expected.origins)
                 )
 
     def test_cross_segment_batches_require_a_contiguous_mapped_span(self):
@@ -138,3 +150,47 @@ class RuntimeMigrationTests(unittest.TestCase):
             tuple(rank.written_input_chunks for rank in launch.by_rank), ((0,), ())
         )
         self.assertEqual(program.stats.traffic, ((0, 1, 0, 1),))
+        inputs = ((17, -3), (23, 9))
+        query = CatalogQuery(
+            "custom",
+            2,
+            2,
+            4,
+            request=moved.request,
+            dtype="int32",
+            allow_input_writes=True,
+        )
+        replay = simulate_runtime_message(
+            program, query, moved.pack_inputs(inputs, elements_per_chunk=2)
+        )
+        restored = moved.restore_replay(replay)
+        self.assertEqual(restored.values, ((), (40, 6)))
+        self.assertEqual(
+            restored.origins, ((), ((Slot(0, 0), Slot(1, 0)), (Slot(0, 1), Slot(1, 1))))
+        )
+
+    def test_replay_buffer_checks_reject_wrong_rows_width_and_origins(self):
+        graph = Topology.preset("ring", 2)
+        original = export_msccl_xml(compile_plan(graph, Request("allgather", 1)))
+        moved = relabel_msccl_xml(original, (1, 0))
+        inputs = ((11,), (47,))
+        query = CatalogQuery("allgather", 2, 1, 4, dtype="int32")
+        replay = simulate_runtime_message(
+            read_msccl_xml(moved.xml), query, moved.pack_inputs(inputs)
+        )
+        for invalid, diagnostic in (
+            (replace(replay, values=((), ())), "buffer shape"),
+            (replace(replay, origins=replay.origins[::-1][:1]), "rank count"),
+            (replace(replay, elements_per_chunk=0), "elements per chunk"),
+            (
+                replace(replay, origins=(replay.origins[0][::-1], replay.origins[1])),
+                "contributors differ",
+            ),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    moved.restore_replay(invalid)
+        with self.assertRaisesRegex(ValueError, "rank 1 requires 1 runtime input"):
+            moved.pack_inputs(((11,), ()))
+        with self.assertRaisesRegex(TypeError, "requires a runtime replay result"):
+            moved.restore_replay(replay.values)

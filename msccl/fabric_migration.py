@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 
 from .fabric_topology import ComposedFabric, RankLocation, _rank_index
 from .isomorphism import (
+    _inverse_rank_mapping,
     _permute_peers,
     _rank_mapping,
     relabel_topology,
@@ -52,11 +53,8 @@ class FabricPlanMigration:
         if not isinstance(self.plan, Plan):
             raise TypeError("fabric migration requires a Plan")
         mapping = _rank_mapping(self.source_to_target, self.plan.topology.ranks)
-        inverse = [0] * len(mapping)
-        for source, target in enumerate(mapping):
-            inverse[target] = source
         object.__setattr__(self, "source_to_target", mapping)
-        object.__setattr__(self, "target_to_source", tuple(inverse))
+        object.__setattr__(self, "target_to_source", _inverse_rank_mapping(mapping))
 
     def pack_inputs(self, values, *, elements_per_chunk: int = 1):
         """Pack source-rank flat buffers in destination rank and peer order."""
