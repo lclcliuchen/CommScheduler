@@ -99,6 +99,49 @@ msccl export scatter.json --format msccl-xml --inplace --reuse-scratch -o scatte
 msccl check-xml scatter-inplace.xml
 ```
 
+### Move an existing XML program to new ranks
+
+Use `relabel-xml` when a validated program should keep its native
+instructions after a communicator rank change. List the destination rank
+for every source rank in order.
+
+```sh
+msccl relabel-xml schedule.xml --mapping 2 0 1 -o relocated.xml
+msccl check-xml relocated.xml
+```
+
+When both device maps are available, `--fabric` derives the rank mapping
+from their physical device identities. The two bundles must describe
+equivalent directed links, costs, and shared limits. Every peer connection
+declared in the source XML must exist in the source fabric. Pair explicitly
+replaced devices with `--replace-device OLD_HOST OLD_DEVICE NEW_HOST NEW_DEVICE`.
+
+```sh
+msccl relabel-xml schedule.xml --fabric source-fabric.json target-fabric.json -o relocated.xml
+```
+
+The command moves peers and affected offsets while keeping channels, block
+IDs, step counts, and wait dependencies. AllToAll input offsets follow
+destination ranks, AllGather output offsets follow source ranks, and
+ReduceScatter input offsets follow the rank owning each result shard.
+A batched access can move as one step when all of its old peer segments
+remain adjacent in the same order. An incompatible mapping aborts with
+the rank, block, step, and affected buffer operand.
+
+For custom layouts supply `--spec`. Use `--format bundle` to store XML,
+the remapped contract in `spec`, and both rank maps together. If the
+program uses a checked input accumulator, include `--allow-input-writes`
+when moving it and when replaying or inspecting the resulting custom call.
+
+The Python APIs are `relabel_msccl_xml` and `migrate_fabric_xml`. Their
+result provides `pack_inputs` to remap flat source buffers with a given
+scalar width per XML chunk and `restore_replay` to recover values and
+contributor offsets in the original order. Run
+`python examples/relocate_native_reduce_scatter.py` to move a two-channel,
+in-place LL128 program between two host orders and check all 30 output
+scalars and 150 contributors with an independent sum. Native execution
+and device timing require verification on the destination communicator.
+
 ### Export a low-latency XML program
 
 ```sh

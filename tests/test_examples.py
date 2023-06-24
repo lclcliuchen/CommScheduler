@@ -138,6 +138,20 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_relocated_inplace_reduce_scatter_restores_original_shards(self):
+        self.assertEqual(
+            self.run_example("relocate_native_reduce_scatter"),
+            {
+                "source_to_target": [3, 4, 0, 1, 2],
+                "protocol": "LL128",
+                "channels": 2,
+                "inplace": True,
+                "source_rank_zero": [10000, 9965, 9930, 9895, 9860, 9825],
+                "checked_values": 30,
+                "checked_contributors": 150,
+            },
+        )
+
     def test_named_fabric_cost_survives_host_reranking(self):
         self.assertEqual(
             self.run_example("cost_a_named_fabric"),

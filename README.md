@@ -89,6 +89,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 ## Runtime XML export
 
 - <a name="export-an-msccl-runtime-program"></a>[Export an MSCCL runtime program](docs/runtime.md#export-an-msccl-runtime-program)
+- <a name="move-an-existing-xml-program-to-new-ranks"></a>[Move an existing XML program to new ranks](docs/runtime.md#move-an-existing-xml-program-to-new-ranks)
 - <a name="export-a-low-latency-xml-program"></a>[Export a low-latency XML program](docs/runtime.md#export-a-low-latency-xml-program)
 - <a name="fuse-a-one-channel-program"></a>[Fuse a one-channel program](docs/runtime.md#fuse-a-one-channel-program)
 - <a name="reuse-scratch-slots"></a>[Reuse scratch slots](docs/runtime.md#reuse-scratch-slots)
@@ -132,6 +133,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [gather_with_padding.py](examples/gather_with_padding.py) | Gather to repeated roots with unequal output sizes, recovering logical values and input offsets from the packed XML. |
 | [move_plan_after_gpu_renumbering.py](examples/move_plan_after_gpu_renumbering.py) | Match three renumbered GPUs by UUID, move their AllToAll, and restore all 18 values and original offsets. |
 | [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
+| [relocate_native_reduce_scatter.py](examples/relocate_native_reduce_scatter.py) | Reuse two-channel in-place XML across a host rank change and verify all 30 values and 150 input contributors. |
 | [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link and keep the first two executable rounds of a broadcast. |
 | [repair_peer_exchange.py](examples/repair_peer_exchange.py) | Rerank an AllGather after a peer link is lost, reuse already delivered chunks, and restore all caller buffers (exact). |
 | [replace_a_failed_gpu.py](examples/replace_a_failed_gpu.py) | Replace a departed GPU, preserve a broadcast round, and verify the rerouted values in the original input order (exact). |
