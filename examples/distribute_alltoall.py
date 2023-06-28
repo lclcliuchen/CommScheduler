@@ -10,7 +10,7 @@ from msccl import (
     export_msccl_xml,
     read_hierarchy,
     read_msccl_xml,
-    simulate_runtime_program,
+    replay_runtime_program,
     validate_distributed_alltoall,
 )
 from msccl.io import read_topology
@@ -31,7 +31,7 @@ def main():
         tuple(100 * source + target for target in range(topology.ranks))
         for source in range(topology.ranks)
     )
-    result = simulate_runtime_program(runtime, inputs)
+    result = replay_runtime_program(runtime, inputs)
     print(json.dumps({"rounds": len(exchange.plan.rounds), "outputs": result.values}))
 
 

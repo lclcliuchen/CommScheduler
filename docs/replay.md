@@ -54,7 +54,7 @@ and verifies the original input slots contributing to each output. The CPU
 instruction interpreter executes one iteration with one finite scalar per
 input chunk and returns the value and contributing slots per rank and offset.
 The Python entry points are `read_msccl_xml`, `validate_runtime_program`,
-and `simulate_runtime_program`. [Pinned runtime interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h)
+and `replay_runtime_program`. [Pinned runtime interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h)
 
 ### Compare source and runtime execution
 

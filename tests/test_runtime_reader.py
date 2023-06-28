@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
+import msccl
 from msccl import (
     CustomRequest,
     Request,
@@ -19,7 +20,7 @@ from msccl.io import read_topology
 from msccl.runtime_reader import (
     MAX_XML_BYTES,
     read_msccl_xml,
-    simulate_runtime_program,
+    replay_runtime_program,
     validate_runtime_program,
 )
 
@@ -87,6 +88,10 @@ def _step(
 
 
 class RuntimeReaderTests(unittest.TestCase):
+    def test_runtime_replay_names_share_the_checked_execution_entry_point(self):
+        self.assertIs(msccl.replay_runtime_program, replay_runtime_program)
+        self.assertIs(msccl.simulate_runtime_program, replay_runtime_program)
+
     def test_empty_local_threadblocks_keep_native_ids_and_have_no_replay_steps(self):
         root = _simple("custom", 1, [(1, 1, 0), (0, 1, 0)])
         _block(root[0])
@@ -104,7 +109,7 @@ class RuntimeReaderTests(unittest.TestCase):
         self.assertEqual(stats.threadblocks, (3, 2))
         self.assertEqual(stats.instructions, (2, 1))
         self.assertEqual(stats.traffic, ((0, 0, 1, 1),))
-        result = simulate_runtime_program(program, ((17,), ()), request=request)
+        result = replay_runtime_program(program, ((17,), ()), request=request)
         self.assertEqual(result.values, ((17,), (17,)))
         self.assertEqual(result.origins, (((Slot(0, 0),),),) * 2)
 
@@ -126,7 +131,7 @@ class RuntimeReaderTests(unittest.TestCase):
         program = read_msccl_xml(_document(root))
         self.assertEqual(validate_runtime_program(program).name, name)
         self.assertEqual(
-            simulate_runtime_program(program, [[1, 2], [3, 4]]).values, ((1, 3), (2, 4))
+            replay_runtime_program(program, [[1, 2], [3, 4]]).values, ((1, 3), (2, 4))
         )
 
     def test_name_attribute_limit_counts_utf8_bytes(self):
@@ -144,7 +149,7 @@ class RuntimeReaderTests(unittest.TestCase):
         request = plan.request if isinstance(plan.request, CustomRequest) else None
         stats = validate_runtime_program(program, request=request)
         self.assertEqual(stats.ranks, plan.topology.ranks)
-        actual = simulate_runtime_program(program, inputs, request=request)
+        actual = replay_runtime_program(program, inputs, request=request)
         self.assertEqual(actual.values, simulate(plan, inputs))
         expected = tuple(
             tuple(
@@ -176,7 +181,7 @@ class RuntimeReaderTests(unittest.TestCase):
         for step in alias.findall(".//step"):
             if step.get("type") in ("r", "rcs", "rrcs"):
                 step.set("dstbuf", "i")
-        result = simulate_runtime_program(read_msccl_xml(_document(alias)), inputs)
+        result = replay_runtime_program(read_msccl_xml(_document(alias)), inputs)
         self.assertEqual(result.values, ((10, 49, 131),) * 3)
         self.assertEqual(result.origins[0][1], (Slot(0, 1), Slot(1, 1), Slot(2, 1)))
 
@@ -190,12 +195,12 @@ class RuntimeReaderTests(unittest.TestCase):
             block = _block(scattered[rank], peer, peer)
             _step(block, "s", source=("i", peer))
             _step(block, "rrc", source=("i", rank), target=("o", 0))
-        result = simulate_runtime_program(
+        result = replay_runtime_program(
             read_msccl_xml(_document(gathered)), ((7,), (-4,))
         )
         self.assertEqual(result.values, ((7, -4), (7, -4)))
         self.assertEqual(result.origins[1], ((Slot(0, 0),), (Slot(1, 0),)))
-        result = simulate_runtime_program(
+        result = replay_runtime_program(
             read_msccl_xml(_document(scattered)), ((7, 11), (-4, 19))
         )
         self.assertEqual(result.values, ((3,), (30,)))
@@ -238,7 +243,7 @@ class RuntimeReaderTests(unittest.TestCase):
             )
         different = CustomRequest((1,) * 4, ((), (), (), ((expected[:-1]),)))
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
-            simulate_runtime_program(program, inputs, request=different)
+            replay_runtime_program(program, inputs, request=different)
 
     def test_xml_syntax_and_resource_limits_are_strict(self):
         baseline = export_msccl_xml(_ring(), compact=True)
@@ -324,7 +329,7 @@ class RuntimeReaderTests(unittest.TestCase):
             read_msccl_xml(_document(root))
         first.set("hasdep", "1")
         self.assertEqual(
-            simulate_runtime_program(read_msccl_xml(_document(root)), ((6,),)).values,
+            replay_runtime_program(read_msccl_xml(_document(root)), ((6,),)).values,
             ((6,),),
         )
 
@@ -341,7 +346,7 @@ class RuntimeReaderTests(unittest.TestCase):
             read_msccl_xml(_document(root))
         consumer.set("deps", "0")
         self.assertEqual(
-            simulate_runtime_program(read_msccl_xml(_document(root)), ((23,),)).values,
+            replay_runtime_program(read_msccl_xml(_document(root)), ((23,),)).values,
             ((23,),),
         )
         producer.set("dstbuf", "i")
@@ -376,7 +381,7 @@ class RuntimeReaderTests(unittest.TestCase):
         _step(block, "cpy", ("i", 0), ("o", 1))
         program = read_msccl_xml(_document(root))
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
-            simulate_runtime_program(program, ((5, 5),))
+            replay_runtime_program(program, ((5, 5),))
 
         block[0].set("srcoff", "0")
         block[1].set("srcoff", "1")
@@ -398,4 +403,4 @@ class RuntimeReaderTests(unittest.TestCase):
                 self.subTest(diagnostic=diagnostic),
                 self.assertRaisesRegex(ValueError, diagnostic),
             ):
-                simulate_runtime_program(program, inputs)
+                replay_runtime_program(program, inputs)

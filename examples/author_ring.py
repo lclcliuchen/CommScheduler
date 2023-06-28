@@ -10,7 +10,7 @@ from msccl import (
     export_msccl_xml,
     read_msccl_xml,
     read_program,
-    simulate_runtime_program,
+    replay_runtime_program,
     validate,
 )
 from msccl.io import read_topology
@@ -26,7 +26,7 @@ def main():
     stats = validate(plan)
     runtime = read_msccl_xml(export_msccl_xml(plan, compact=True))
     inputs = ((2, 13, 41), (3, 17, 43), (5, 19, 47))
-    result = simulate_runtime_program(runtime, inputs)
+    result = replay_runtime_program(runtime, inputs)
     print(json.dumps({"rounds": stats.rounds, "outputs": result.values}))
 
 

@@ -190,6 +190,7 @@ from .runtime_reader import (
     RuntimeResult,
     RuntimeStats,
     read_msccl_xml,
+    replay_runtime_program,
     simulate_runtime_program,
     validate_runtime_program,
 )
@@ -386,6 +387,7 @@ __all__ = (
     "repair_fabric_plan",
     "replan_collective",
     "replay_plan",
+    "replay_runtime_program",
     "replicate_fabric",
     "restrict_nvidia_peer_access",
     "select_fabric_devices",

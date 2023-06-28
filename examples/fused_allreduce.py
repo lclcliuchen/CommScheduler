@@ -11,7 +11,7 @@ from msccl import (
     export_fused_reduction_xml,
     read_hierarchy,
     read_msccl_xml,
-    simulate_runtime_program,
+    replay_runtime_program,
     validate_fused_reduction,
 )
 from msccl.io import read_topology
@@ -34,7 +34,7 @@ def main():
     )
     stats = validate_fused_reduction(trace)
     runtime = read_msccl_xml(export_fused_reduction_xml(trace))
-    result = simulate_runtime_program(runtime, ((5,), (3,), (10,), (11,)))
+    result = replay_runtime_program(runtime, ((5,), (3,), (10,), (11,)))
     print(
         json.dumps(
             {

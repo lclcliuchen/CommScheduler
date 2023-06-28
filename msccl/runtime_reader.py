@@ -963,10 +963,13 @@ def validate_runtime_program(
     return program.stats
 
 
-def simulate_runtime_program(
+def replay_runtime_program(
     program: RuntimeProgram, inputs, *, request: CustomRequest | None = None
 ) -> RuntimeResult:
     """Replay one loop iteration using one finite scalar per input chunk."""
     if inputs is None:
         raise ValueError("runtime replay requires numeric inputs")
     return _execute(program, inputs, request)
+
+
+simulate_runtime_program = replay_runtime_program

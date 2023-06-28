@@ -73,6 +73,7 @@ from . import (
     read_workload_schedule,
     relabel_msccl_xml,
     replay_plan,
+    replay_runtime_program,
     restrict_nvidia_peer_access,
     select_fabric_devices,
     select_plan_by_cost,
@@ -80,7 +81,6 @@ from . import (
     simulate,
     simulate_padded_message,
     simulate_runtime_message,
-    simulate_runtime_program,
     stock_request,
     synthesize_cost_portfolio,
     synthesize_pipeline,
@@ -1183,7 +1183,7 @@ def _runtime(args):
     if args.inputs is None:
         result = validate_runtime_program(program, request=request)
     else:
-        result = simulate_runtime_program(program, _read(args.inputs), request=request)
+        result = replay_runtime_program(program, _read(args.inputs), request=request)
     _write_json(args.output, asdict(result))
 
 
