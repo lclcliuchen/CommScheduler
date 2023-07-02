@@ -13,7 +13,7 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
-    simulate_runtime_message,
+    replay_runtime_message,
 )
 
 
@@ -41,7 +41,7 @@ def main():
         memoryview(buffer)[rank * local_count : (rank + 1) * local_count]
         for rank, buffer in enumerate(buffers)
     ]
-    reduced = simulate_runtime_message(
+    reduced = replay_runtime_message(
         scatter,
         CatalogQuery("reduce_scatter", ranks, local_count, 4, inplace=True),
         tuple(tuple(buffer) for buffer in buffers),
@@ -49,7 +49,7 @@ def main():
     )
     for shard, row in zip(shards, reduced.values, strict=True):
         shard[:] = array("i", row)
-    exchanged = simulate_runtime_message(
+    exchanged = replay_runtime_message(
         gather,
         CatalogQuery("allgather", ranks, local_count, 4, inplace=True),
         tuple(tuple(shard) for shard in shards),

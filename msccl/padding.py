@@ -13,7 +13,7 @@ from .message import (
     RuntimeMessageResult,
     _scalar_origins,
     _sum_chunks,
-    simulate_runtime_message,
+    replay_runtime_message,
 )
 from .model import CustomRequest, Plan, Reduce, Slot, Transfer, _integer
 from .runtime_reader import RuntimeProgram, _input_rows
@@ -262,7 +262,7 @@ def simulate_padded_message(
     else:
         if not isinstance(source, RuntimeProgram):
             raise ValueError("multi-rank padded replay requires a parsed XML program")
-        result = simulate_runtime_message(
+        result = replay_runtime_message(
             source, query, packed, dtype=dtype, max_work_items=max_work_items
         )
     return replace(

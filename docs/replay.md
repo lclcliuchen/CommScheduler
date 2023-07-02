@@ -139,4 +139,4 @@ Both ranks receive eight values of 9. The catalog selects `wide`, and each
 of its two chunks holds four scalars. Use `--inplace` for an XML program
 with in-place layout. The replay models aliasing internally and returns
 fresh buffers. Reduction uses finite host numerics in program order. In
-Python, call `simulate_runtime_message(program_or_catalog, query, inputs)`.
+Python, call `replay_runtime_message(program_or_catalog, query, inputs)`.

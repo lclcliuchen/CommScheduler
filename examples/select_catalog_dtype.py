@@ -14,7 +14,7 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     load_runtime_catalog,
-    simulate_runtime_message,
+    replay_runtime_message,
 )
 
 
@@ -49,7 +49,7 @@ def main():
         selected = catalog.select(query)
         if selected is None:
             raise RuntimeError(f"missing runtime program for {dtype}")
-        observed = simulate_runtime_message(catalog, query, inputs)
+        observed = replay_runtime_message(catalog, query, inputs)
         result[dtype] = {
             "entry": selected.id,
             "protocol": selected.program.stats.protocol.value,

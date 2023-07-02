@@ -14,7 +14,7 @@ from msccl import (
     migrate_fabric_xml,
     read_fabric_layout,
     read_msccl_xml,
-    simulate_runtime_message,
+    replay_runtime_message,
 )
 
 
@@ -37,7 +37,7 @@ def main():
     )
     inputs = migration.pack_inputs(source_inputs, elements_per_chunk=width)
     query = CatalogQuery("reduce-scatter", ranks, count, 4, inplace=True, dtype="int32")
-    replay = simulate_runtime_message(read_msccl_xml(migration.xml), query, inputs)
+    replay = replay_runtime_message(read_msccl_xml(migration.xml), query, inputs)
     restored = migration.restore_replay(replay)
     expected_origins = tuple(
         tuple(

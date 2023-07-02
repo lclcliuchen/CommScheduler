@@ -14,7 +14,7 @@ from .message import (
     _check_topology,
     _scalar_origins,
     _sum_chunks,
-    simulate_runtime_message,
+    replay_runtime_message,
 )
 from .model import Collective, CustomRequest, Plan, Slot, Transfer, _integer
 from .padding import PaddedLayout, simulate_padded_message
@@ -203,7 +203,7 @@ def verify_runtime_replay(
         query = _runtime_query(
             plan, runtime, elements_per_chunk, bytes_, allow_input_writes
         )
-        observed = simulate_runtime_message(
+        observed = replay_runtime_message(
             runtime, query, inputs, dtype=dtype, max_work_items=max_work_items
         )
     _require_match(reference.origins, observed.origins, "input contributors")

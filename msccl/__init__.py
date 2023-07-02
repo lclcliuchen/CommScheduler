@@ -116,7 +116,11 @@ from .isomorphism import (
     relabel_topology,
     transplant_plan,
 )
-from .message import RuntimeMessageResult, simulate_runtime_message
+from .message import (
+    RuntimeMessageResult,
+    replay_runtime_message,
+    simulate_runtime_message,
+)
 from .model import (
     CapacityGroup,
     Collective,
@@ -387,6 +391,7 @@ __all__ = (
     "repair_fabric_plan",
     "replan_collective",
     "replay_plan",
+    "replay_runtime_message",
     "replay_runtime_program",
     "replicate_fabric",
     "restrict_nvidia_peer_access",

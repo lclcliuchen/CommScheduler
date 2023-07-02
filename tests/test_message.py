@@ -5,6 +5,7 @@ from xml.etree import ElementTree as XML
 
 from test_runtime_reader import _block, _simple, _step
 
+import msccl
 from msccl import (
     CustomRequest,
     Link,
@@ -16,7 +17,7 @@ from msccl import (
     read_msccl_xml,
 )
 from msccl.catalog import CatalogQuery, load_runtime_catalog
-from msccl.message import simulate_runtime_message
+from msccl.message import replay_runtime_message
 from msccl.runtime_reader import _execute_chunks
 
 _CATALOG = (
@@ -57,6 +58,10 @@ def _reference_origins(kind, ranks, count):
 
 
 class MessageReplayTests(unittest.TestCase):
+    def test_aligned_message_replay_uses_the_public_execution_entry_point(self):
+        self.assertIs(msccl.replay_runtime_message, replay_runtime_message)
+        self.assertIs(msccl.simulate_runtime_message, replay_runtime_message)
+
     def test_four_rank_message_values_and_origins_for_all_supported_stock_collectives(
         self,
     ):
@@ -80,7 +85,7 @@ class MessageReplayTests(unittest.TestCase):
                     )
                     for row in expected_origins
                 )
-                result = simulate_runtime_message(program, query, inputs)
+                result = replay_runtime_message(program, query, inputs)
                 self.assertEqual(result.values, expected)
                 self.assertEqual(result.origins, expected_origins)
                 self.assertEqual(result.elements_per_chunk, 3)
@@ -95,7 +100,7 @@ class MessageReplayTests(unittest.TestCase):
         for count, expected, width in ((8, "wide", 4), (9, "basic", 9)):
             with self.subTest(count=count):
                 inputs = [list(range(count)), list(range(100, 100 + count))]
-                result = simulate_runtime_message(
+                result = replay_runtime_message(
                     catalog,
                     CatalogQuery("allreduce", 2, count, 4),
                     inputs,
@@ -104,7 +109,7 @@ class MessageReplayTests(unittest.TestCase):
                 self.assertEqual(result.elements_per_chunk, width)
                 self.assertEqual(result.values, (tuple(map(sum, zip(*inputs))),) * 2)
         with self.assertRaisesRegex(ValueError, "no catalog program is compatible"):
-            simulate_runtime_message(
+            replay_runtime_message(
                 catalog, CatalogQuery("allreduce", 2, 16, 4), [[], []]
             )
 
@@ -137,7 +142,7 @@ class MessageReplayTests(unittest.TestCase):
             with self.subTest(collective=kind):
                 saved = [row.copy() for row in inputs]
                 program = read_msccl_xml(XML.tostring(xml))
-                result = simulate_runtime_message(
+                result = replay_runtime_message(
                     program, CatalogQuery(kind, 2, 3, 4, inplace=True), inputs
                 )
                 self.assertEqual(result.values, expected)
@@ -147,7 +152,7 @@ class MessageReplayTests(unittest.TestCase):
         single = read_msccl_xml(
             XML.tostring(_simple("allreduce", 1, [(1, 1, 0)], inplace=True))
         )
-        result = simulate_runtime_message(
+        result = replay_runtime_message(
             single, CatalogQuery("allreduce", 1, 2, 4, inplace=True), [[11, 13]]
         )
         self.assertEqual(result.values, ((11, 13),))
@@ -160,7 +165,7 @@ class MessageReplayTests(unittest.TestCase):
         request = CustomRequest((2, 0), ((), ((Slot(0, 1),), (Slot(0, 0),))))
         program = read_msccl_xml(export_msccl_xml(compile_plan(topology, request)))
         query = CatalogQuery("custom", 2, 6, 4, request=request)
-        result = simulate_runtime_message(program, query, [[2, 3, 5, 7, 11, 13], []])
+        result = replay_runtime_message(program, query, [[2, 3, 5, 7, 11, 13], []])
         self.assertEqual(result.values, ((), (7, 11, 13, 2, 3, 5)))
         self.assertEqual(
             result.origins,
@@ -169,7 +174,7 @@ class MessageReplayTests(unittest.TestCase):
 
         wrong = CustomRequest((2, 0), ((), ((Slot(0, 0),), (Slot(0, 1),))))
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
-            simulate_runtime_message(
+            replay_runtime_message(
                 program,
                 CatalogQuery("custom", 2, 6, 4, request=wrong),
                 [[2, 3, 5, 7, 11, 13], []],
@@ -180,7 +185,7 @@ class MessageReplayTests(unittest.TestCase):
         program = _program("allreduce", 3, 1, topology=topology)
         inputs = [[1e16, 3.0], [-1e16, 1e16], [1.0, -1e16]]
         with patch("msccl.message._execute_chunks", wraps=_execute_chunks) as execute:
-            result = simulate_runtime_message(
+            result = replay_runtime_message(
                 program, CatalogQuery("allreduce", 3, 2, 8), inputs
             )
         execute.assert_called_once()
@@ -188,43 +193,43 @@ class MessageReplayTests(unittest.TestCase):
         self.assertEqual(result.origins, _reference_origins("allreduce", 3, 2))
 
         two = _program("allreduce", 2, 1)
-        not_cast = simulate_runtime_message(
+        not_cast = replay_runtime_message(
             two, CatalogQuery("allreduce", 2, 1, 1), [[1000], [2400]]
         )
         self.assertEqual(not_cast.values, ((3400,),) * 2)
         with self.assertRaisesRegex(
             ValueError, "numeric reduction produced a non-finite value"
         ):
-            simulate_runtime_message(
+            replay_runtime_message(
                 two, CatalogQuery("allreduce", 2, 2, 8), [[1e308, 1], [1e308, 2]]
             )
 
     def test_checks_query_layout_window_alignment_and_links_before_replay(self):
         program = _program("allgather", 4, 2)
         with self.assertRaisesRegex(ValueError, "collective and rank count"):
-            simulate_runtime_message(program, CatalogQuery("allgather", 3, 4, 4), [])
+            replay_runtime_message(program, CatalogQuery("allgather", 3, 4, 4), [])
         with self.assertRaisesRegex(ValueError, "layout does not match"):
-            simulate_runtime_message(
+            replay_runtime_message(
                 program, CatalogQuery("allgather", 4, 4, 4, inplace=True), []
             )
         with self.assertRaisesRegex(ValueError, "outside the runtime XML byte window"):
-            simulate_runtime_message(program, CatalogQuery("allgather", 4, 8, 4), [])
+            replay_runtime_message(program, CatalogQuery("allgather", 4, 8, 4), [])
         with self.assertRaisesRegex(ValueError, "do not divide evenly"):
-            simulate_runtime_message(program, CatalogQuery("allgather", 4, 3, 4), [])
+            replay_runtime_message(program, CatalogQuery("allgather", 4, 3, 4), [])
 
         narrow = _program("allreduce", 2, 1)
         topology = Topology(2, (Link(0, 1),))
         with self.assertRaisesRegex(
             ValueError, "required directed links are missing: 1->0"
         ):
-            simulate_runtime_message(
+            replay_runtime_message(
                 narrow, CatalogQuery("allreduce", 2, 2, 4, topology=topology), []
             )
         inplace = read_msccl_xml(
             XML.tostring(_simple("alltoall", 1, [(1, 1, 0)], inplace=True))
         )
         with self.assertRaisesRegex(ValueError, "in-place alltoall is unavailable"):
-            simulate_runtime_message(
+            replay_runtime_message(
                 inplace, CatalogQuery("alltoall", 1, 1, 4, inplace=True), [[1]]
             )
 
@@ -234,33 +239,33 @@ class MessageReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "message replay requires a CatalogQuery"
         ):
-            simulate_runtime_message(program, None, [])
+            replay_runtime_message(program, None, [])
         with self.assertRaisesRegex(
             ValueError, "requires a RuntimeProgram or RuntimeCatalog"
         ):
-            simulate_runtime_message("xml", query, [])
+            replay_runtime_message("xml", query, [])
         with self.assertRaisesRegex(
             ValueError, "requires one numeric input array per rank"
         ):
-            simulate_runtime_message(program, query, [[11, 13]])
+            replay_runtime_message(program, query, [[11, 13]])
         with self.assertRaisesRegex(
             ValueError, "rank 1 requires 2 runtime input values"
         ):
-            simulate_runtime_message(program, query, [[11, 13], [17]])
+            replay_runtime_message(program, query, [[11, 13], [17]])
         with self.assertRaisesRegex(
             ValueError, "runtime inputs must contain only finite numbers"
         ):
-            simulate_runtime_message(program, query, [[11, 13], [17, float("inf")]])
+            replay_runtime_message(program, query, [[11, 13], [17, float("inf")]])
         with self.assertRaisesRegex(ValueError, "exceeds the budget of 1 work items"):
-            simulate_runtime_message(program, query, None, max_work_items=1)
+            replay_runtime_message(program, query, None, max_work_items=1)
         with self.assertRaisesRegex(
             ValueError, "message work item budget must be an integer"
         ):
-            simulate_runtime_message(program, query, [], max_work_items=True)
+            replay_runtime_message(program, query, [], max_work_items=True)
         unwritten = read_msccl_xml(
             XML.tostring(_simple("allreduce", 1, [(1, 1, 0)] * 2))
         )
         with self.assertRaisesRegex(
             ValueError, "rank 0 runtime output 0 is uninitialized"
         ):
-            simulate_runtime_message(unwritten, query, [[1, 2], [3, 4]])
+            replay_runtime_message(unwritten, query, [[1, 2], [3, 4]])

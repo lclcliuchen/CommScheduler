@@ -91,7 +91,7 @@ def _scalar_origins(chunk_origins, width):
     )
 
 
-def simulate_runtime_message(
+def replay_runtime_message(
     source: RuntimeProgram | RuntimeCatalog,
     query: CatalogQuery,
     inputs,
@@ -192,3 +192,6 @@ def simulate_runtime_message(
         if stats.protocol is RuntimeProtocol.SIMPLE
         else _primitive_chunk_limit(stats.protocol, chunk_bytes),
     )
+
+
+simulate_runtime_message = replay_runtime_message

@@ -73,6 +73,7 @@ from . import (
     read_workload_schedule,
     relabel_msccl_xml,
     replay_plan,
+    replay_runtime_message,
     replay_runtime_program,
     restrict_nvidia_peer_access,
     select_fabric_devices,
@@ -80,7 +81,6 @@ from . import (
     select_portfolio_plan,
     simulate,
     simulate_padded_message,
-    simulate_runtime_message,
     stock_request,
     synthesize_cost_portfolio,
     synthesize_pipeline,
@@ -1310,7 +1310,7 @@ def _select_runtime(args):
     _write_json("-", report)
 
 
-def _simulate_message(args):
+def _replay_message(args):
     if (args.xml, args.spec, args.topology, args.inputs).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
     query = _catalog_query(args)
@@ -1319,7 +1319,7 @@ def _simulate_message(args):
         if args.catalog is not None
         else _runtime_program(args.xml, allow_input_writes=args.allow_input_writes)
     )
-    result = simulate_runtime_message(
+    result = replay_runtime_message(
         source, query, _read(args.inputs), max_work_items=args.max_work_items
     )
     report = asdict(result)
@@ -2507,7 +2507,7 @@ def _parser():
     message.add_argument(
         "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
     )
-    message.set_defaults(handler=_simulate_message)
+    message.set_defaults(handler=_replay_message)
 
     export = subcommands.add_parser(
         "export", help="render a verified schedule as CSV, DOT, or MSCCL XML"
