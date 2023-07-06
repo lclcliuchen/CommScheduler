@@ -299,5 +299,7 @@ the padding with zeros. Logical outputs keep their original indices and discard
 the physical padding. The exported schedule keeps the same directed transfers
 and rounds. The bundle for a single rank uses a host plan. Set
 `--elements-per-chunk` to replay several scalars per logical chunk. In Python,
+`replay_padded_message(layout, program, inputs)` packs the message, runs it on
+the host, and returns values and contributor offsets in logical order.
 `pad_custom_plan`, `pack_padded_inputs`, and `unpack_padded_outputs` expose the
 layout transformation and host-buffer contract.

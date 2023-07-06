@@ -3,6 +3,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+import msccl
 from msccl import (
     CapacityGroup,
     CustomRequest,
@@ -25,7 +26,7 @@ from msccl.padding import (
     pad_custom_plan,
     padded_layout_document,
     read_padded_layout,
-    simulate_padded_message,
+    replay_padded_message,
     unpack_padded_outputs,
 )
 
@@ -49,6 +50,10 @@ def _logical_values(request, inputs, width):
 
 
 class PaddingTests(unittest.TestCase):
+    def test_padded_replay_uses_the_public_execution_entry_point(self):
+        self.assertIs(msccl.replay_padded_message, replay_padded_message)
+        self.assertIs(msccl.simulate_padded_message, replay_padded_message)
+
     def test_gather_preserves_rounds_group_capacity_and_original_output_order(self):
         ranks, root = 3, 2
         edges = ((0, root), (1, root))
@@ -79,9 +84,7 @@ class PaddingTests(unittest.TestCase):
         program = read_msccl_xml(export_msccl_xml(padded.plan))
         self.assertEqual(program.stats.input_chunks, (6, 6, 6))
         self.assertEqual(program.stats.output_chunks, (6, 6, 6))
-        result = simulate_padded_message(
-            padded.layout, program, inputs, element_bytes=2
-        )
+        result = replay_padded_message(padded.layout, program, inputs, element_bytes=2)
         self.assertEqual(result.message_bytes, 12)
         self.assertEqual(result.values, ((), (), (1, 2, 3, 4, 5, 6)))
         self.assertEqual(result.origins, original.output_sources)
@@ -93,7 +96,7 @@ class PaddingTests(unittest.TestCase):
         packed = pack_padded_inputs(padded.layout, inputs, elements_per_chunk=2)
         self.assertEqual(packed, ((0,) * 6, (0,) * 6, inputs[2]))
         xml = read_msccl_xml(export_msccl_xml(padded.plan))
-        simulated = simulate_padded_message(
+        simulated = replay_padded_message(
             padded.layout, xml, inputs, elements_per_chunk=2
         )
         self.assertEqual(simulated.values, ((31, 32), (41, 42), (51, 52)))
@@ -129,7 +132,7 @@ class PaddingTests(unittest.TestCase):
                 program = read_msccl_xml(
                     export_msccl_xml(padded.plan, reuse_scratch=True)
                 )
-                result = simulate_padded_message(
+                result = replay_padded_message(
                     layout, program, inputs, elements_per_chunk=3
                 )
                 self.assertEqual(result.values, _logical_values(request, inputs, 3))
@@ -143,8 +146,8 @@ class PaddingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "single-rank"):
             export_msccl_xml(padded.plan)
         with self.assertRaisesRegex(ValueError, "uniform-buffer Plan"):
-            simulate_padded_message(padded.layout, plan, ((4, 5, 6),))
-        result = simulate_padded_message(
+            replay_padded_message(padded.layout, plan, ((4, 5, 6),))
+        result = replay_padded_message(
             padded.layout,
             padded.plan,
             ((11, 15, 21, 30, 31, 35),),
@@ -206,19 +209,19 @@ class PaddingTests(unittest.TestCase):
         self.assertEqual(simulate(padded.plan, ((3,), (4,), (5,)))[2], (12,))
         parsed = read_msccl_xml(export_msccl_xml(padded.plan, max_bytes=8))
         self.assertEqual(
-            simulate_padded_message(padded.layout, parsed, ((3,), (4,), (5,))).values,
+            replay_padded_message(padded.layout, parsed, ((3,), (4,), (5,))).values,
             expected,
         )
         with self.assertRaisesRegex(ValueError, "outside the runtime XML byte window"):
-            simulate_padded_message(
+            replay_padded_message(
                 padded.layout, parsed, ((3, 6), (4, 7), (5, 8)), elements_per_chunk=2
             )
         with self.assertRaisesRegex(ValueError, "element_bytes"):
-            simulate_padded_message(
+            replay_padded_message(
                 padded.layout, parsed, ((3,), (4,), (5,)), element_bytes=3
             )
         with self.assertRaisesRegex(ValueError, "parsed XML program"):
-            simulate_padded_message(padded.layout, padded.plan, ((3,), (4,), (5,)))
+            replay_padded_message(padded.layout, padded.plan, ((3,), (4,), (5,)))
         with self.assertRaisesRegex(TypeError, "host packing requires a PaddedLayout"):
             pack_padded_inputs(request, ((3,), (4,), (5,)))
         with self.assertRaisesRegex(ValueError, "elements per chunk"):
@@ -233,7 +236,7 @@ class PaddingTests(unittest.TestCase):
         foreign = stock_request("scan", 3)
         wrong = read_msccl_xml(export_msccl_xml(compile_plan(topology, foreign)))
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
-            simulate_padded_message(padded.layout, wrong, ((3,), (4,), (5,)))
+            replay_padded_message(padded.layout, wrong, ((3,), (4,), (5,)))
 
     def test_physical_padding_does_not_require_transfers_of_fillers(self):
         layout = PaddedLayout(stock_request("scatter", 2, root=0))
@@ -257,5 +260,5 @@ class PaddingTests(unittest.TestCase):
         xml = read_msccl_xml(export_msccl_xml(plan.plan))
         self.assertEqual(plan.layout.buffer_chunks, 600)
         self.assertLessEqual(max(xml.stats.instructions), 14)
-        echoed = simulate_padded_message(plan.layout, xml, (tuple(range(600)), ()))
+        echoed = replay_padded_message(plan.layout, xml, (tuple(range(600)), ()))
         self.assertEqual(echoed.values, (tuple(range(300)), tuple(range(300, 600))))

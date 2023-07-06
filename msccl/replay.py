@@ -17,7 +17,7 @@ from .message import (
     replay_runtime_message,
 )
 from .model import Collective, CustomRequest, Plan, Slot, Transfer, _integer
-from .padding import PaddedLayout, simulate_padded_message
+from .padding import PaddedLayout, replay_padded_message
 from .runtime_reader import RuntimeProgram, _input_rows
 from .scalars import DType, _Arithmetic, _element_bytes
 
@@ -186,7 +186,7 @@ def verify_runtime_replay(
             )
         if isinstance(runtime, RuntimeProgram):
             _check_topology(runtime.stats, plan.topology)
-        observed = simulate_padded_message(
+        observed = replay_padded_message(
             layout,
             runtime,
             inputs,

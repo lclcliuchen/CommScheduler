@@ -114,6 +114,10 @@ assert validate(plan).ranks == 3
 assert replay_plan(plan, [[1], [2], [3]]).values == ((1, 2, 3),) * 3
 ```
 
+Use `replay_runtime_program` to execute one XML iteration and
+`replay_runtime_message` for a full aligned message. `replay_padded_message`
+packs irregular input layouts and restores their logical output shapes.
+
 Run these examples with `python examples/<script>.py` after installing the package. The examples marked exact use the `.[exact]` dependency. Each script prints its results as JSON.
 
 | Script | Result |

@@ -72,6 +72,7 @@ from . import (
     read_workload_jobs,
     read_workload_schedule,
     relabel_msccl_xml,
+    replay_padded_message,
     replay_plan,
     replay_runtime_message,
     replay_runtime_program,
@@ -80,7 +81,6 @@ from . import (
     select_plan_by_cost,
     select_portfolio_plan,
     simulate,
-    simulate_padded_message,
     stock_request,
     synthesize_cost_portfolio,
     synthesize_pipeline,
@@ -1461,11 +1461,11 @@ def _read_padded_artifact(data):
     return layout, source
 
 
-def _simulate_padded(args):
+def _replay_padded(args):
     if args.artifact == args.inputs == "-":
         raise ValueError("only one input document can come from standard input")
     layout, source = _read_padded_artifact(_read(args.artifact))
-    result = simulate_padded_message(
+    result = replay_padded_message(
         layout,
         source,
         _read(args.inputs),
@@ -2540,7 +2540,7 @@ def _parser():
     padded_replay.add_argument(
         "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
     )
-    padded_replay.set_defaults(handler=_simulate_padded)
+    padded_replay.set_defaults(handler=_replay_padded)
     _output_argument(padded_replay)
     return parser
 

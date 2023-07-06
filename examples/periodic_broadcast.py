@@ -13,7 +13,7 @@ from msccl import (
     materialize_pipeline,
     pad_custom_plan,
     read_msccl_xml,
-    simulate_padded_message,
+    replay_padded_message,
     validate_pipeline,
 )
 from msccl.io import read_topology
@@ -30,7 +30,7 @@ def main():
     padded = pad_custom_plan(batch.plan)
     runtime = read_msccl_xml(export_msccl_xml(padded.plan))
     inputs = ((7, 11, 13), (), (), ())
-    observed = simulate_padded_message(padded.layout, runtime, inputs)
+    observed = replay_padded_message(padded.layout, runtime, inputs)
     print(
         json.dumps(
             {

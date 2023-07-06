@@ -218,7 +218,7 @@ def _replay_host(layout, plan, packed, width, bytes_, max_work_items, dtype):
     return RuntimeMessageResult(values, origins, width, bytes_, "host", None)
 
 
-def simulate_padded_message(
+def replay_padded_message(
     layout: PaddedLayout,
     source: RuntimeProgram | Plan,
     inputs,
@@ -270,3 +270,6 @@ def simulate_padded_message(
         values=_logical_outputs(layout, result.values, elements_per_chunk),
         origins=_logical_outputs(layout, result.origins, elements_per_chunk),
     )
+
+
+simulate_padded_message = replay_padded_message

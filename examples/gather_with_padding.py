@@ -10,7 +10,7 @@ from msccl import (
     export_msccl_xml,
     pad_custom_plan,
     read_msccl_xml,
-    simulate_padded_message,
+    replay_padded_message,
     stock_request,
 )
 
@@ -22,7 +22,7 @@ def main():
     padded = pad_custom_plan(plan)
     runtime = read_msccl_xml(export_msccl_xml(padded.plan))
     inputs = ((10, 11, 12), (20, 21, 22), (30, 31, 32))
-    result = simulate_padded_message(padded.layout, runtime, inputs)
+    result = replay_padded_message(padded.layout, runtime, inputs)
     origins = [
         [[[source.rank, source.index] for source in cell] for cell in row]
         for row in result.origins

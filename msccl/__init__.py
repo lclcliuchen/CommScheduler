@@ -140,6 +140,7 @@ from .padding import (
     pad_custom_plan,
     padded_layout_document,
     read_padded_layout,
+    replay_padded_message,
     simulate_padded_message,
     unpack_padded_outputs,
 )
@@ -390,6 +391,7 @@ __all__ = (
     "relabel_topology",
     "repair_fabric_plan",
     "replan_collective",
+    "replay_padded_message",
     "replay_plan",
     "replay_runtime_message",
     "replay_runtime_program",
