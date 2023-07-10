@@ -138,7 +138,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [move_plan_after_gpu_renumbering.py](examples/move_plan_after_gpu_renumbering.py) | Match three renumbered GPUs by UUID, move their AllToAll, and restore all 18 values and original offsets. |
 | [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
 | [relocate_native_reduce_scatter.py](examples/relocate_native_reduce_scatter.py) | Reuse two-channel in-place XML across a host rank change and verify all 30 values and 150 input contributors. |
-| [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link and keep the first two executable rounds of a broadcast. |
+| [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link, keep the first two executable rounds, and check every delivered value and offset. |
 | [repair_peer_exchange.py](examples/repair_peer_exchange.py) | Rerank an AllGather after a peer link is lost, reuse already delivered chunks, and restore all caller buffers (exact). |
 | [replace_a_failed_gpu.py](examples/replace_a_failed_gpu.py) | Replace a departed GPU, preserve a broadcast round, and verify the rerouted values in the original input order (exact). |
 | [replay_a_mutable_custom_sum.py](examples/replay_a_mutable_custom_sum.py) | Replay a custom receive-sum with zero scratch and identify the input chunk that the native call writes. |
@@ -150,7 +150,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [route_allreduce_by_numa.py](examples/route_allreduce_by_numa.py) | Derive leaders for a two-node NUMA topology, then replay the AllReduce and verify its cross-node transfers. |
 | [route_around_peer_access.py](examples/route_around_peer_access.py) | Route a multi-host AllToAll through an alternate GPU when a saved peer probe excludes a direct link. |
 | [route_periodic_broadcast.py](examples/route_periodic_broadcast.py) | Choose a different relay to launch every round and verify the three repeated messages (exact). |
-| [select_broadcast_route.py](examples/select_broadcast_route.py) | Use a one-round shortcut for 384 bytes and a two-round relay for 4,800 bytes under a configured cost profile. |
+| [select_broadcast_route.py](examples/select_broadcast_route.py) | Use a one-round shortcut for 384 bytes and a two-round relay for 4,800 bytes, then check both complete payloads. |
 | [select_catalog_dtype.py](examples/select_catalog_dtype.py) | Load a catalog with equal-width FP16 and BF16 entries and check their selected protocols and values. |
 | [verify_runtime_chunks.py](examples/verify_runtime_chunks.py) | Keep an AllReduce's values and input offsets while using smaller runtime XML chunks. |
 

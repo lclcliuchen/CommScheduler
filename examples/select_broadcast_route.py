@@ -5,7 +5,7 @@
 import json
 from pathlib import Path
 
-from msccl import read_performance_profile, select_plan_by_cost, simulate
+from msccl import Slot, read_performance_profile, replay_plan, select_plan_by_cost
 from msccl.io import read_plan
 
 
@@ -25,14 +25,23 @@ def main():
         if chosen.selected_index is None:
             raise RuntimeError("no broadcast plan supports the requested count")
         index = chosen.selected_index
-        # Use one representative scalar per abstract chunk for the data check.
-        samples = tuple(29 + chunk for chunk in range(chosen.plan.request.chunks))
+        width = count // chosen.plan.request.chunks
+        values = tuple(29 + index // width - index % width for index in range(count))
+        observed = replay_plan(
+            chosen.plan, (values, (), ()), elements_per_chunk=width, dtype="int32"
+        )
+        origins = tuple((Slot(0, index),) for index in range(count))
+        if observed.values != (values,) * 3 or observed.origins != (origins,) * 3:
+            raise ValueError(
+                "selected broadcast did not deliver its full input message"
+            )
         results.append(
             {
                 "bytes": count * 4,
                 "route": names[index],
                 "estimated_ns": chosen.candidates[index].cost.duration_ns,
-                "outputs": simulate(chosen.plan, (samples, (), ())),
+                "outputs": tuple(row[::width] for row in observed.values),
+                "checked_origins": sum(map(len, observed.origins)),
             }
         )
     print(json.dumps(results))

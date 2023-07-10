@@ -329,7 +329,12 @@ class ExampleTests(unittest.TestCase):
     def test_broadcast_repair(self):
         self.assertEqual(
             self.run_example("repair_broadcast"),
-            {"preserved_rounds": 2, "rounds": 5, "outputs": [[11, 13, 17, 19]] * 4},
+            {
+                "preserved_rounds": 2,
+                "rounds": 5,
+                "outputs": [[11, 13, 17, 19]] * 4,
+                "checked_origins": 16,
+            },
         )
 
     def test_broadcast_cost_selection(self):
@@ -344,6 +349,9 @@ class ExampleTests(unittest.TestCase):
         )
         self.assertEqual(small["outputs"], [[29]] * 3)
         self.assertEqual(large["outputs"], [[29, 30, 31]] * 3)
+        self.assertEqual(
+            (small["checked_origins"], large["checked_origins"]), (288, 3600)
+        )
 
     @unittest.skipUnless(find_spec("z3"), "exact example requires z3-solver")
     def test_distributed_alltoall(self):

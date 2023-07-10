@@ -5,7 +5,7 @@
 import json
 from pathlib import Path
 
-from msccl import Request, compile_plan, replan_collective, simulate, validate
+from msccl import Request, Slot, compile_plan, replan_collective, replay_plan
 from msccl.io import read_topology
 
 
@@ -19,15 +19,18 @@ def main():
     )
     original = compile_plan(original_topology, Request("broadcast", 4, root=0))
     repair = replan_collective(original, failed_topology)
-    checked = validate(repair.plan)
     inputs = ((11, 13, 17, 19), (), (), ())
-    outputs = simulate(repair.plan, inputs)
+    replay = replay_plan(repair.plan, inputs, dtype="int32")
+    expected = tuple((Slot(0, index),) for index in range(len(inputs[0])))
+    if replay.values != (inputs[0],) * 4 or replay.origins != (expected,) * 4:
+        raise ValueError("repaired broadcast lost an original input value or offset")
     print(
         json.dumps(
             {
                 "preserved_rounds": repair.preserved_rounds,
-                "rounds": checked.rounds,
-                "outputs": outputs,
+                "rounds": replay.stats.rounds,
+                "outputs": replay.values,
+                "checked_origins": sum(map(len, replay.origins)),
             }
         )
     )
