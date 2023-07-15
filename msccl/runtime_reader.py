@@ -963,6 +963,15 @@ def validate_runtime_program(
     return program.stats
 
 
+def _written_input_chunks(program):
+    written = [set() for _ in range(program.stats.ranks)]
+    if program.stats.mutates_inputs:
+        for action in program._actions:
+            if action.target is not None and action.target.buffer == "i":
+                written[action.target.rank].add(action.target.offset)
+    return tuple(tuple(sorted(chunks)) for chunks in written)
+
+
 def replay_runtime_program(
     program: RuntimeProgram, inputs, *, request: CustomRequest | None = None
 ) -> RuntimeResult:

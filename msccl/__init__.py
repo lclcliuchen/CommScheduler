@@ -201,6 +201,7 @@ from .runtime_reader import (
 )
 from .runtime_xml import export_msccl_xml
 from .scratch import ScratchAllocationError
+from .stock_launch import StockLaunch, StockLaunchRank, inspect_stock_launch
 from .topology_affinity import numa_rank_groups
 from .topology_import import (
     ImportedNvidiaTopology,
@@ -311,6 +312,8 @@ __all__ = (
     "Send",
     "Slot",
     "StockCollective",
+    "StockLaunch",
+    "StockLaunchRank",
     "Sum",
     "TensorSpec",
     "Topology",
@@ -354,6 +357,7 @@ __all__ = (
     "fused_reduction_document",
     "hierarchy_document",
     "inspect_custom_launch",
+    "inspect_stock_launch",
     "load_fabric_layout",
     "load_rank_buffers",
     "load_runtime_catalog",

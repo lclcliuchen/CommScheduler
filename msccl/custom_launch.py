@@ -2,7 +2,6 @@
 
 """Inspect one native custom collective call using its verified XML layout."""
 
-from collections import defaultdict
 from dataclasses import dataclass
 
 from .catalog import CatalogQuery
@@ -13,6 +12,7 @@ from .runtime_protocol import RuntimeProtocol
 from .runtime_reader import (
     RuntimeProgram,
     _program_for_message,
+    _written_input_chunks,
     validate_runtime_program,
 )
 from .scalars import DType, _element_bytes
@@ -80,11 +80,7 @@ def inspect_custom_launch(
     chunk_bytes = width * element_bytes
     aligned = _program_for_message(program, chunk_bytes)
     validate_runtime_program(aligned, request=request)
-    written = defaultdict(set)
-    if stats.mutates_inputs:
-        for action in aligned._actions:
-            if action.target is not None and action.target.buffer == "i":
-                written[action.target.rank].add(action.target.offset)
+    written = _written_input_chunks(aligned)
     reserved = _registration_scratch_bytes(stats, f"program {stats.name!r}")
     # The native pointer checker inspects both pointers on all custom ranks.
     ranks = tuple(
@@ -96,7 +92,7 @@ def inspect_custom_launch(
             max(element_bytes, output_chunks * chunk_bytes),
             slots * chunk_bytes,
             allocation,
-            tuple(sorted(written.get(rank, ()))),
+            written[rank],
         )
         for rank, (input_chunks, output_chunks, slots, allocation) in enumerate(
             zip(
