@@ -48,6 +48,7 @@ from . import (
     fused_reduction_document,
     hierarchy_document,
     inspect_custom_launch,
+    inspect_stock_launch,
     load_rank_buffers,
     load_runtime_catalog,
     materialize_pipeline,
@@ -975,6 +976,15 @@ def _check_custom_launch(args):
     )
 
 
+def _check_stock_launch(args):
+    if args.xml == args.topology == "-":
+        raise ValueError("only one input document can come from standard input")
+    query = _catalog_query(args)
+    program = _runtime_program(args.xml, allow_input_writes=query.allow_input_writes)
+    launch = inspect_stock_launch(program, query)
+    _write_json(args.output, {"format": "msccl.stock-launch/v1", **asdict(launch)})
+
+
 def _simulate(args):
     if args.schedule == args.inputs == "-":
         raise ValueError("only one input document can come from standard input")
@@ -1662,8 +1672,11 @@ def _input_write_argument(parser):
     )
 
 
-def _runtime_query_arguments(parser):
-    parser.add_argument("collective", help="collective name or custom")
+def _runtime_query_arguments(parser, *, allow_custom=True):
+    parser.add_argument(
+        "collective",
+        help="collective name or custom" if allow_custom else "stock collective name",
+    )
     parser.add_argument("--ranks", type=int, required=True)
     parser.add_argument("--count", type=int, required=True, help="call element count")
     parser.add_argument("--element-bytes", type=int, help="call scalar width in bytes")
@@ -1679,7 +1692,10 @@ def _runtime_query_arguments(parser):
         choices=tuple(RuntimeProtocol),
         help="require the selected XML protocol",
     )
-    parser.add_argument("--spec", help="v2 custom collective specification")
+    if allow_custom:
+        parser.add_argument("--spec", help="v2 custom collective specification")
+    else:
+        parser.set_defaults(spec=None)
     parser.add_argument("--topology", help="check required directed links")
 
 
@@ -2412,6 +2428,17 @@ def _parser():
     _input_write_argument(custom_launch)
     custom_launch.set_defaults(handler=_check_custom_launch)
     _output_argument(custom_launch)
+
+    stock_launch = subcommands.add_parser(
+        "check-stock-launch",
+        help="check the native call and per-rank storage for stock XML",
+    )
+    _runtime_query_arguments(stock_launch, allow_custom=False)
+    stock_launch.add_argument(
+        "--xml", required=True, help="MSCCL runtime XML file or - for stdin"
+    )
+    stock_launch.set_defaults(handler=_check_stock_launch)
+    _output_argument(stock_launch)
 
     check_xml = subcommands.add_parser("check-xml", help="verify an MSCCL XML program")
     replay_xml = subcommands.add_parser(
