@@ -99,6 +99,41 @@ msccl export scatter.json --format msccl-xml --inplace --reuse-scratch -o scatte
 msccl check-xml scatter-inplace.xml
 ```
 
+### Check the memory layout for a stock call
+
+Use `check-stock-launch` with the communicator size, call count, and
+native datatype. This command checks the XML byte window, loop chunk
+alignment, selected protocol, and output contributors before reporting
+per-rank storage. Add `--topology` to also check every transfer's directed
+link. Custom programs use `check-custom-launch` with an explicit contract.
+
+```sh
+msccl check-stock-launch allgather --xml gather-inplace.xml --ranks 3 \
+  --count 4 --dtype int32 --inplace
+```
+
+The `allocation_bytes` array contains the separate input and output lengths
+for an out-of-place call, or one shared length for an in-place call. Add
+`send_offset_bytes` and `receive_offset_bytes` to the respective bases.
+In-place AllGather reads the local shard at its rank offset. In-place
+ReduceScatter writes its local result to the corresponding input shard,
+and in-place AllReduce uses the same base for both pointers. AllToAll uses
+separate buffers. The check rejects total element counts beyond the
+pinned integer selector's range. [Pinned call classifier](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L280-L356)
+
+`scratch_bytes` is the required allocation at the call size.
+`registered_scratch_bytes` is the native reservation at the XML maximum.
+For LL and LL128, the report also includes the grid iteration count and the
+maximum chunks per primitive under the default protocol payload size.
+For an explicitly authorized out-of-place ReduceScatter that updates inputs,
+`written_input_chunks` shows which local slots require writable backing.
+The report uses host inspection. The runtime still selects an algorithm
+using its actual communicator and availability. [Pinned scratch check](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/enqueue.cc#L578-L591) · [Pinned device loop](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L78-L153)
+
+Call `inspect_stock_launch(program, query)` from Python. Run
+`python examples/check_an_inplace_launch.py` to prepare the three alias
+offsets and check the full message, including the final one-scalar slice.
+
 ### Move an existing XML program to new ranks
 
 Use `relabel-xml` when a validated program should keep its native

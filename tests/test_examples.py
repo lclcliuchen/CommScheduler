@@ -54,6 +54,20 @@ class ExampleTests(unittest.TestCase):
             [row["registered_scratch_bytes"] for row in report["by_rank"]], [0, 49, 0]
         )
 
+    def test_inplace_launch_allocates_rank_local_shards_and_checks_the_tail(self):
+        self.assertEqual(
+            self.run_example("check_an_inplace_launch"),
+            {
+                "entry_point": "ncclAllGather",
+                "message_bytes": 98_316,
+                "grid_iterations": 2,
+                "rank_send_offsets": [0, 32_772, 65_544],
+                "rank_buffer_bytes": [98_316] * 3,
+                "rank_scratch_bytes": [0] * 3,
+                "checked_values_and_origins": 73_737,
+            },
+        )
+
     def test_compact_low_latency_ring_replays_the_same_values_on_both_protocols(self):
         observation = self.run_example("compact_a_low_latency_ring")
         self.assertEqual(observation["values"], [17, -3, 23, 9, -13, 41])
