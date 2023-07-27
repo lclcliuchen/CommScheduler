@@ -52,6 +52,8 @@ class StockLaunch:
     inplace: bool
     count: int
     total_elements: int
+    selection_count: int
+    selection_unit: str
     dtype: DType | None
     element_bytes: int
     message_bytes: int
@@ -72,12 +74,18 @@ def inspect_stock_launch(program: RuntimeProgram, query: CatalogQuery) -> StockL
         raise ValueError("stock launch inspection requires a stock collective")
     if stats.ranks < 2:
         raise ValueError("legacy stock launches require at least two ranks")
-    if query.total_elements > _MAX_SELECTABLE_ELEMENTS:
-        raise ValueError(
-            "total call elements exceed the selector's signed integer range"
-        )
-
     width, grid_width = _check_program_query(program, query)
+    selection_unit = "bytes" if query.collective == "allgather" else "elements"
+    selection_count = (
+        query.message_bytes if selection_unit == "bytes" else query.total_elements
+    )
+    if query.collective == "alltoall":
+        if stats.name == "2D":
+            raise ValueError("native 2D AllToAll selects a different execution path")
+    elif selection_count > _MAX_SELECTABLE_ELEMENTS:
+        raise ValueError(
+            f"total call {selection_unit} exceed the selector's signed integer range"
+        )
     chunk_bytes = width * query.element_bytes
     aligned = _program_for_message(program, chunk_bytes)
     validate_runtime_program(aligned)
@@ -117,6 +125,8 @@ def inspect_stock_launch(program: RuntimeProgram, query: CatalogQuery) -> StockL
         stats.inplace,
         query.count,
         query.total_elements,
+        selection_count,
+        selection_unit,
         query.dtype,
         query.element_bytes,
         query.message_bytes,

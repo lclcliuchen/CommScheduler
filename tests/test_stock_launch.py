@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+from xml.etree import ElementTree as XML
 
 from test_runtime_mutable import _legacy_reduce_scatter
 from test_runtime_reader import _document
@@ -44,6 +45,16 @@ class StockLaunchTests(unittest.TestCase):
                     )
                     self.assertEqual(launch.total_elements, max(inputs, outputs))
                     self.assertEqual(launch.message_bytes, max(inputs, outputs) * 2)
+                    if collective == "allgather":
+                        self.assertEqual(
+                            (launch.selection_count, launch.selection_unit),
+                            (launch.message_bytes, "bytes"),
+                        )
+                    else:
+                        self.assertEqual(
+                            (launch.selection_count, launch.selection_unit),
+                            (launch.total_elements, "elements"),
+                        )
                     self.assertIsNone(launch.grid_iterations)
                     self.assertIsNone(launch.primitive_chunk_limit)
                     for rank in launch.by_rank:
@@ -126,8 +137,32 @@ class StockLaunchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "selector's signed integer range"):
             inspect_stock_launch(program, replace(query, count=1 << 31))
         gather = _program("allgather", 2, 1, max_bytes=1 << 35)
-        with self.assertRaisesRegex(ValueError, "selector's signed integer range"):
-            inspect_stock_launch(gather, CatalogQuery("allgather", 2, 1 << 30, 4))
+        with self.assertRaisesRegex(
+            ValueError, "bytes exceed the selector's signed integer range"
+        ):
+            inspect_stock_launch(gather, CatalogQuery("allgather", 2, 1 << 28, 4))
+        result = inspect_stock_launch(
+            gather, CatalogQuery("allgather", 2, (1 << 28) - 1, 4)
+        )
+        self.assertEqual(result.selection_count, (1 << 31) - 8)
+        exchange = _program("alltoall", 2, 1, max_bytes=1 << 35)
+        selected = inspect_stock_launch(
+            exchange, CatalogQuery("alltoall", 2, 1 << 30, 4)
+        )
+        self.assertEqual(
+            (selected.selection_count, selected.selection_unit), (1 << 31, "elements")
+        )
+
+    def test_reserved_alltoall_name_requires_the_native_specialized_path(self):
+        graph = Topology.preset("ring", 2)
+        original = export_msccl_xml(compile_plan(graph, Request("alltoall", 1)))
+        root = XML.fromstring(original)
+        root.set("name", "2D")
+        program = read_msccl_xml(_document(root))
+        with self.assertRaisesRegex(
+            ValueError, "2D AllToAll selects a different execution path"
+        ):
+            inspect_stock_launch(program, CatalogQuery("alltoall", 2, 1, 4))
 
     def test_query_requires_the_actual_protocol_collective_and_communicator(self):
         program = _program("allreduce", ranks=3)

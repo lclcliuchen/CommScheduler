@@ -39,6 +39,9 @@ class StockLaunchCLITests(unittest.TestCase):
             self.assertEqual(body["entry_point"], "ncclAllGather")
             self.assertEqual(body["message_bytes"], 48)
             self.assertEqual(
+                (body["selection_count"], body["selection_unit"]), (48, "bytes")
+            )
+            self.assertEqual(
                 [rank["send_offset_bytes"] for rank in body["by_rank"]], [0, 16, 32]
             )
             self.assertEqual(

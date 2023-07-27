@@ -118,8 +118,11 @@ for an out-of-place call, or one shared length for an in-place call. Add
 In-place AllGather reads the local shard at its rank offset. In-place
 ReduceScatter writes its local result to the corresponding input shard,
 and in-place AllReduce uses the same base for both pointers. AllToAll uses
-separate buffers. The check rejects total element counts beyond the
-pinned integer selector's range. [Pinned call classifier](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L280-L356)
+separate buffers. The report identifies the count and unit used for
+selection. AllReduce and ReduceScatter use a signed element count.
+AllGather uses a signed byte count after the native argument conversion.
+AllToAll's direct dispatcher uses an unsigned element count, and the
+special `2D` name invokes its own runtime path. [Pinned call classifier](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L280-L356) · [Datatype conversion](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/misc/argcheck.cc#L36-L52) · [AllToAll dispatcher](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/all_to_all.cc#L45-L106)
 
 `scratch_bytes` is the required allocation at the call size.
 `registered_scratch_bytes` is the native reservation at the XML maximum.
