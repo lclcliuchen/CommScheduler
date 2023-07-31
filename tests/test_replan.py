@@ -14,8 +14,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.io import plan_document, read_plan, read_topology
@@ -110,10 +110,10 @@ class ReplanTests(unittest.TestCase):
         self.assertEqual(validate(repaired).capacity_group_peaks, (("fabric", 2),))
         self.assertNotIn((0, 2), _edges(repaired))
         inputs = [[33 * rank + index for index in range(6)] for rank in range(3)]
-        before = simulate_runtime_program(
+        before = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(original)), inputs
         )
-        after = simulate_runtime_program(
+        after = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(repaired)), inputs
         )
         self.assertEqual(after, before)

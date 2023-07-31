@@ -196,7 +196,6 @@ from .runtime_reader import (
     RuntimeStats,
     read_msccl_xml,
     replay_runtime_program,
-    simulate_runtime_program,
     validate_runtime_program,
 )
 from .runtime_xml import export_msccl_xml
@@ -408,7 +407,6 @@ __all__ = (
     "simulate",
     "simulate_padded_message",
     "simulate_runtime_message",
-    "simulate_runtime_program",
     "stock_request",
     "synthesize_cost_portfolio",
     "synthesize_pipeline",

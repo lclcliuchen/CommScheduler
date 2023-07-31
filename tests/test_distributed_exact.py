@@ -23,8 +23,8 @@ from msccl import (
     export_msccl_xml,
     read_distributed_alltoall,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 
@@ -157,7 +157,7 @@ class DistributedExactTests(unittest.TestCase):
                 self.assertEqual(simulate(exact.plan, inputs), expected)
                 witness = distributed_alltoall_document(exact)
                 self.assertEqual(read_distributed_alltoall(witness), exact)
-                result = simulate_runtime_program(
+                result = replay_runtime_program(
                     read_msccl_xml(export_msccl_xml(exact.plan)), inputs
                 )
                 self.assertEqual((result.values, result.origins), (expected, origins))

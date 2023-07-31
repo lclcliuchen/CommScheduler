@@ -19,8 +19,8 @@ from msccl import (
     export_msccl_xml,
     read_msccl_xml,
     replan_collective,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.exact import _ExactUnproved
@@ -167,7 +167,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
                     simulate(prior, inputs), simulate(optimized.plan, inputs)
                 )
                 reference, actual = (
-                    simulate_runtime_program(
+                    replay_runtime_program(
                         read_msccl_xml(export_msccl_xml(plan)), inputs
                     )
                     for plan in (prior, optimized.plan)
@@ -227,7 +227,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
         inputs = [[1e20], [-1e20], [1.0]]
         expected = ((0.0,), (1.0,), ())
         self.assertEqual(simulate(optimized.plan, inputs), expected)
-        result = simulate_runtime_program(
+        result = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(optimized.plan)), inputs, request=request
         )
         self.assertEqual(result.values, expected)
@@ -272,7 +272,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
         )
         self.assertEqual(_expressions(result.plan)[0], _expressions(prior)[0])
         inputs = [[6, 17], [22, 35]]
-        replay = simulate_runtime_program(
+        replay = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(result.plan)), inputs
         )
         self.assertEqual(replay.values, ((28,), (52,)))

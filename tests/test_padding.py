@@ -15,8 +15,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.collectives import stock_request
@@ -247,7 +247,7 @@ class PaddingTests(unittest.TestCase):
             sum(link[3] for link in program.stats.traffic), validate(plan).transfers
         )
         physical_inputs = pack_padded_inputs(layout, ((7, 8), ()))
-        physical = simulate_runtime_program(
+        physical = replay_runtime_program(
             program, physical_inputs, request=layout.padded_request
         )
         self.assertEqual(physical.values, ((7, 8), (8, 0)))

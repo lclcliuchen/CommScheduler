@@ -979,6 +979,3 @@ def replay_runtime_program(
     if inputs is None:
         raise ValueError("runtime replay requires numeric inputs")
     return _execute(program, inputs, request)
-
-
-simulate_runtime_program = replay_runtime_program

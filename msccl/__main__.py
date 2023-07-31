@@ -2443,7 +2443,6 @@ def _parser():
     check_xml = subcommands.add_parser("check-xml", help="verify an MSCCL XML program")
     replay_xml = subcommands.add_parser(
         "replay-xml",
-        aliases=("simulate-xml",),
         help="replay one MSCCL XML iteration on a CPU",
     )
     for command in (check_xml, replay_xml):

@@ -22,8 +22,8 @@ from msccl import (
     program_document,
     read_msccl_xml,
     read_program,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 
@@ -228,7 +228,7 @@ class ExactAuthoringProofTests(unittest.TestCase):
         self.assertEqual(simulate(exact, inputs), values)
         for plan in (heuristic, exact):
             xml = read_msccl_xml(export_msccl_xml(plan))
-            result = simulate_runtime_program(xml, inputs, request=program.request)
+            result = replay_runtime_program(xml, inputs, request=program.request)
             self.assertEqual(result.values, values)
             self.assertEqual(result.origins, program.request.output_sources)
 

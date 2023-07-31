@@ -16,7 +16,7 @@ from msccl import (
     Topology,
     compile_plan,
     export_msccl_xml,
-    simulate_runtime_program,
+    replay_runtime_program,
 )
 from msccl.catalog import (
     CATALOG_FORMAT,
@@ -99,7 +99,7 @@ class CatalogTests(unittest.TestCase):
         )
         self.assertIn("higher-priority", both[1].reasons[0])
         self.assertEqual(
-            simulate_runtime_program(
+            replay_runtime_program(
                 catalog.entries[0].program, [[4, 6], [8, 11]]
             ).values,
             ((12, 17),) * 2,
@@ -173,7 +173,7 @@ class CatalogTests(unittest.TestCase):
             catalog.select(CatalogQuery("allgather", 2, 1, 4)).id, "separate"
         )
         self.assertEqual(
-            simulate_runtime_program(shared.program, [[7], [-4]]).values, ((7, -4),) * 2
+            replay_runtime_program(shared.program, [[7], [-4]]).values, ((7, -4),) * 2
         )
         unsupported = _simple("alltoall", 1, [(1, 1, 0)], inplace=True)
         with self.assertRaisesRegex(ValueError, "in-place alltoall is unavailable"):
@@ -211,7 +211,7 @@ class CatalogTests(unittest.TestCase):
             selected = catalog.select(CatalogQuery("custom", 2, 1, 4, request=swap))
             self.assertEqual(selected.id, "swap")
             self.assertEqual(
-                simulate_runtime_program(
+                replay_runtime_program(
                     selected.program, [[5], [9]], request=swap
                 ).values,
                 ((9,), (5,)),

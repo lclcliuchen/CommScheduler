@@ -19,8 +19,8 @@ from msccl import (
     export_msccl_xml,
     load_runtime_catalog,
     read_msccl_xml,
+    replay_runtime_program,
     simulate_runtime_message,
-    simulate_runtime_program,
     validate_runtime_program,
 )
 
@@ -113,7 +113,7 @@ class RuntimeMutableTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "reduces an original input more than once"
         ):
-            simulate_runtime_program(stale, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+            replay_runtime_program(stale, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
 
     def test_local_accumulation_accepts_received_contributors_in_scratch(self):
         root = _legacy_reduce_scatter()
@@ -125,7 +125,7 @@ class RuntimeMutableTests(unittest.TestCase):
         _step(first, "re", source=("s", 0), target=("i", 0), publish=1)
         root[0][3][0].set("deps", "1")
         program = read_msccl_xml(_document(root), allow_input_writes=True)
-        result = simulate_runtime_program(program, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+        result = replay_runtime_program(program, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
         self.assertEqual(result.values, ((12,), (15,), (18,)))
         self.assertEqual(result.origins[0], ((Slot(0, 0), Slot(1, 0), Slot(2, 0)),))
 

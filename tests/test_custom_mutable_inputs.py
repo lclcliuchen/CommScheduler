@@ -15,8 +15,8 @@ from msccl import (
     compile_plan,
     inspect_custom_launch,
     read_msccl_xml,
+    replay_runtime_program,
     simulate_runtime_message,
-    simulate_runtime_program,
     validate_runtime_program,
 )
 from msccl.io import custom_collective_document, plan_document
@@ -90,7 +90,7 @@ class CustomMutableInputTests(unittest.TestCase):
         )
         inputs = [[19, 37], [41, 11], [27, 20]]
         saved = [row.copy() for row in inputs]
-        result = simulate_runtime_program(program, inputs, request=contract)
+        result = replay_runtime_program(program, inputs, request=contract)
         self.assertEqual(result.values, ((), (), (50, 27)))
         self.assertEqual(result.origins, contract.output_sources)
         self.assertEqual(inputs, saved)

@@ -16,8 +16,8 @@ from msccl import (
     export_msccl_xml,
     read_hierarchy,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.io import plan_document, read_plan, read_topology
@@ -81,7 +81,7 @@ class HierarchyAlltoallTests(unittest.TestCase):
         outputs, origins = _oracle(topology.ranks, chunks, inputs)
         self.assertEqual(simulate(plan, inputs), outputs)
         parsed = read_msccl_xml(export_msccl_xml(plan, channels=2))
-        replayed = simulate_runtime_program(parsed, inputs)
+        replayed = replay_runtime_program(parsed, inputs)
         self.assertEqual(replayed.values, outputs)
         self.assertEqual(replayed.origins, origins)
         self.assertEqual(

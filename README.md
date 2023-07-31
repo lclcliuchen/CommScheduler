@@ -162,11 +162,6 @@ To reproduce the CI coverage gate, install `coverage==7.18.0` and run `python -m
 
 ## Migration
 
-`simulate-xml`, `simulate-message`, and `simulate-padded` remain available as
-aliases for `replay-xml`, `replay-message`, and `replay-padded`. `simulate`
-continues to return the Plan's values as arrays. `replay` adds original input
-offsets and statistics, and can also compare XML execution with the Plan.
-
 The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command accepts named dataflow programs and produces portable schedules for planning, inspection, and CPU replay. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration belong to the runtime integration.
 
 The original MSCCL Tools project was created by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools). This repository remains distributed under the [MIT license](LICENSE).

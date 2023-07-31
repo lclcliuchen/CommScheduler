@@ -24,8 +24,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.exact import _ExactUnproved
@@ -191,10 +191,10 @@ class ExactReplanTests(unittest.TestCase):
         fresh = compile_plan(target, original.request)
         inputs = [[33 * rank + index for index in range(6)] for rank in range(3)]
         self.assertEqual(
-            simulate_runtime_program(
+            replay_runtime_program(
                 read_msccl_xml(export_msccl_xml(optimized.plan)), inputs
             ),
-            simulate_runtime_program(read_msccl_xml(export_msccl_xml(fresh)), inputs),
+            replay_runtime_program(read_msccl_xml(export_msccl_xml(fresh)), inputs),
         )
 
     def test_transfer_first_objective_and_bounded_rounds_match_exhaustive_search(self):

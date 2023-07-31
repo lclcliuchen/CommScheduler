@@ -22,8 +22,8 @@ from msccl import (
     read_distributed_alltoall,
     read_hierarchy,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
     validate_distributed_alltoall,
 )
@@ -80,7 +80,7 @@ class DistributedTests(unittest.TestCase):
         }
         self.assertEqual(remote_edges, {(0, 2), (2, 0), (1, 3), (3, 1)})
         self.assertEqual(simulate(result.plan, _inputs(4, 2)), _expected(4, 2))
-        replay = simulate_runtime_program(
+        replay = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(result.plan)), _inputs(4, 2)
         )
         self.assertEqual(replay.values, _expected(4, 2))

@@ -11,8 +11,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.collectives import StockCollective, stock_request
@@ -218,7 +218,7 @@ class StockCollectiveLayoutTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 request = stock_request(kind, 3, 2, **options)
                 plan = compile_plan(topology, request)
-                replay = simulate_runtime_program(
+                replay = replay_runtime_program(
                     read_msccl_xml(export_msccl_xml(plan)),
                     _inputs(request),
                     request=request,
@@ -281,7 +281,7 @@ class StockCollectiveExactTests(unittest.TestCase):
             topology, request, routing="exact", max_rounds=3, timeout_ms=2000
         )
         self.assertEqual(validate(plan).capacity_group_peaks, (("root-port", 1),))
-        replay = simulate_runtime_program(
+        replay = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(plan)),
             _inputs(request),
             request=request,

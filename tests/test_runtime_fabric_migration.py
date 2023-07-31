@@ -21,7 +21,7 @@ from msccl import (
     read_msccl_xml,
     relabel_msccl_xml,
 )
-from msccl.runtime_reader import simulate_runtime_program
+from msccl.runtime_reader import replay_runtime_program
 
 
 class RuntimeFabricMigrationTests(unittest.TestCase):
@@ -79,7 +79,7 @@ class RuntimeFabricMigrationTests(unittest.TestCase):
             request=original.request,
             replacements=((RETIRED, SPARE),),
         )
-        result = simulate_runtime_program(
+        result = replay_runtime_program(
             read_msccl_xml(moved.xml), ((19, -31), (), (), ()), request=moved.request
         )
         self.assertEqual(result.values, ((19, -31),) * 4)

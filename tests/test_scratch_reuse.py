@@ -20,8 +20,8 @@ from msccl import (
     export_msccl_xml,
     read_msccl_xml,
     read_program,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate_runtime_program,
     verify_runtime_replay,
 )
@@ -117,9 +117,9 @@ class ScratchReuseTests(unittest.TestCase):
         )
 
         inputs = [[rank * 41 + index for index in range(12)] for rank in range(4)]
-        result = simulate_runtime_program(reuse, inputs)
+        result = replay_runtime_program(reuse, inputs)
         self.assertEqual(result.values, simulate(plan, inputs))
-        self.assertEqual(result, simulate_runtime_program(base, inputs))
+        self.assertEqual(result, replay_runtime_program(base, inputs))
         query = CatalogQuery("reduce-scatter", 4, 6, 4)
         message = [[rank * 83 + index for index in range(24)] for rank in range(4)]
         self.assertEqual(
@@ -160,7 +160,7 @@ class ScratchReuseTests(unittest.TestCase):
         self.assertEqual(original.stats.scratch_chunks, (2, 0))
         self.assertEqual(optimized.stats.scratch_chunks, (1, 0))
         self.assertEqual(
-            simulate_runtime_program(
+            replay_runtime_program(
                 optimized, [[3, 5, 7, 11], []], request=request
             ).values,
             ((15, 21, 7, 11), ()),
@@ -191,7 +191,7 @@ class ScratchReuseTests(unittest.TestCase):
         parsed = read_msccl_xml(optimized)
         self.assertEqual(parsed.stats.scratch_chunks, (0, 2, 0))
         self.assertEqual(
-            simulate_runtime_program(parsed, [[13], [], [21]], request=request).values,
+            replay_runtime_program(parsed, [[13], [], [21]], request=request).values,
             ((21,), (), (13,)),
         )
 

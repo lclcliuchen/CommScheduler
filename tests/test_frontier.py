@@ -13,8 +13,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.exact import _Encoding, _ExactUnproved
@@ -167,7 +167,7 @@ class FrontierProofTests(unittest.TestCase):
             self.assertEqual(simulate(point.plan, inputs), ((), (), (), (29,), (29,)))
             xml = read_msccl_xml(export_msccl_xml(point.plan))
             self.assertEqual(
-                simulate_runtime_program(xml, inputs, request=request).origins,
+                replay_runtime_program(xml, inputs, request=request).origins,
                 ((), (), (), ((Slot(0, 0),),), ((Slot(0, 0),),)),
             )
         self.assertEqual(

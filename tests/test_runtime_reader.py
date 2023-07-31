@@ -88,9 +88,8 @@ def _step(
 
 
 class RuntimeReaderTests(unittest.TestCase):
-    def test_runtime_replay_names_share_the_checked_execution_entry_point(self):
+    def test_public_xml_replay_uses_the_checked_execution_entry_point(self):
         self.assertIs(msccl.replay_runtime_program, replay_runtime_program)
-        self.assertIs(msccl.simulate_runtime_program, replay_runtime_program)
 
     def test_empty_local_threadblocks_keep_native_ids_and_have_no_replay_steps(self):
         root = _simple("custom", 1, [(1, 1, 0), (0, 1, 0)])

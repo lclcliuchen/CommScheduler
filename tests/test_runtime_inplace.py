@@ -23,8 +23,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate_runtime_message,
-    simulate_runtime_program,
     validate_runtime_program,
 )
 from msccl.io import plan_document
@@ -124,9 +124,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     ),
                     ordinary,
                 )
-                checked = simulate_runtime_program(
-                    read_msccl_xml(ordinary), [[11], [13]]
-                )
+                checked = replay_runtime_program(read_msccl_xml(ordinary), [[11], [13]])
                 self.assertEqual(checked.values, ((24,), (24,)))
 
     def test_simple_allreduce_waits_for_rank_local_access_before_alias_writes(self):
@@ -490,8 +488,8 @@ class RuntimeInplaceTests(unittest.TestCase):
         self.assertEqual(compact.stats.instructions, (4,) * 4)
         self.assertEqual(compact.stats.scratch_chunks, (0,) * 4)
         inputs = [[3], [5], [7], [11]]
-        result = simulate_runtime_program(compact, inputs)
-        self.assertEqual(result, simulate_runtime_program(ordinary, inputs))
+        result = replay_runtime_program(compact, inputs)
+        self.assertEqual(result, replay_runtime_program(ordinary, inputs))
         self.assertEqual(result.values, ((3, 5, 7, 11),) * 4)
 
     def test_simple_allgather_leaves_each_local_shard_in_aliased_output(self):
@@ -552,12 +550,12 @@ class RuntimeInplaceTests(unittest.TestCase):
         self.assertEqual(
             sum(int(step.get("depid")) >= 0 for step in local.findall("step")), 2
         )
-        result = simulate_runtime_program(read_msccl_xml(document), [[13], [19]])
+        result = replay_runtime_program(read_msccl_xml(document), [[13], [19]])
         self.assertEqual(result.values, ((13, 19), (13, 19)))
         self.assertEqual(result.origins, (((Slot(0, 0),), (Slot(1, 0),)),) * 2)
         compact_requested = export_msccl_xml(plan, inplace=True, compact=True)
         self.assertEqual(
-            simulate_runtime_program(read_msccl_xml(compact_requested), [[13], [19]]),
+            replay_runtime_program(read_msccl_xml(compact_requested), [[13], [19]]),
             result,
         )
 
@@ -622,7 +620,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                 inputs = [[11], [17]]
                 unsafe = read_msccl_xml(_causal_alias(protocol, ordered=False))
                 self.assertEqual(
-                    simulate_runtime_program(
+                    replay_runtime_program(
                         replace(unsafe, _alias_dependencies=None), inputs
                     ).values,
                     ((28,), (28,)),
@@ -640,7 +638,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                         unsafe, CatalogQuery("allreduce", 2, 1, 8, inplace=True), inputs
                     )
                 good = read_msccl_xml(_causal_alias(protocol, ordered=True))
-                result = simulate_runtime_program(good, inputs)
+                result = replay_runtime_program(good, inputs)
                 self.assertEqual(result.values, ((28,), (28,)))
                 self.assertEqual(result.origins, (((Slot(0, 0), Slot(1, 0)),),) * 2)
 

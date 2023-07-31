@@ -53,7 +53,7 @@ class CLITests(unittest.TestCase):
             )
         self.assertEqual(json.loads(actual), expected)
 
-    def test_standalone_replay_commands_keep_legacy_invocations(self):
+    def test_standalone_replay_commands_report_values_and_contributors(self):
         inputs = "[[2], [3]]"
         topology = self.assert_success(command("topology", "line", "--ranks", 2))
         schedule = self.assert_success(
@@ -85,13 +85,20 @@ class CLITests(unittest.TestCase):
             )
             for method, arguments in cases:
                 with self.subTest(method=method):
-                    replay = self.assert_success(
-                        command(f"replay-{method}", *arguments, stdin=inputs)
+                    replay = json.loads(
+                        self.assert_success(
+                            command(f"replay-{method}", *arguments, stdin=inputs)
+                        )
                     )
-                    before = self.assert_success(
-                        command(f"simulate-{method}", *arguments, stdin=inputs)
-                    )
-                    self.assertEqual(json.loads(replay), json.loads(before))
+                    sources = [{"rank": rank, "index": 0} for rank in (0, 1)]
+                    if method == "padded":
+                        self.assertEqual(replay["values"], [[], [2, 3]])
+                        self.assertEqual(
+                            replay["origins"], [[], [[sources[0]], [sources[1]]]]
+                        )
+                    else:
+                        self.assertEqual(replay["values"], [[5], [5]])
+                        self.assertEqual(replay["origins"], [[sources], [sources]])
 
     def test_cli_explains_loop_alignment_and_catalog_misses(self):
         arguments = (
@@ -275,7 +282,7 @@ class CLITests(unittest.TestCase):
             inputs.write_text(json.dumps([list(range(1, 7)), list(range(10, 70, 10))]))
             result = json.loads(
                 self.assert_success(
-                    command("simulate-xml", "-", "--inputs", inputs, stdin=program)
+                    command("replay-xml", "-", "--inputs", inputs, stdin=program)
                 )
             )
             self.assertEqual(result["values"], [list(range(11, 77, 11))] * 2)
@@ -286,7 +293,7 @@ class CLITests(unittest.TestCase):
                     {"rank": 1, "index": 5},
                 ],
             )
-            rejected = command("simulate-xml", "-", "--inputs", "-", stdin=program)
+            rejected = command("replay-xml", "-", "--inputs", "-", stdin=program)
             self.assertIn("only one input document", rejected.stderr)
             self.assertNotEqual(rejected.returncode, 0)
 

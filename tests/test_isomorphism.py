@@ -17,8 +17,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate,
-    simulate_runtime_program,
     validate,
 )
 from msccl.io import read_topology
@@ -225,7 +225,7 @@ class IsomorphismTests(unittest.TestCase):
                 if kind == "broadcast":
                     self.assertEqual(relocated.request.root, mapping[request.root])
                 if kind == "alltoall":
-                    result = simulate_runtime_program(
+                    result = replay_runtime_program(
                         read_msccl_xml(export_msccl_xml(relocated)), moved_inputs
                     )
                     self.assertEqual(result.values, expected)

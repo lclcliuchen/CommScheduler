@@ -21,8 +21,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_program,
     simulate_runtime_message,
-    simulate_runtime_program,
     validate_runtime_program,
 )
 from msccl.io import plan_document
@@ -116,7 +116,7 @@ class RuntimeProtocolTests(unittest.TestCase):
                 xml = _send_first_exchange(protocol, 8)
                 program = read_msccl_xml(xml)
                 inputs = [list(range(16)), list(range(100, 116))]
-                result = simulate_runtime_program(program, inputs)
+                result = replay_runtime_program(program, inputs)
                 expected = (
                     tuple(inputs[0][:8] + inputs[1][:8]),
                     tuple(inputs[0][8:] + inputs[1][8:]),
