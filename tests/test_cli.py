@@ -124,7 +124,7 @@ class CLITests(unittest.TestCase):
 
     def test_cli_replays_message_catalog_and_xml_with_scalar_origins(self):
         arguments = (
-            "simulate-message",
+            "replay-message",
             "allreduce",
             "--ranks",
             2,

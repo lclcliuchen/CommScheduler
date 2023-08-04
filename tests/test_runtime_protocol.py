@@ -21,8 +21,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_message,
     replay_runtime_program,
-    simulate_runtime_message,
     validate_runtime_program,
 )
 from msccl.io import plan_document
@@ -96,13 +96,13 @@ class RuntimeProtocolTests(unittest.TestCase):
                 )
                 self.assertEqual(low.stats.traffic, plain.stats.traffic)
                 query = CatalogQuery("allreduce", 3, 15, 4, protocol=protocol)
-                result = simulate_runtime_message(low, query, inputs)
+                result = replay_runtime_message(low, query, inputs)
                 self.assertEqual(
                     (result.elements_per_chunk, result.values, result.origins),
                     (5, expected, origins),
                 )
                 self.assertEqual(result.grid_iterations, 1)
-                simple = simulate_runtime_message(
+                simple = replay_runtime_message(
                     plain, CatalogQuery("allreduce", 3, 15, 4), inputs
                 )
                 self.assertIsNone(simple.grid_iterations)
@@ -152,10 +152,10 @@ class RuntimeProtocolTests(unittest.TestCase):
                     _entry(baseline, "bad-window", min_bytes=size - 1, max_bytes=size)
                 query = CatalogQuery("allreduce", 3, size // 8, 8, protocol=protocol)
                 with self.assertRaisesRegex(ValueError, "exceeds the budget"):
-                    simulate_runtime_message(program, query, [], max_work_items=1)
+                    replay_runtime_message(program, query, [], max_work_items=1)
                 beyond = CatalogQuery("allreduce", 3, size // 8 + 3, 8)
                 with self.assertRaisesRegex(ValueError, "grid iteration limit"):
-                    simulate_runtime_message(program, beyond, [])
+                    replay_runtime_message(program, beyond, [])
 
                 plain = export_msccl_xml(plan, max_bytes=size + 100)
                 simple = _entry(plain, "simple", min_bytes=size + 1)
@@ -202,7 +202,7 @@ class RuntimeProtocolTests(unittest.TestCase):
                 with patch(
                     "msccl.message._execute_chunks", wraps=_execute_chunks
                 ) as replay:
-                    result = simulate_runtime_message(catalog, query, values)
+                    result = replay_runtime_message(catalog, query, values)
                 self.assertEqual(result.grid_iterations, len(slices))
                 self.assertEqual(result.catalog_id, "multi")
                 self.assertEqual(
@@ -232,7 +232,7 @@ class RuntimeProtocolTests(unittest.TestCase):
         past = CatalogQuery("alltoall", 2, step + 1, 8)
         self.assertIsNone(RuntimeCatalog((old_window,)).select(past))
         with self.assertRaisesRegex(ValueError, "outside the runtime XML byte window"):
-            simulate_runtime_message(old_window.program, past, [])
+            replay_runtime_message(old_window.program, past, [])
 
     def test_low_latency_certificate_rejects_aliases_batch_and_stale_dependencies(self):
         xml = export_msccl_xml(_program(), protocol="LL")
@@ -391,7 +391,7 @@ class RuntimeProtocolTests(unittest.TestCase):
                 sys.executable,
                 "-m",
                 "msccl",
-                "simulate-message",
+                "replay-message",
                 "allreduce",
                 "--xml",
                 str(fixture),

@@ -60,7 +60,6 @@ def _reference_origins(kind, ranks, count):
 class MessageReplayTests(unittest.TestCase):
     def test_aligned_message_replay_uses_the_public_execution_entry_point(self):
         self.assertIs(msccl.replay_runtime_message, replay_runtime_message)
-        self.assertIs(msccl.simulate_runtime_message, replay_runtime_message)
 
     def test_four_rank_message_values_and_origins_for_all_supported_stock_collectives(
         self,

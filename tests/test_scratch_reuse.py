@@ -27,7 +27,7 @@ from msccl import (
 )
 from msccl.catalog import CatalogQuery
 from msccl.io import read_topology
-from msccl.message import simulate_runtime_message
+from msccl.message import replay_runtime_message
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -123,8 +123,8 @@ class ScratchReuseTests(unittest.TestCase):
         query = CatalogQuery("reduce-scatter", 4, 6, 4)
         message = [[rank * 83 + index for index in range(24)] for rank in range(4)]
         self.assertEqual(
-            simulate_runtime_message(reuse, query, message),
-            simulate_runtime_message(base, query, message),
+            replay_runtime_message(reuse, query, message),
+            replay_runtime_message(base, query, message),
         )
         self.assertEqual(
             optimized, export_msccl_xml(plan, channels=2, reuse_scratch=True)
@@ -168,8 +168,8 @@ class ScratchReuseTests(unittest.TestCase):
         query = CatalogQuery("custom", 2, 8, 4, request=request)
         operands = [[3, 30, 5, 50, 7, 70, 11, 110], []]
         self.assertEqual(
-            simulate_runtime_message(optimized, query, operands),
-            simulate_runtime_message(original, query, operands),
+            replay_runtime_message(optimized, query, operands),
+            replay_runtime_message(original, query, operands),
         )
 
     def test_abstract_round_order_does_not_establish_scratch_hazards_across_blocks(

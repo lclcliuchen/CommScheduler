@@ -192,6 +192,3 @@ def replay_runtime_message(
         if stats.protocol is RuntimeProtocol.SIMPLE
         else _primitive_chunk_limit(stats.protocol, chunk_bytes),
     )
-
-
-simulate_runtime_message = replay_runtime_message

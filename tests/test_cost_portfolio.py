@@ -26,8 +26,8 @@ from msccl import (
     load_runtime_catalog,
     read_cost_portfolio,
     read_performance_profile,
+    replay_runtime_message,
     select_portfolio_plan,
-    simulate_runtime_message,
     synthesize_cost_portfolio,
     synthesize_plan_by_cost,
     verify_cost_portfolio,
@@ -135,7 +135,7 @@ class PortfolioContracts(unittest.TestCase):
             with self.subTest(dtype=dtype):
                 query = CatalogQuery("allgather", 2, 4, 2, dtype=dtype)
                 self.assertEqual(catalog.select(query).id, "message-16")
-                result = simulate_runtime_message(
+                result = replay_runtime_message(
                     catalog, query, ((1, 3, 5, 7), (11, 13, 17, 19))
                 )
                 self.assertEqual(
@@ -578,7 +578,7 @@ class PortfolioSynthesis(unittest.TestCase):
                     (f"message-{size}", size, size + 1),
                 )
                 inputs = (tuple(range(count)), tuple(range(100, 100 + count)))
-                result = simulate_runtime_message(catalog, query, inputs)
+                result = replay_runtime_message(catalog, query, inputs)
                 self.assertEqual(result.values, (inputs[0] + inputs[1],) * 2)
                 self.assertEqual(
                     result.origins,

@@ -23,7 +23,7 @@ from msccl import (
     fused_reduction_document,
     load_runtime_catalog,
     read_msccl_xml,
-    simulate_runtime_message,
+    replay_runtime_message,
     synthesize_cost_portfolio,
 )
 from msccl.io import plan_document
@@ -216,8 +216,6 @@ class PortfolioScratchByteBudgetTests(unittest.TestCase):
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             catalog = load_runtime_catalog(output / "catalog.json")
             query = CatalogQuery("allreduce", 2, 8, 4, dtype="int32")
-            replay = simulate_runtime_message(
-                catalog, query, (tuple(range(8)), (1,) * 8)
-            )
+            replay = replay_runtime_message(catalog, query, (tuple(range(8)), (1,) * 8))
             self.assertEqual(replay.values, (tuple(range(1, 9)),) * 2)
             self.assertEqual(catalog.select(query).id, "message-32")

@@ -15,7 +15,7 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     load_runtime_catalog,
-    simulate_runtime_message,
+    replay_runtime_message,
 )
 from msccl.catalog import CATALOG_FORMAT
 from msccl.catalog_compaction import write_compact_catalog
@@ -69,8 +69,8 @@ class CatalogCompactionReplayTests(unittest.TestCase):
             for count in range(2, 113 // width + 1, 2):
                 call = CatalogQuery("allreduce", 2, count, width, dtype=dtype)
                 values = ((1 + 2.0**-8,) * count, (0.0,) * count)
-                result = simulate_runtime_message(after, call, values)
-                self.assertEqual(result, simulate_runtime_message(before, call, values))
+                result = replay_runtime_message(after, call, values)
+                self.assertEqual(result, replay_runtime_message(before, call, values))
                 self.assertEqual(result.catalog_id, dtype)
                 self.assertEqual(
                     result.values[0][0], 1 if dtype == "bfloat16" else 1 + 2.0**-8
@@ -82,8 +82,8 @@ class CatalogCompactionReplayTests(unittest.TestCase):
         before, after = self.pair()
         query = CatalogQuery("custom", 2, 4, 4, request=swap)
         values = ((1, 2, 3, 4), (6, 7, 8, 9))
-        output = simulate_runtime_message(after, query, values)
-        self.assertEqual(output, simulate_runtime_message(before, query, values))
+        output = replay_runtime_message(after, query, values)
+        self.assertEqual(output, replay_runtime_message(before, query, values))
         self.assertEqual(output.values, tuple(reversed(values)))
 
     def test_rank_limit_for_mixed_sizes_fails_before_writing(self):

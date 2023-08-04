@@ -30,8 +30,8 @@ from msccl import (
     fused_reduction_document,
     read_fused_reduction,
     read_msccl_xml,
+    replay_runtime_message,
     simulate,
-    simulate_runtime_message,
     validate_fused_reduction,
 )
 
@@ -146,7 +146,7 @@ class HostedFusedTraceTests(unittest.TestCase):
         self.assertEqual(len(root.findall(".//step[@type='r']")), 2)
         values = ((2, 7), (3, 11), (5, 13), (7, 17))
         program = read_msccl_xml(xml)
-        replay = simulate_runtime_message(
+        replay = replay_runtime_message(
             program, CatalogQuery("allreduce", 4, 2, 4), values
         )
         self.assertEqual(replay.values, ((17, 48),) * 4)

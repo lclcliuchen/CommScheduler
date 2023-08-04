@@ -15,7 +15,7 @@ from msccl import (
     export_msccl_xml,
     inspect_custom_launch,
     read_msccl_xml,
-    simulate_runtime_message,
+    replay_runtime_message,
     verify_runtime_replay,
 )
 
@@ -193,7 +193,7 @@ class CompactProtocolTests(unittest.TestCase):
                 self.assertIsNotNone(root.find(".//step[@type='rcs']"))
                 program = read_msccl_xml(xml)
                 query = CatalogQuery("allgather", 3, 2, 4, dtype="int32")
-                checked = simulate_runtime_message(program, query, inputs)
+                checked = replay_runtime_message(program, query, inputs)
                 self.assertEqual(
                     checked.values, (tuple(item for row in inputs for item in row),) * 3
                 )

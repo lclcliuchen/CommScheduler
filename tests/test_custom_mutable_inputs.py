@@ -15,8 +15,8 @@ from msccl import (
     compile_plan,
     inspect_custom_launch,
     read_msccl_xml,
+    replay_runtime_message,
     replay_runtime_program,
-    simulate_runtime_message,
     validate_runtime_program,
 )
 from msccl.io import custom_collective_document, plan_document
@@ -98,11 +98,11 @@ class CustomMutableInputTests(unittest.TestCase):
         left, middle, right = ((19, 17, 37, 33), (41, 43, 11, 13), (27, 29, 20, 22))
         without = CatalogQuery("custom", 3, 4, 4, request=contract, dtype="int32")
         with self.assertRaisesRegex(ValueError, "writes to its separate input buffer"):
-            simulate_runtime_message(program, without, (left, middle, right))
+            replay_runtime_message(program, without, (left, middle, right))
         permit = CatalogQuery(
             "custom", 3, 4, 4, request=contract, dtype="int32", allow_input_writes=True
         )
-        result = simulate_runtime_message(program, permit, (left, middle, right))
+        result = replay_runtime_message(program, permit, (left, middle, right))
         self.assertEqual(result.values, ((), (), (50, 52, 27, 29)))
         self.assertEqual(result.origins[2][1], (Slot(0, 1), Slot(1, 3), Slot(2, 3)))
 

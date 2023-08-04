@@ -23,8 +23,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_message,
     replay_runtime_program,
-    simulate_runtime_message,
     validate_runtime_program,
 )
 from msccl.io import plan_document
@@ -61,7 +61,7 @@ class RuntimeInplaceTests(unittest.TestCase):
             "allreduce", 2, count, 8, protocol="LL", inplace=True, dtype="int64"
         )
         inputs = (tuple(range(count)), tuple(100_000 + index for index in range(count)))
-        result = simulate_runtime_message(runtime, query, inputs)
+        result = replay_runtime_message(runtime, query, inputs)
         self.assertEqual(result.grid_iterations, 2)
         self.assertEqual(
             result.values, (tuple(100_000 + 2 * index for index in range(count)),) * 2
@@ -96,7 +96,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                 query = CatalogQuery(
                     "allreduce", 4, 8, 4, inplace=True, protocol=protocol, dtype="int32"
                 )
-                checked = simulate_runtime_message(runtime, query, data)
+                checked = replay_runtime_message(runtime, query, data)
                 self.assertEqual(checked.values, values)
                 self.assertEqual(checked.origins, origins)
 
@@ -155,7 +155,7 @@ class RuntimeInplaceTests(unittest.TestCase):
             )
         query = CatalogQuery("allreduce", 3, 4, 4, inplace=True, dtype="int32")
         program = read_msccl_xml(document)
-        outputs = simulate_runtime_message(
+        outputs = replay_runtime_message(
             program,
             query,
             [[300 * rank + index for index in range(4)] for rank in range(3)],
@@ -190,7 +190,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     "allgather", 4, 2, 4, inplace=True, protocol=protocol
                 )
                 rows = tuple((2 * rank, 2 * rank + 1) for rank in range(4))
-                result = simulate_runtime_message(program, query, rows, dtype="int32")
+                result = replay_runtime_message(program, query, rows, dtype="int32")
                 self.assertEqual(result.values, (tuple(range(8)),) * 4)
                 self.assertEqual(
                     result.origins,
@@ -240,7 +240,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     )
                     for rank in range(3)
                 )
-                result = simulate_runtime_message(program, query, rows, dtype="int32")
+                result = replay_runtime_message(program, query, rows, dtype="int32")
                 self.assertEqual(result.origins, origins)
                 self.assertEqual(
                     result.values,
@@ -270,7 +270,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                 )
                 rows = (tuple(range(count)), tuple(range(-count, 0)))
                 runtime = read_msccl_xml(document)
-                checked = simulate_runtime_message(
+                checked = replay_runtime_message(
                     runtime,
                     CatalogQuery(
                         "allgather", 2, count, 4, inplace=True, protocol=protocol
@@ -309,7 +309,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     channels=2,
                     reuse_scratch=True,
                 )
-                checked = simulate_runtime_message(
+                checked = replay_runtime_message(
                     read_msccl_xml(document),
                     CatalogQuery(
                         "reduce_scatter", 3, 4, 4, inplace=True, protocol=protocol
@@ -364,7 +364,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         supplied = [[1e8] * 6, [-1e8] * 6, [1.0] * 6]
         query = CatalogQuery("reduce_scatter", 3, 2, 4, inplace=True, dtype="float32")
         compact_result, ordinary_result = [
-            simulate_runtime_message(program, query, supplied) for program in programs
+            replay_runtime_message(program, query, supplied) for program in programs
         ]
         self.assertEqual(compact_result.values, ordinary_result.values)
         self.assertEqual(compact_result.origins, ordinary_result.origins)
@@ -385,7 +385,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         reversed_peers = read_msccl_xml(
             export_msccl_xml(reordered, inplace=True, compact=True, max_scratch_slots=0)
         )
-        replay = simulate_runtime_message(reversed_peers, query, supplied)
+        replay = replay_runtime_message(reversed_peers, query, supplied)
         self.assertEqual(replay.values, ((1.0, 1.0), (1.0, 1.0), (0.0, 0.0)))
         self.assertEqual(replay.origins, compact_result.origins)
 
@@ -460,7 +460,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         runtime = read_msccl_xml(document)
         self.assertEqual(runtime.stats.input_chunks, (6, 6, 6))
         self.assertEqual(runtime.stats.output_chunks, (2, 2, 2))
-        result = simulate_runtime_message(runtime, query, senders, dtype="int32")
+        result = replay_runtime_message(runtime, query, senders, dtype="int32")
         self.assertEqual(
             result.values,
             tuple(
@@ -510,7 +510,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     local.isdisjoint(range(start, start + int(receive.get("cnt"))))
                 )
         inputs = [[100 * rank + index for index in range(4)] for rank in range(3)]
-        result = simulate_runtime_message(
+        result = replay_runtime_message(
             read_msccl_xml(document),
             CatalogQuery("allgather", 3, 4, 4, inplace=True),
             inputs,
@@ -596,9 +596,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     "allreduce", 3, 9, 4, protocol=protocol, inplace=True
                 )
                 original_inputs = [row.copy() for row in inputs]
-                result = simulate_runtime_message(
-                    read_msccl_xml(document), query, inputs
-                )
+                result = replay_runtime_message(read_msccl_xml(document), query, inputs)
                 self.assertEqual(
                     result.values, (tuple(240 + 3 * index for index in range(9)),) * 3
                 )
@@ -634,7 +632,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     ValueError,
                     "writes a buffer chunk without ordering its prior accesses",
                 ):
-                    simulate_runtime_message(
+                    replay_runtime_message(
                         unsafe, CatalogQuery("allreduce", 2, 1, 8, inplace=True), inputs
                     )
                 good = read_msccl_xml(_causal_alias(protocol, ordered=True))
@@ -656,9 +654,9 @@ class RuntimeInplaceTests(unittest.TestCase):
         self.assertIs(catalog.select(alias), good)
         self.assertIs(catalog.select(separate), other)
         with self.assertRaisesRegex(ValueError, "layout does not match"):
-            simulate_runtime_message(good.program, separate, inputs)
-        first = simulate_runtime_message(catalog, alias, inputs)
-        second = simulate_runtime_message(catalog, separate, inputs)
+            replay_runtime_message(good.program, separate, inputs)
+        first = replay_runtime_message(catalog, alias, inputs)
+        second = replay_runtime_message(catalog, separate, inputs)
         self.assertEqual(first.grid_iterations, 3)
         self.assertEqual((first.values, first.origins), (second.values, second.origins))
         self.assertEqual(
@@ -723,7 +721,7 @@ class RuntimeInplaceTests(unittest.TestCase):
             replay = subprocess.check_output(
                 [
                     *environment,
-                    "simulate-message",
+                    "replay-message",
                     "allreduce",
                     "--xml",
                     str(fixture),

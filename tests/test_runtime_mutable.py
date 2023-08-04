@@ -19,8 +19,8 @@ from msccl import (
     export_msccl_xml,
     load_runtime_catalog,
     read_msccl_xml,
+    replay_runtime_message,
     replay_runtime_program,
-    simulate_runtime_message,
     validate_runtime_program,
 )
 
@@ -66,7 +66,7 @@ class RuntimeMutableTests(unittest.TestCase):
                 stats = validate_runtime_program(program)
                 self.assertTrue(stats.mutates_inputs)
                 self.assertFalse(stats.inplace)
-                replica = simulate_runtime_message(
+                replica = replay_runtime_message(
                     program,
                     CatalogQuery(
                         "reduce-scatter",
@@ -179,9 +179,9 @@ class RuntimeMutableTests(unittest.TestCase):
             catalog.inspect(denied)[0].reasons,
         )
         with self.assertRaisesRegex(ValueError, "writes to its separate input buffer"):
-            simulate_runtime_message(legacy.program, denied, [[1, 2, 3]] * 3)
+            replay_runtime_message(legacy.program, denied, [[1, 2, 3]] * 3)
         self.assertEqual(
-            simulate_runtime_message(catalog, allowed, [[1, 2, 3]] * 3).values,
+            replay_runtime_message(catalog, allowed, [[1, 2, 3]] * 3).values,
             ((3,), (6,), (9,)),
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -231,7 +231,7 @@ class RuntimeMutableTests(unittest.TestCase):
             result = subprocess.check_output(
                 [
                     *cli,
-                    "simulate-message",
+                    "replay-message",
                     "reduce-scatter",
                     "--xml",
                     str(path),

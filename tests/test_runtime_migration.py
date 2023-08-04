@@ -19,7 +19,7 @@ from msccl import (
     relabel_msccl_xml,
     relabel_topology,
     replay_plan,
-    simulate_runtime_message,
+    replay_runtime_message,
     transplant_plan,
     validate_runtime_program,
     verify_runtime_replay,
@@ -160,7 +160,7 @@ class RuntimeMigrationTests(unittest.TestCase):
             dtype="int32",
             allow_input_writes=True,
         )
-        replay = simulate_runtime_message(
+        replay = replay_runtime_message(
             program, query, moved.pack_inputs(inputs, elements_per_chunk=2)
         )
         restored = moved.restore_replay(replay)
@@ -175,7 +175,7 @@ class RuntimeMigrationTests(unittest.TestCase):
         moved = relabel_msccl_xml(original, (1, 0))
         inputs = ((11,), (47,))
         query = CatalogQuery("allgather", 2, 1, 4, dtype="int32")
-        replay = simulate_runtime_message(
+        replay = replay_runtime_message(
             read_msccl_xml(moved.xml), query, moved.pack_inputs(inputs)
         )
         for invalid, diagnostic in (

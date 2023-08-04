@@ -2520,7 +2520,6 @@ def _parser():
 
     message = subcommands.add_parser(
         "replay-message",
-        aliases=("simulate-message",),
         help="replay aligned per-rank scalar buffers in an MSCCL program",
     )
     _runtime_query_arguments(message)

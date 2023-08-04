@@ -26,8 +26,8 @@ from msccl import (
     read_msccl_xml,
     read_workload_jobs,
     read_workload_schedule,
+    replay_runtime_message,
     simulate,
-    simulate_runtime_message,
     validate_workload,
     workload_schedule_document,
 )
@@ -176,7 +176,7 @@ class PlacedWorkloadTests(unittest.TestCase):
         original = ((2, 3, 10), (5, 7, 20))
         self.assertEqual(simulate(plan, original), ((7, 10, 20), (10, 10, 20)))
         xml = read_msccl_xml(export_msccl_xml(plan))
-        result = simulate_runtime_message(
+        result = replay_runtime_message(
             xml, CatalogQuery("custom", 2, 3, 4, request=plan.request), original
         )
         self.assertEqual(result.values, ((7, 10, 20), (10, 10, 20)))

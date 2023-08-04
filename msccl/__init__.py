@@ -116,11 +116,7 @@ from .isomorphism import (
     relabel_topology,
     transplant_plan,
 )
-from .message import (
-    RuntimeMessageResult,
-    replay_runtime_message,
-    simulate_runtime_message,
-)
+from .message import RuntimeMessageResult, replay_runtime_message
 from .model import (
     CapacityGroup,
     Collective,
@@ -406,7 +402,6 @@ __all__ = (
     "select_topology_ranks",
     "simulate",
     "simulate_padded_message",
-    "simulate_runtime_message",
     "stock_request",
     "synthesize_cost_portfolio",
     "synthesize_pipeline",

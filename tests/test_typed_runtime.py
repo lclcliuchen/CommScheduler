@@ -15,7 +15,7 @@ from msccl import (
     export_msccl_xml,
     pad_custom_plan,
     read_msccl_xml,
-    simulate_runtime_message,
+    replay_runtime_message,
     stock_request,
     verify_runtime_replay,
 )
@@ -112,8 +112,8 @@ class TypedRuntimeTests(unittest.TestCase):
         program = runtime_program("allreduce", protocol="LL128")
         inputs = ((2**24, 2**24 + 2), (1, 1))
         query = CatalogQuery("allreduce", 2, 2, 4)
-        rounded = simulate_runtime_message(program, query, inputs, dtype=DType.FLOAT32)
-        plain = simulate_runtime_message(program, query, inputs)
+        rounded = replay_runtime_message(program, query, inputs, dtype=DType.FLOAT32)
+        plain = replay_runtime_message(program, query, inputs)
         self.assertEqual(rounded.values, ((16777216.0, 16777220.0),) * 2)
         self.assertEqual(plain.values, ((16777217, 16777219),) * 2)
         self.assertEqual(rounded.origins, plain.origins)
@@ -122,7 +122,7 @@ class TypedRuntimeTests(unittest.TestCase):
     def test_simple_runtime_accumulates_in_the_requested_integer_width(self):
         program = runtime_program("allreduce")
         query = CatalogQuery("allreduce", 2, 2, 1)
-        result = simulate_runtime_message(
+        result = replay_runtime_message(
             program, query, ((255, 254), (2, 1)), dtype="uint8"
         )
         self.assertEqual(result.values, ((1, 255),) * 2)
@@ -130,14 +130,14 @@ class TypedRuntimeTests(unittest.TestCase):
             result.origins[0], ((Slot(0, 0), Slot(1, 0)), (Slot(0, 1), Slot(1, 1)))
         )
         with self.assertRaisesRegex(ValueError, "float16 replay requires 2 bytes"):
-            simulate_runtime_message(
+            replay_runtime_message(
                 program, query, ((255, 254), (2, 1)), dtype="float16"
             )
 
     def test_bfloat16_input_rounding_is_visible_on_pure_copies(self):
         program = runtime_program("allgather")
         query = CatalogQuery("allgather", 2, 1, 2)
-        result = simulate_runtime_message(
+        result = replay_runtime_message(
             program, query, ((1 + 2.0**-8,), (1 + 3 * 2.0**-8,)), dtype="bfloat16"
         )
         self.assertEqual(result.values, ((1.0, 1.0 + 2.0**-6),) * 2)

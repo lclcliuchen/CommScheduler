@@ -25,8 +25,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_runtime_message,
     simulate,
-    simulate_runtime_message,
     validate,
     validate_hierarchical_reduction,
 )
@@ -265,7 +265,7 @@ class ExactHierarchyTests(unittest.TestCase):
                 query = CatalogQuery(
                     kind, 4, request.chunks * width, 4, topology=topology
                 )
-                replay = simulate_runtime_message(
+                replay = replay_runtime_message(
                     read_msccl_xml(export_msccl_xml(plan)), query, flat_inputs
                 )
                 for rank, output in enumerate(replay.values):

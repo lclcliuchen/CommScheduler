@@ -31,8 +31,8 @@ from msccl import (
     fused_reduction_document,
     read_fused_reduction,
     read_msccl_xml,
+    replay_runtime_message,
     simulate,
-    simulate_runtime_message,
     validate_fused_reduction,
 )
 from msccl.exact import _ExactUnproved
@@ -274,7 +274,7 @@ class FusedReductionTests(unittest.TestCase):
                 self.assertEqual(len(fused), len(xml.findall(".//step[@type='s']")))
                 self.assertEqual(xml.findall(".//step[@type='re']"), [])
                 query = CatalogQuery(kind, 4, chunks * width, 4, topology=topology)
-                result = simulate_runtime_message(read_msccl_xml(document), query, data)
+                result = replay_runtime_message(read_msccl_xml(document), query, data)
                 independent = replay_fused_xml(document, data, width)
                 for rank, row in enumerate(result.values):
                     offsets = (

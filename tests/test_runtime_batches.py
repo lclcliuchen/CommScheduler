@@ -23,7 +23,7 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
-    simulate_runtime_message,
+    replay_runtime_message,
     validate_runtime_program,
 )
 from msccl.io import plan_document
@@ -108,7 +108,7 @@ class RuntimeBatchTests(unittest.TestCase):
                     list(range(2 * lane)),
                     list(range(100_000, 100_000 + 2 * lane)),
                 ]
-                result = simulate_runtime_message(
+                result = replay_runtime_message(
                     catalog,
                     CatalogQuery("alltoall", 2, lane, 8, protocol=protocol),
                     inputs,
@@ -174,7 +174,7 @@ class RuntimeBatchTests(unittest.TestCase):
         width = 8199
         count = 3 * width
         inputs = [list(range(count)), list(range(100_000, 100_000 + count))]
-        replay = simulate_runtime_message(
+        replay = replay_runtime_message(
             program, CatalogQuery("allreduce", 2, count, 8, inplace=True), inputs
         )
         self.assertEqual((replay.grid_iterations, replay.primitive_chunk_limit), (3, 1))
@@ -223,7 +223,7 @@ class RuntimeBatchTests(unittest.TestCase):
             completed = subprocess.check_output(
                 [
                     *command,
-                    "simulate-message",
+                    "replay-message",
                     "allreduce",
                     "--xml",
                     str(path),
