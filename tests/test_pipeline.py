@@ -28,8 +28,8 @@ from msccl import (
     read_msccl_xml,
     read_pipeline,
     read_workload_schedule,
+    replay_padded_message,
     simulate,
-    simulate_padded_message,
     validate_pipeline,
     validate_workload,
 )
@@ -231,7 +231,7 @@ class ExactPipelineTests(unittest.TestCase):
         self.assertEqual(validate_workload(expanded).schedule.rounds, 8)
         padded = pad_custom_plan(expanded.plan)
         xml = read_msccl_xml(export_msccl_xml(padded.plan))
-        result = simulate_padded_message(
+        result = replay_padded_message(
             padded.layout, xml, ((2, 3, 5, 7, 11, 13), (), (), ()), elements_per_chunk=2
         )
         self.assertEqual(result.values, ((2, 3, 5, 7, 11, 13),) * 4)

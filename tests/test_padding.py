@@ -52,7 +52,6 @@ def _logical_values(request, inputs, width):
 class PaddingTests(unittest.TestCase):
     def test_padded_replay_uses_the_public_execution_entry_point(self):
         self.assertIs(msccl.replay_padded_message, replay_padded_message)
-        self.assertIs(msccl.simulate_padded_message, replay_padded_message)
 
     def test_gather_preserves_rounds_group_capacity_and_original_output_order(self):
         ranks, root = 3, 2
@@ -96,12 +95,12 @@ class PaddingTests(unittest.TestCase):
         packed = pack_padded_inputs(padded.layout, inputs, elements_per_chunk=2)
         self.assertEqual(packed, ((0,) * 6, (0,) * 6, inputs[2]))
         xml = read_msccl_xml(export_msccl_xml(padded.plan))
-        simulated = replay_padded_message(
+        replayed = replay_padded_message(
             padded.layout, xml, inputs, elements_per_chunk=2
         )
-        self.assertEqual(simulated.values, ((31, 32), (41, 42), (51, 52)))
-        self.assertEqual(simulated.origins, _expected_origins(request, 2))
-        self.assertEqual(simulated.message_bytes, 24)
+        self.assertEqual(replayed.values, ((31, 32), (41, 42), (51, 52)))
+        self.assertEqual(replayed.origins, _expected_origins(request, 2))
+        self.assertEqual(replayed.message_bytes, 24)
         self.assertEqual(
             padded.layout.padded_request.output_sources[2][1:],
             ((Slot(2, 1),), (Slot(2, 2),)),
@@ -109,10 +108,10 @@ class PaddingTests(unittest.TestCase):
         self.assertEqual(
             unpack_padded_outputs(
                 padded.layout,
-                tuple(row + (99,) * 4 for row in simulated.values),
+                tuple(row + (99,) * 4 for row in replayed.values),
                 elements_per_chunk=2,
             ),
-            simulated.values,
+            replayed.values,
         )
 
     def test_reorders_repeated_root_lanes_and_preserves_empty_rows(self):

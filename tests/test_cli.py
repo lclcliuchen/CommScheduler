@@ -693,7 +693,7 @@ class CLITests(unittest.TestCase):
             replay = json.loads(
                 self.assert_success(
                     command(
-                        "simulate-padded",
+                        "replay-padded",
                         artifact,
                         "--inputs",
                         "-",
@@ -707,9 +707,7 @@ class CLITests(unittest.TestCase):
             self.assertEqual(replay["origins"][1][3], [{"rank": 1, "index": 1}])
             padded["program"]["kind"] = "host"
             artifact.write_text(json.dumps(padded), encoding="utf-8")
-            wrong_kind = command(
-                "simulate-padded", artifact, "--inputs", "-", stdin="[]"
-            )
+            wrong_kind = command("replay-padded", artifact, "--inputs", "-", stdin="[]")
             self.assertEqual(wrong_kind.returncode, 2)
             self.assertIn("program kind does not match", wrong_kind.stderr)
 
@@ -824,7 +822,7 @@ class CLITests(unittest.TestCase):
             inputs.write_text("[[2, 11]]", encoding="utf-8")
             simulation = self.assert_success(
                 command(
-                    "simulate-padded",
+                    "replay-padded",
                     "-",
                     "--inputs",
                     inputs,
@@ -834,7 +832,7 @@ class CLITests(unittest.TestCase):
                 )
             )
         self.assertEqual(json.loads(simulation)["values"], [[2, 11]])
-        double_stdin = command("simulate-padded", "-", "--inputs", "-", stdin=exported)
+        double_stdin = command("replay-padded", "-", "--inputs", "-", stdin=exported)
         self.assertEqual(double_stdin.returncode, 2)
         self.assertIn("only one input document", double_stdin.stderr)
 

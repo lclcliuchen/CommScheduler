@@ -270,6 +270,3 @@ def replay_padded_message(
         values=_logical_outputs(layout, result.values, elements_per_chunk),
         origins=_logical_outputs(layout, result.origins, elements_per_chunk),
     )
-
-
-simulate_padded_message = replay_padded_message

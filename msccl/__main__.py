@@ -2555,7 +2555,6 @@ def _parser():
     _output_argument(padded)
     padded_replay = subcommands.add_parser(
         "replay-padded",
-        aliases=("simulate-padded",),
         help="replay a padded bundle with logical inputs",
     )
     padded_replay.add_argument("artifact")

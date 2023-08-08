@@ -137,7 +137,6 @@ from .padding import (
     padded_layout_document,
     read_padded_layout,
     replay_padded_message,
-    simulate_padded_message,
     unpack_padded_outputs,
 )
 from .performance import (
@@ -401,7 +400,6 @@ __all__ = (
     "select_portfolio_plan",
     "select_topology_ranks",
     "simulate",
-    "simulate_padded_message",
     "stock_request",
     "synthesize_cost_portfolio",
     "synthesize_pipeline",
