@@ -49,9 +49,9 @@ class CLITests(unittest.TestCase):
             path = Path(temporary) / "inputs.json"
             path.write_text(json.dumps(original), encoding="utf-8")
             actual = self.assert_success(
-                command("simulate", "-", "--inputs", path, stdin=result)
+                command("replay", "-", "--inputs", path, stdin=result)
             )
-        self.assertEqual(json.loads(actual), expected)
+        self.assertEqual(json.loads(actual)["values"], expected)
 
     def test_standalone_replay_commands_report_values_and_contributors(self):
         inputs = "[[2], [3]]"
@@ -232,9 +232,11 @@ class CLITests(unittest.TestCase):
             self.assert_success(command("compose", first, second, "-o", composed))
             expected = [[16, 27, 42, 56]] * 2
             result = command(
-                "simulate", composed, "--inputs", "-", stdin="[[1,2,3,4],[15,25,39,52]]"
+                "replay", composed, "--inputs", "-", stdin="[[1,2,3,4],[15,25,39,52]]"
             )
-            self.assertEqual(json.loads(self.assert_success(result)), expected)
+            self.assertEqual(
+                json.loads(self.assert_success(result))["values"], expected
+            )
             self.assertIn(
                 "only one input document", command("compose", "-", "-").stderr
             )
@@ -325,14 +327,14 @@ class CLITests(unittest.TestCase):
             self.assertGreater(stats["reductions"], 0)
             result = self.assert_success(
                 command(
-                    "simulate",
+                    "replay",
                     schedule,
                     "--inputs",
                     "-",
                     stdin="[[1, 10], [2, 20], [3, 30]]",
                 )
             )
-            self.assertEqual(json.loads(result), [[6, 60]] * 3)
+            self.assertEqual(json.loads(result)["values"], [[6, 60]] * 3)
             csv_text = self.assert_success(
                 command("export", schedule, "--format", "csv")
             )
@@ -405,11 +407,11 @@ class CLITests(unittest.TestCase):
         self.assertEqual(report["transfers"], 8)
 
     def test_only_one_input_may_use_standard_input(self):
-        result = command("simulate", "-", "--inputs", "-", stdin="[]")
+        result = command("replay", "-", "--inputs", "-", stdin="[]")
         self.assertEqual(result.returncode, 2)
         self.assertIn("only one input document", result.stderr)
 
-    def test_plan_custom_and_simulate_asymmetric_outputs(self):
+    def test_plan_custom_and_replay_asymmetric_outputs(self):
         spec = {
             "format": "msccl.collective/v2",
             "input_counts": [1, 1, 0],
@@ -442,9 +444,9 @@ class CLITests(unittest.TestCase):
             report = json.loads(self.assert_success(command("check", schedule)))
             self.assertEqual((report["transfers"], report["reductions"]), (3, 1))
             actual = self.assert_success(
-                command("simulate", schedule, "--inputs", "-", stdin="[[4], [6], []]")
+                command("replay", schedule, "--inputs", "-", stdin="[[4], [6], []]")
             )
-            self.assertEqual(json.loads(actual), [[], [], [10, 6]])
+            self.assertEqual(json.loads(actual)["values"], [[], [], [10, 6]])
 
     def test_plan_custom_rejects_two_inputs_on_standard_input(self):
         result = command("plan-custom", "-", "--topology", "-", stdin="{}")
@@ -501,7 +503,7 @@ class CLITests(unittest.TestCase):
             stats = json.loads(self.assert_success(command("check", schedule)))
             result = self.assert_success(
                 command(
-                    "simulate",
+                    "replay",
                     schedule,
                     "--inputs",
                     "-",
@@ -509,7 +511,7 @@ class CLITests(unittest.TestCase):
                 )
             )
             self.assertEqual(stats["rounds"], 3)
-            self.assertEqual(json.loads(result), [[10], [49], [131]])
+            self.assertEqual(json.loads(result)["values"], [[10], [49], [131]])
 
     def test_msccl_xml_cli_exports_and_preserves_previous_file_on_rejection(self):
         topology = self.assert_success(command("topology", "line", "--ranks", 2))
@@ -567,9 +569,9 @@ class CLITests(unittest.TestCase):
             plan = Path(temporary) / "scan.json"
             plan.write_text(schedule, encoding="utf-8")
             values = self.assert_success(
-                command("simulate", plan, "--inputs", "-", stdin="[[2],[3],[5]]")
+                command("replay", plan, "--inputs", "-", stdin="[[2],[3],[5]]")
             )
-        self.assertEqual(json.loads(values), [[2], [5], [10]])
+        self.assertEqual(json.loads(values)["values"], [[2], [5], [10]])
         xml = self.assert_success(
             command(
                 "export",
@@ -783,12 +785,12 @@ class CLITests(unittest.TestCase):
             self.assertEqual(detail["preserved_rounds"], 2)
             self.assertEqual(detail["first_conflict"]["reason"], "missing-link")
             self.assertEqual(detail["extra_transfers"], 4)
-            simulated = self.assert_success(
+            replayed = self.assert_success(
                 command(
-                    "simulate", output, "--inputs", "-", stdin="[[4,11,29,37],[],[],[]]"
+                    "replay", output, "--inputs", "-", stdin="[[4,11,29,37],[],[],[]]"
                 )
             )
-            self.assertEqual(json.loads(simulated), [[4, 11, 29, 37]] * 4)
+            self.assertEqual(json.loads(replayed)["values"], [[4, 11, 29, 37]] * 4)
             failure = command(
                 "replan",
                 "-",
@@ -820,7 +822,7 @@ class CLITests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             inputs = Path(directory) / "inputs.json"
             inputs.write_text("[[2, 11]]", encoding="utf-8")
-            simulation = self.assert_success(
+            replayed = self.assert_success(
                 command(
                     "replay-padded",
                     "-",
@@ -831,7 +833,7 @@ class CLITests(unittest.TestCase):
                     stdin=exported,
                 )
             )
-        self.assertEqual(json.loads(simulation)["values"], [[2, 11]])
+        self.assertEqual(json.loads(replayed)["values"], [[2, 11]])
         double_stdin = command("replay-padded", "-", "--inputs", "-", stdin=exported)
         self.assertEqual(double_stdin.returncode, 2)
         self.assertIn("only one input document", double_stdin.stderr)

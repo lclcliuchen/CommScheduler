@@ -19,7 +19,7 @@ from msccl import (
     materialize_pipeline,
     pipeline_document,
     read_pipeline,
-    simulate,
+    replay_plan,
     synthesize_pipeline,
     validate_pipeline,
 )
@@ -90,7 +90,8 @@ class JointPipelineTests(unittest.TestCase):
             (len(fixed_batch.plan.rounds), len(joint_batch.plan.rounds)), (6, 4)
         )
         self.assertEqual(
-            simulate(joint_batch.plan, ((7, 13, 19), (), (), ())), ((7, 13, 19),) * 4
+            replay_plan(joint_batch.plan, ((7, 13, 19), (), (), ())).values,
+            ((7, 13, 19),) * 4,
         )
         self.assertEqual(read_pipeline(pipeline_document(joint)), joint)
         with self.assertRaisesRegex(
@@ -123,9 +124,9 @@ class JointPipelineTests(unittest.TestCase):
             (pipeline.interval, validate_pipeline(pipeline).latency), (2, 3)
         )
         self.assertEqual(
-            simulate(
+            replay_plan(
                 materialize_pipeline(pipeline, 1).plan, ((1, 2, 3, 4), (10, 20, 30, 40))
-            ),
+            ).values,
             ((11, 22), (33, 44)),
         )
         with self.assertRaises(PipelinePlanningError) as excluded:

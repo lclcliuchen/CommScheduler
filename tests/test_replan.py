@@ -14,8 +14,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 from msccl.io import plan_document, read_plan, read_topology
@@ -86,8 +86,12 @@ class ReplanTests(unittest.TestCase):
         )
         self.assertEqual(repaired.plan, read_plan(plan_document(repaired.plan)))
         inputs = [[4, 11, 29, 37], [], [], []]
-        self.assertEqual(simulate(repaired.plan, inputs), ((4, 11, 29, 37),) * 4)
-        self.assertEqual(simulate(limited.plan, inputs), simulate(fresh, inputs))
+        self.assertEqual(
+            replay_plan(repaired.plan, inputs).values, ((4, 11, 29, 37),) * 4
+        )
+        self.assertEqual(
+            replay_plan(limited.plan, inputs).values, replay_plan(fresh, inputs).values
+        )
 
     def test_inferred_fresh_plan_is_not_needed_for_stock_xml_with_shared_limits(self):
         source = Topology.preset("complete", 3, capacity=2)
@@ -117,7 +121,9 @@ class ReplanTests(unittest.TestCase):
             read_msccl_xml(export_msccl_xml(repaired)), inputs
         )
         self.assertEqual(after, before)
-        self.assertEqual(after.values, simulate(compile_plan(target, request), inputs))
+        self.assertEqual(
+            after.values, replay_plan(compile_plan(target, request), inputs).values
+        )
 
     def test_shared_pool_conflict_has_a_witness_and_does_not_change_routes(self):
         source = Topology.preset("line", 2)
@@ -168,7 +174,7 @@ class ReplanTests(unittest.TestCase):
         self.assertEqual(remapped.preserved_rounds, len(plan.rounds))
         self.assertEqual(remapped.rank_mapping, mapping)
         self.assertEqual(remapped.plan.request.root, 2)
-        self.assertEqual(simulate(remapped.plan, [[], [], [7]]), ((7,),) * 3)
+        self.assertEqual(replay_plan(remapped.plan, [[], [], [7]]).values, ((7,),) * 3)
 
         fallback = replan_collective(
             plan, target, allow_relabel=True, max_isomorphism_states=1
@@ -176,7 +182,7 @@ class ReplanTests(unittest.TestCase):
         self.assertEqual(fallback.mode, "repaired")
         self.assertEqual(fallback.rank_mapping, (0, 1, 2))
         self.assertEqual(fallback.plan.request.root, 0)
-        self.assertEqual(simulate(fallback.plan, [[7], [], []]), ((7,),) * 3)
+        self.assertEqual(replay_plan(fallback.plan, [[7], [], []]).values, ((7,),) * 3)
 
     def test_required_output_and_original_relay_failures_are_distinct(self):
         source = _fixture("base")
@@ -199,7 +205,9 @@ class ReplanTests(unittest.TestCase):
         custom_target = Topology(4, (Link(0, 3), Link(1, 2), Link(2, 3)))
         original = compile_plan(custom_source, custom_request)
         fresh = compile_plan(custom_target, custom_request)
-        self.assertEqual(simulate(fresh, [[19], [], [], []]), ((), (), (), (19,)))
+        self.assertEqual(
+            replay_plan(fresh, [[19], [], [], []]).values, ((), (), (), (19,))
+        )
         with self.assertRaisesRegex(
             ReplanFailure, "original handoff 0->1 has no directed route"
         ) as error:
@@ -227,7 +235,8 @@ class ReplanTests(unittest.TestCase):
         repaired = replan_collective(plan, target)
         self.assertEqual(_edges(repaired.plan), [(0, 2), (2, 4)])
         self.assertEqual(
-            simulate(repaired.plan, [[43], [], [], [], []]), ((), (), (), (), (43,))
+            replay_plan(repaired.plan, [[43], [], [], [], []]).values,
+            ((), (), (), (), (43,)),
         )
 
         target = Topology(

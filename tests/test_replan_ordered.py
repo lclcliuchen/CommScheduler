@@ -19,8 +19,8 @@ from msccl import (
     export_msccl_xml,
     read_msccl_xml,
     replan_collective,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 from msccl.exact import _ExactUnproved
@@ -164,7 +164,8 @@ class OrderedReductionReplanTests(unittest.TestCase):
         for inputs in ([[1e20], [-1e20], [1.0]], [[3], [13], [23]]):
             with self.subTest(inputs=inputs):
                 self.assertEqual(
-                    simulate(prior, inputs), simulate(optimized.plan, inputs)
+                    replay_plan(prior, inputs).values,
+                    replay_plan(optimized.plan, inputs).values,
                 )
                 reference, actual = (
                     replay_runtime_program(
@@ -173,7 +174,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
                     for plan in (prior, optimized.plan)
                 )
                 self.assertEqual(actual, reference)
-                self.assertEqual(actual.values, simulate(prior, inputs))
+                self.assertEqual(actual.values, replay_plan(prior, inputs).values)
 
     def test_overlapping_groups_and_under_budget_match_exhaustive(self):
         prior, target = _allreduce_failure()
@@ -226,7 +227,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
         self.assertEqual(_expressions(optimized.plan)[0], _expressions(prior)[0])
         inputs = [[1e20], [-1e20], [1.0]]
         expected = ((0.0,), (1.0,), ())
-        self.assertEqual(simulate(optimized.plan, inputs), expected)
+        self.assertEqual(replay_plan(optimized.plan, inputs).values, expected)
         result = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(optimized.plan)), inputs, request=request
         )
@@ -257,7 +258,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
             (result.optimality.suffix_transfers, result.optimality.suffix_rounds),
             (0, 1),
         )
-        self.assertEqual(simulate(result.plan, [[19, 7], []]), ((26,), ()))
+        self.assertEqual(replay_plan(result.plan, [[19, 7], []]).values, ((26,), ()))
 
     def test_reduce_scatter_preserves_each_distinct_destination_expression(self):
         source = Topology.preset("line", 2)

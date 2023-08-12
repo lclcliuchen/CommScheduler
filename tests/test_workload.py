@@ -26,8 +26,8 @@ from msccl import (
     read_msccl_xml,
     read_workload_jobs,
     read_workload_schedule,
+    replay_plan,
     replay_runtime_message,
-    simulate,
     validate_workload,
     workload_schedule_document,
 )
@@ -174,7 +174,9 @@ class PlacedWorkloadTests(unittest.TestCase):
             ),
         )
         original = ((2, 3, 10), (5, 7, 20))
-        self.assertEqual(simulate(plan, original), ((7, 10, 20), (10, 10, 20)))
+        self.assertEqual(
+            replay_plan(plan, original).values, ((7, 10, 20), (10, 10, 20))
+        )
         xml = read_msccl_xml(export_msccl_xml(plan))
         result = replay_runtime_message(
             xml, CatalogQuery("custom", 2, 3, 4, request=plan.request), original
@@ -230,7 +232,7 @@ class PlacedWorkloadTests(unittest.TestCase):
         job = WorkloadJob("local", plan, release=3, deadline=3)
         schedule = place_workload((job,), ((),))
         self.assertEqual(len(schedule.plan.rounds), 3)
-        self.assertEqual(simulate(schedule.plan, ((51,),)), ((51,),))
+        self.assertEqual(replay_plan(schedule.plan, ((51,),)).values, ((51,),))
         self.assertEqual(validate_workload(schedule).jobs[0].finish, 3)
         enormous = replace(job, release=10**9, deadline=None)
         with self.assertRaisesRegex(ValueError, "exceeds its work budget"):
@@ -266,7 +268,7 @@ class ExactWorkloadTests(unittest.TestCase):
                 run("check-workload", str(witness), "--format", "schedule").stdout
             )
             self.assertEqual(
-                simulate(read_plan(document), ((2, 3, 10), (5, 7, 20))),
+                replay_plan(read_plan(document), ((2, 3, 10), (5, 7, 20))).values,
                 ((7, 10, 20), (10, 10, 20)),
             )
             original = witness.read_bytes()
@@ -323,7 +325,9 @@ class ExactWorkloadTests(unittest.TestCase):
         self.assertTrue(enumerate_workload(jobs, 3))
         solution = compile_workload(jobs, max_rounds=4)
         self.assertEqual(len(solution.plan.rounds), 3)
-        self.assertEqual(simulate(solution.plan, ((7,), (), (11,))), ((7, 11),) * 3)
+        self.assertEqual(
+            replay_plan(solution.plan, ((7,), (), (11,))).values, ((7, 11),) * 3
+        )
         self.assertEqual(
             len(
                 compile_workload(

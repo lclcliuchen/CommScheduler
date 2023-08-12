@@ -30,8 +30,8 @@ from msccl import (
     fused_reduction_document,
     read_fused_reduction,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_message,
-    simulate,
     validate_fused_reduction,
 )
 
@@ -139,7 +139,9 @@ class HostedFusedTraceTests(unittest.TestCase):
 
         portable = expand_fused_reduction(trace)
         self.assertEqual(len(portable.rounds), 5)
-        self.assertEqual(simulate(portable, ((2,), (3,), (5,), (7,))), ((17,),) * 4)
+        self.assertEqual(
+            replay_plan(portable, ((2,), (3,), (5,), (7,))).values, ((17,),) * 4
+        )
         xml = export_fused_reduction_xml(trace)
         root = ElementTree.fromstring(xml)
         self.assertEqual(len(root.findall(".//step[@type='rrc']")), 6)
@@ -202,7 +204,9 @@ class HostedFusedSynthesisTests(unittest.TestCase):
             (stats.steps, stats.wire_rounds, stats.fabric_transfers), (5, 5, 4)
         )
         values = tuple((rank,) for rank in range(6))
-        self.assertEqual(simulate(expand_fused_reduction(trace), values), ((15,),) * 6)
+        self.assertEqual(
+            replay_plan(expand_fused_reduction(trace), values).values, ((15,),) * 6
+        )
         native = replay_fused_xml(export_fused_reduction_xml(trace), values, 1)
         expected = ((15, frozenset((source, 0) for source in range(6))),)
         self.assertEqual(native, (expected,) * 6)
@@ -336,7 +340,7 @@ class HostedFusedSynthesisTests(unittest.TestCase):
         self.assertEqual(validate_fused_reduction(trace).transfers, 12)
         values = ((1, 2), (3, 10), (9, 11), (20, 17))
         expanded = expand_fused_reduction(trace)
-        self.assertEqual(simulate(expanded, values), ((33, 40),) * 4)
+        self.assertEqual(replay_plan(expanded, values).values, ((33, 40),) * 4)
         native = replay_fused_xml(export_fused_reduction_xml(trace), values, 1)
         for rank in range(4):
             self.assertEqual(tuple(value for value, _ in native[rank]), (33, 40))

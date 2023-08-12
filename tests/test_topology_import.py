@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import Link, Request, Topology, compile_plan, simulate, validate
+from msccl import Link, Request, Topology, compile_plan, replay_plan, validate
 from msccl.__main__ import main
 from msccl.io import read_topology, topology_document
 from msccl.topology_import import NvidiaAffinity, parse_nvidia_smi_topology
@@ -148,7 +148,7 @@ class NvidiaTopologyImportTests(unittest.TestCase):
         request = Request("allgather", 1)
         plan = compile_plan(topology, request)
         self.assertEqual(plan, compile_plan(preset, request))
-        self.assertEqual(simulate(plan, [[4], [6], [9]]), ((4, 6, 9),) * 3)
+        self.assertEqual(replay_plan(plan, [[4], [6], [9]]).values, ((4, 6, 9),) * 3)
 
     def test_imported_weighting_prefers_nvlink_and_pcie_over_system_route(self):
         capture = "GPU0 GPU1 GPU2\nGPU0 X NV2 SYS\nGPU1 NV2 X PIX\nGPU2 SYS PIX X\n"
@@ -157,7 +157,9 @@ class NvidiaTopologyImportTests(unittest.TestCase):
         routes = {(op.source.rank, op.target.rank) for row in plan.rounds for op in row}
         self.assertEqual(routes, {(0, 1), (1, 2)})
         self.assertEqual(validate(plan).peak_link_load, 2)
-        self.assertEqual(simulate(plan, [[10, 20, 30], [], []]), ((10, 20, 30),) * 3)
+        self.assertEqual(
+            replay_plan(plan, [[10, 20, 30], [], []]).values, ((10, 20, 30),) * 3
+        )
 
     def test_rejects_bad_header_and_missing_or_ambiguous_rows(self):
         cases = (

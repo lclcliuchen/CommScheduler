@@ -24,8 +24,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 from msccl.exact import _ExactUnproved
@@ -177,7 +177,9 @@ class ExactReplanTests(unittest.TestCase):
         )
         self.assertEqual(optimized.plan, read_plan(plan_document(optimized.plan)))
         inputs = [[4, 11, 29, 37], [], [], []]
-        self.assertEqual(simulate(optimized.plan, inputs), ((4, 11, 29, 37),) * 4)
+        self.assertEqual(
+            replay_plan(optimized.plan, inputs).values, ((4, 11, 29, 37),) * 4
+        )
 
     def test_optimized_exchange_replays_values_and_origins_in_runtime_xml(self):
         original, target = _xml_exchange()
@@ -275,7 +277,7 @@ class ExactReplanTests(unittest.TestCase):
         self.assertEqual(result.plan.outputs, ((), (0, 0), (0, 0)))
         self.assertEqual(result.optimality.used_prefix_slots, (Slot(1, 0),))
         self.assertEqual(
-            simulate(result.plan, [[13], [], []]), ((), (13, 13), (13, 13))
+            replay_plan(result.plan, [[13], [], []]).values, ((), (13, 13), (13, 13))
         )
 
     def test_exact_mode_can_remove_an_unreachable_old_relay(self):
@@ -285,7 +287,9 @@ class ExactReplanTests(unittest.TestCase):
         original = compile_plan(source, request)
         result = replan_collective(original, target, exact_suffix=True)
         self.assertEqual(result.plan.rounds, ((Transfer(Slot(0, 0), Slot(3, 0)),),))
-        self.assertEqual(simulate(result.plan, [[19], [], [], []]), ((), (), (), (19,)))
+        self.assertEqual(
+            replay_plan(result.plan, [[19], [], [], []]).values, ((), (), (), (19,))
+        )
 
     def test_unproved_bounds_and_solver_status_are_explicit(self):
         plan, target = _tradeoff()

@@ -22,8 +22,8 @@ from msccl import (
     read_distributed_alltoall,
     read_hierarchy,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
     validate_distributed_alltoall,
 )
@@ -79,7 +79,9 @@ class DistributedTests(unittest.TestCase):
             if a // 2 != b // 2
         }
         self.assertEqual(remote_edges, {(0, 2), (2, 0), (1, 3), (3, 1)})
-        self.assertEqual(simulate(result.plan, _inputs(4, 2)), _expected(4, 2))
+        self.assertEqual(
+            replay_plan(result.plan, _inputs(4, 2)).values, _expected(4, 2)
+        )
         replay = replay_runtime_program(
             read_msccl_xml(export_msccl_xml(result.plan)), _inputs(4, 2)
         )
@@ -104,7 +106,9 @@ class DistributedTests(unittest.TestCase):
             tuple(route.path for route in pipelined.routes),
             tuple(route.path for route in staged.routes),
         )
-        self.assertEqual(simulate(staged.plan, _inputs(4, 1)), _expected(4, 1))
+        self.assertEqual(
+            replay_plan(staged.plan, _inputs(4, 1)).values, _expected(4, 1)
+        )
         with self.assertRaisesRegex(ValueError, "phase boundary"):
             validate_distributed_alltoall(replace(pipelined, mode="staged"))
 
@@ -118,7 +122,9 @@ class DistributedTests(unittest.TestCase):
         ]
         self.assertEqual(len(local), 4)
         self.assertTrue(all(route.rounds[0] >= 2 for route in local))
-        self.assertEqual(simulate(result.plan, _inputs(4, 1)), _expected(4, 1))
+        self.assertEqual(
+            replay_plan(result.plan, _inputs(4, 1)).values, _expected(4, 1)
+        )
         with self.assertRaisesRegex(ValueError, "requested chunk count"):
             compile_distributed_alltoall(
                 topology, hosts, chunks=2, local_template=template
@@ -136,7 +142,9 @@ class DistributedTests(unittest.TestCase):
             topology, reversed(hosts), local_template=template
         )
         self.assertEqual(result.hosts, hosts)
-        self.assertEqual(simulate(result.plan, _inputs(4, 1)), _expected(4, 1))
+        self.assertEqual(
+            replay_plan(result.plan, _inputs(4, 1)).values, _expected(4, 1)
+        )
         self.assertEqual(_rounds_and_transfers(result), (1, 12))
         local = next(
             route for route in result.routes if (route.source, route.target) == (0, 2)
@@ -163,7 +171,9 @@ class DistributedTests(unittest.TestCase):
         result = compile_distributed_alltoall(
             topology, hosts, allow_relay=True, mode="staged"
         )
-        self.assertEqual(simulate(result.plan, _inputs(5, 1)), _expected(5, 1))
+        self.assertEqual(
+            replay_plan(result.plan, _inputs(5, 1)).values, _expected(5, 1)
+        )
         route = next(
             item for item in result.routes if (item.source, item.target) == (0, 4)
         )
@@ -231,7 +241,8 @@ class DistributedTests(unittest.TestCase):
                 self.assertEqual(validate(exact).rounds, optimum)
                 self.assertEqual(validate(result.plan).rounds, pipelined)
                 self.assertEqual(
-                    simulate(exact, _inputs(4, 1)), simulate(result.plan, _inputs(4, 1))
+                    replay_plan(exact, _inputs(4, 1)).values,
+                    replay_plan(result.plan, _inputs(4, 1)).values,
                 )
 
     def test_cli_schedule_and_verified_witness_exports(self):

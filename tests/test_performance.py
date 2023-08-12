@@ -17,8 +17,8 @@ from msccl import (
     compile_plan,
     estimate_plan_cost,
     read_performance_profile,
+    replay_plan,
     select_plan_by_cost,
-    simulate,
     validate,
 )
 from msccl.io import read_plan
@@ -144,7 +144,7 @@ class PerformanceTests(unittest.TestCase):
             round_overhead_ns=3,
         )
         cost = estimate_plan_cost(plan, profile, elements_per_chunk=5, element_bytes=4)
-        self.assertEqual(simulate(plan, [[2, 3, 5]]), ((10,),))
+        self.assertEqual(replay_plan(plan, [[2, 3, 5]]).values, ((10,),))
         self.assertEqual(
             (cost.duration_ns, cost.scalar_additions, cost.wire_bytes), (33, 10, 0)
         )

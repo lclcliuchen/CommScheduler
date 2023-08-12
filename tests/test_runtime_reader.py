@@ -13,7 +13,7 @@ from msccl import (
     compile_program,
     export_msccl_xml,
     read_program,
-    simulate,
+    replay_plan,
 )
 from msccl.check import _expected
 from msccl.io import read_topology
@@ -149,7 +149,7 @@ class RuntimeReaderTests(unittest.TestCase):
         stats = validate_runtime_program(program, request=request)
         self.assertEqual(stats.ranks, plan.topology.ranks)
         actual = replay_runtime_program(program, inputs, request=request)
-        self.assertEqual(actual.values, simulate(plan, inputs))
+        self.assertEqual(actual.values, replay_plan(plan, inputs).values)
         expected = tuple(
             tuple(
                 tuple(sorted(_expected(plan, rank, offset).elements()))

@@ -81,7 +81,6 @@ from . import (
     select_fabric_devices,
     select_plan_by_cost,
     select_portfolio_plan,
-    simulate,
     stock_request,
     synthesize_cost_portfolio,
     synthesize_pipeline,
@@ -983,13 +982,6 @@ def _check_stock_launch(args):
     program = _runtime_program(args.xml, allow_input_writes=query.allow_input_writes)
     launch = inspect_stock_launch(program, query)
     _write_json(args.output, {"format": "msccl.stock-launch/v1", **asdict(launch)})
-
-
-def _simulate(args):
-    if args.schedule == args.inputs == "-":
-        raise ValueError("only one input document can come from standard input")
-    plan = read_plan(_read(args.schedule))
-    _write_json(args.output, simulate(plan, _read(args.inputs)))
 
 
 def _replay(args):
@@ -2283,16 +2275,6 @@ def _parser():
     check.add_argument("schedule")
     check.set_defaults(handler=_check)
     _output_argument(check)
-
-    simulation = subcommands.add_parser(
-        "simulate", help="execute a schedule with per-rank numeric inputs"
-    )
-    simulation.add_argument("schedule")
-    simulation.add_argument(
-        "--inputs", required=True, help="path to a JSON array of per-rank input arrays"
-    )
-    simulation.set_defaults(handler=_simulate)
-    _output_argument(simulation)
 
     replay = subcommands.add_parser(
         "replay",

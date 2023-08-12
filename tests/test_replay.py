@@ -17,7 +17,6 @@ from msccl import (
     pad_custom_plan,
     read_msccl_xml,
     replay_plan,
-    simulate,
     stock_request,
     verify_runtime_replay,
 )
@@ -122,7 +121,7 @@ class ReferenceReplayTests(unittest.TestCase):
         self.assertEqual((result.stats.rounds, result.stats.transfers), (2, 4))
         self.assertEqual(
             replay_plan(plan, ((3, 11), (17, 23))).values,
-            simulate(plan, ((3, 11), (17, 23))),
+            replay_plan(plan, ((3, 11), (17, 23))).values,
         )
 
     def test_runtime_comparison_validates_a_whole_aligned_message(self):

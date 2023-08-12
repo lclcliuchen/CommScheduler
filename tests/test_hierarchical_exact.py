@@ -25,8 +25,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_message,
-    simulate,
     validate,
     validate_hierarchical_reduction,
 )
@@ -219,7 +219,7 @@ class ExactHierarchyTests(unittest.TestCase):
         )
         self.assertEqual((result.status, len(result.plan.rounds)), ("optimal", 4))
         payloads = tuple((rank,) for rank in range(topology.ranks))
-        self.assertEqual(simulate(result.plan, payloads), ((28,),) * 8)
+        self.assertEqual(replay_plan(result.plan, payloads).values, ((28,),) * 8)
 
     def test_sharded_sums_numerical_and_xml_origins(self):
         topology, groups = shared_rails()
@@ -254,7 +254,7 @@ class ExactHierarchyTests(unittest.TestCase):
                     else tuple((value,) for value in summed)
                 )
                 self.assertEqual(
-                    tuple(map(tuple, simulate(plan, data))), expected_outputs
+                    tuple(map(tuple, replay_plan(plan, data).values)), expected_outputs
                 )
                 # Independently calculated flat buffers and original input offsets.
                 width = 3

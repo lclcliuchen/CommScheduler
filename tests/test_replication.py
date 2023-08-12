@@ -14,7 +14,7 @@ from msccl import (
     Transfer,
     compile_plan,
     export_msccl_xml,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.io import plan_document, read_plan
@@ -93,7 +93,9 @@ class ReplicationTests(unittest.TestCase):
                     )
                     self.assertIs(plan.topology, topology)
                     self.assertEqual(plan.request, Request(kind, width * count, root))
-                    self.assertEqual(simulate(plan, physical_input), physical_output)
+                    self.assertEqual(
+                        replay_plan(plan, physical_input).values, physical_output
+                    )
                     stats = validate(plan)
                     self.assertEqual(stats.capacity_group_peaks, (("shared-ring", 1),))
                     self.assertEqual(stats.transfers, validate(base).transfers * count)
@@ -130,7 +132,7 @@ class ReplicationTests(unittest.TestCase):
                     ]
                     actual, _ = _replay(export_msccl_xml(plan, channels=2), inputs)
                     self.assertEqual(actual, _reference(kind, inputs, 4, None))
-                    self.assertEqual(actual, simulate(plan, inputs))
+                    self.assertEqual(actual, replay_plan(plan, inputs).values)
 
     def test_custom_request_layout_respects_variable_rank_extents(self):
         base_request = CustomRequest(
@@ -152,7 +154,7 @@ class ReplicationTests(unittest.TestCase):
                     _layout_rows(rows, len(rows[0]), layout == "interleaved")
                     for rows in zip(first, second)
                 ]
-                self.assertEqual(simulate(plan, inputs), result)
+                self.assertEqual(replay_plan(plan, inputs).values, result)
 
     def test_repacking_removes_unused_round_barriers_and_respects_shared_budget(self):
         topology = Topology(
@@ -167,7 +169,9 @@ class ReplicationTests(unittest.TestCase):
         )
         expanded = expand_plan_instances(with_gap, 3)
         self.assertEqual(validate(expanded).rounds, 6)
-        self.assertEqual(simulate(expanded, [[7, 8, 9], [], []]), ((7, 8, 9),) * 3)
+        self.assertEqual(
+            replay_plan(expanded, [[7, 8, 9], [], []]).values, ((7, 8, 9),) * 3
+        )
 
     def test_single_instance_retains_verified_base_and_local_outputs(self):
         base = compile_plan(Topology(1, ()), Request("allreduce", 2))
@@ -175,7 +179,9 @@ class ReplicationTests(unittest.TestCase):
             self.assertIs(expand_plan_instances(base, 1, layout=layout), base)
             expanded = expand_plan_instances(base, 2, layout=layout)
             self.assertEqual(expanded.rounds, ())
-            self.assertEqual(simulate(expanded, [[1, 3, 5, 7]]), ((1, 3, 5, 7),))
+            self.assertEqual(
+                replay_plan(expanded, [[1, 3, 5, 7]]).values, ((1, 3, 5, 7),)
+            )
 
     def test_rejects_invalid_base_plan_layout_and_work_budget(self):
         base = compile_plan(Topology.preset("line", 2), Request("allgather", 1))

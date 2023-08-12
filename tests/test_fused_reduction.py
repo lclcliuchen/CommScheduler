@@ -31,8 +31,8 @@ from msccl import (
     fused_reduction_document,
     read_fused_reduction,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_message,
-    simulate,
     validate_fused_reduction,
 )
 from msccl.exact import _ExactUnproved
@@ -308,7 +308,7 @@ class FusedReductionTests(unittest.TestCase):
                 for phase in range(width):
                     scalar = tuple(row[phase::width] for row in data)
                     self.assertEqual(
-                        simulate(plan, scalar),
+                        replay_plan(plan, scalar).values,
                         tuple(row[phase::width] for row in result.values),
                     )
 
@@ -320,7 +320,8 @@ class FusedReductionTests(unittest.TestCase):
             compile_fused_reduction(triangle, request, max_steps=6)
         self.assertEqual(impossible.exception.reason, "infeasible")
         self.assertEqual(
-            simulate(compile_plan(triangle, request), ((2,), (3,), (5,))), ((10,),) * 3
+            replay_plan(compile_plan(triangle, request), ((2,), (3,), (5,))).values,
+            ((10,),) * 3,
         )
         with self.assertRaises(FusedReductionError) as unreachable:
             compile_fused_reduction(Topology(3, ()), request, max_steps=6)

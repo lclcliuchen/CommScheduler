@@ -22,8 +22,8 @@ from msccl import (
     program_document,
     read_msccl_xml,
     read_program,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 
@@ -225,7 +225,7 @@ class ExactAuthoringProofTests(unittest.TestCase):
         )
         inputs = ((3,), (7,), (11,), (13,), (17,))
         values = ((3,), (10,), (14,), (16,), (20,))
-        self.assertEqual(simulate(exact, inputs), values)
+        self.assertEqual(replay_plan(exact, inputs).values, values)
         for plan in (heuristic, exact):
             xml = read_msccl_xml(export_msccl_xml(plan))
             result = replay_runtime_program(xml, inputs, request=program.request)
@@ -248,7 +248,9 @@ class ExactAuthoringProofTests(unittest.TestCase):
             tuple(tuple(op.target.rank for op in round_) for round_ in exact.rounds),
             ((1, 3), (4, 2)),
         )
-        self.assertEqual(simulate(exact, ((13,), (), (), (), ())), ((13,),) * 5)
+        self.assertEqual(
+            replay_plan(exact, ((13,), (), (), (), ())).values, ((13,),) * 5
+        )
 
         conflict = replace(
             program,

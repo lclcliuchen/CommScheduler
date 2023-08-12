@@ -27,7 +27,7 @@ from msccl import (
     read_joint_workload,
     read_workload_jobs,
     read_workload_schedule,
-    simulate,
+    replay_plan,
     validate_workload,
     workload_schedule_document,
 )
@@ -132,7 +132,7 @@ class JointWorkloadTests(unittest.TestCase):
                 )
                 self.assertEqual(len(witness.plan.rounds), minimum)
                 self.assertEqual(
-                    simulate(witness.plan, ((41,), (73,), (), ())),
+                    replay_plan(witness.plan, ((41,), (73,), (), ())).values,
                     ((41,), (41,), (41,), (73, 41)),
                 )
                 self.assertEqual(
@@ -158,7 +158,7 @@ class JointWorkloadTests(unittest.TestCase):
         self.assertEqual(len(result.plan.rounds), 3)
         self.assertEqual(validate_workload(result).peak_reductions_per_rank, (1, 1))
         self.assertEqual(
-            simulate(result.plan, ((1, 3, 5, 7), (11, 13, 17, 19))),
+            replay_plan(result.plan, ((1, 3, 5, 7), (11, 13, 17, 19))).values,
             ((12, 22), (16, 26)),
         )
 
@@ -346,7 +346,7 @@ class JointWorkloadTests(unittest.TestCase):
         witness = compile_joint_workload(topology, jobs, max_rounds=4)
         self.assertEqual(validate_workload(witness).schedule.rounds, 2)
         self.assertEqual(
-            simulate(witness.plan, ((17, 23), (), (), ())), ((17, 23),) * 4
+            replay_plan(witness.plan, ((17, 23), (), (), ())).values, ((17, 23),) * 4
         )
         self.assertEqual(
             {op.source.rank for op in witness.plan.rounds[-1] if op.target.rank == 3},
@@ -395,7 +395,7 @@ class JointWorkloadTests(unittest.TestCase):
         self.assertEqual(len(witness.plan.rounds), 3)
         self.assertEqual(validate_workload(witness).peak_reductions_per_rank, (1, 1))
         self.assertEqual(
-            simulate(witness.plan, ((1, 2, 4, 8), (16, 32, 64, 128))),
+            replay_plan(witness.plan, ((1, 2, 4, 8), (16, 32, 64, 128))).values,
             ((17, 68), (34, 136)),
         )
         parallel = compile_joint_workload(topology, jobs, max_rounds=2)

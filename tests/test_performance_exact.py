@@ -20,7 +20,7 @@ from msccl import (
     Slot,
     Topology,
     estimate_plan_cost,
-    simulate,
+    replay_plan,
     synthesize_plan_by_cost,
     validate,
 )
@@ -187,7 +187,9 @@ class TimedSynthesisTests(unittest.TestCase):
                 )
                 self.assertEqual(result.proofs[3].status, "unaligned")
                 root = tuple(11 + i for i in range(winning_chunks))
-                self.assertEqual(simulate(result.plan, (root, (), ())), (root,) * 3)
+                self.assertEqual(
+                    replay_plan(result.plan, (root, (), ())).values, (root,) * 3
+                )
                 reference = min(
                     estimate_plan_cost(
                         plan, profile, count=count, element_bytes=4
@@ -238,7 +240,7 @@ class TimedSynthesisTests(unittest.TestCase):
             ),
             ("optimal", 62, 24, 2),
         )
-        self.assertEqual(simulate(large.plan, ((2, 7, -1, 5),)), ((8, 11),))
+        self.assertEqual(replay_plan(large.plan, ((2, 7, -1, 5),)).values, ((8, 11),))
 
     def test_fractional_link_service_uses_the_estimator_ceiling(self):
         topology = Topology.preset("line", 2)
@@ -289,7 +291,7 @@ class TimedSynthesisTests(unittest.TestCase):
             ("incomplete", 0, "solver-unknown"),
         )
         self.assertEqual(result.proofs[0].upper_bound_ns, result.cost.duration_ns)
-        self.assertEqual(simulate(result.plan, ((8,), (), ())), ((8,),) * 3)
+        self.assertEqual(replay_plan(result.plan, ((8,), (), ())).values, ((8,),) * 3)
 
     def test_cli_synthesizes_a_plan_and_keeps_prior_output_on_infeasibility(self):
         common = [

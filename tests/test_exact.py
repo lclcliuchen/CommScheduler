@@ -11,7 +11,7 @@ from msccl import (
     Slot,
     Topology,
     compile_plan,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.io import plan_document, read_plan
@@ -29,7 +29,7 @@ class ExactRoutingValidationTests(unittest.TestCase):
                         Topology(1, ()), Request(name, 2), routing="exact", max_rounds=0
                     )
                     self.assertEqual(plan.rounds, ())
-                    self.assertEqual(simulate(plan, [[8, 3]]), ((8, 3),))
+                    self.assertEqual(replay_plan(plan, [[8, 3]]).values, ((8, 3),))
 
     def test_invalid_options_report_specific_errors(self):
         with self.assertRaisesRegex(ValueError, "require exact routing"):
@@ -72,7 +72,7 @@ class ExactCopyTests(unittest.TestCase):
 
         self.assertEqual((validate(heuristic).rounds, validate(exact).rounds), (3, 2))
         self.assertEqual(validate(exact).transfers, 6)
-        self.assertEqual(simulate(exact, [[4, 9], [], [], []]), ((4, 9),) * 4)
+        self.assertEqual(replay_plan(exact, [[4, 9], [], [], []]).values, ((4, 9),) * 4)
         self.assertEqual(exact, read_plan(plan_document(exact)))
 
     def test_shared_group_adds_a_provably_necessary_round(self):
@@ -88,7 +88,7 @@ class ExactCopyTests(unittest.TestCase):
             (validate(plan).rounds, validate(plan).capacity_group_peaks),
             (3, (("downlink", 1),)),
         )
-        self.assertEqual(simulate(plan, [[9, 4], [], [], []]), ((9, 4),) * 4)
+        self.assertEqual(replay_plan(plan, [[9, 4], [], [], []]).values, ((9, 4),) * 4)
 
     def test_each_overlapping_capacity_group_constrains_its_members(self):
         topology = Topology(
@@ -112,18 +112,20 @@ class ExactCopyTests(unittest.TestCase):
         topology = Topology(3, (Link(0, 1), Link(0, 2, capacity=3)))
         plan = compile_plan(topology, Request("broadcast", 3, 0), routing="exact")
         self.assertEqual(validate(plan).rounds, 3)
-        self.assertEqual(simulate(plan, [[1, 5, 9], [], []]), ((1, 5, 9),) * 3)
+        self.assertEqual(
+            replay_plan(plan, [[1, 5, 9], [], []]).values, ((1, 5, 9),) * 3
+        )
 
     def test_gather_and_exchange_preserve_distinct_input_layouts(self):
         ring = Topology.preset("ring", 3)
         gather = compile_plan(ring, Request("allgather", 1), routing="exact")
         self.assertEqual(validate(gather).rounds, 2)
-        self.assertEqual(simulate(gather, [[1], [2], [3]]), ((1, 2, 3),) * 3)
+        self.assertEqual(replay_plan(gather, [[1], [2], [3]]).values, ((1, 2, 3),) * 3)
 
         exchange = compile_plan(ring, Request("alltoall", 1), routing="exact")
         self.assertEqual(validate(exchange).rounds, 3)
         self.assertEqual(
-            simulate(exchange, [[0, 1, 2], [3, 4, 5], [6, 7, 8]]),
+            replay_plan(exchange, [[0, 1, 2], [3, 4, 5], [6, 7, 8]]).values,
             ((0, 3, 6), (1, 4, 7), (2, 5, 8)),
         )
 
@@ -138,7 +140,8 @@ class ExactCopyTests(unittest.TestCase):
 
         self.assertEqual((validate(plan).rounds, validate(plan).transfers), (3, 5))
         self.assertEqual(
-            simulate(plan, [[7, 8], [], [], [], [9]]), ((), (), (8, 8), (8, 7), (9,))
+            replay_plan(plan, [[7, 8], [], [], [], [9]]).values,
+            ((), (), (8, 8), (8, 7), (9,)),
         )
         self.assertEqual(plan.outputs[2][0], plan.outputs[2][1])
 

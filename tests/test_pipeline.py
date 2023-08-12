@@ -29,7 +29,7 @@ from msccl import (
     read_pipeline,
     read_workload_schedule,
     replay_padded_message,
-    simulate,
+    replay_plan,
     validate_pipeline,
     validate_workload,
 )
@@ -132,7 +132,7 @@ class PipelineValidatorTests(unittest.TestCase):
         )
         self.assertEqual(validate_workload(materialized).schedule.rounds, 6)
         self.assertEqual(
-            simulate(materialized.plan, ((7, 11, 13, 17), (), (), ())),
+            replay_plan(materialized.plan, ((7, 11, 13, 17), (), (), ())).values,
             ((7, 11, 13, 17),) * 4,
         )
         with self.assertRaisesRegex(ValueError, "instance count"):
@@ -197,7 +197,7 @@ class ExactPipelineTests(unittest.TestCase):
             )
             self.assertEqual(len(schedule.rounds), 8)
             self.assertEqual(
-                simulate(schedule, ((1, 3, 5), (), (), ())), ((1, 3, 5),) * 4
+                replay_plan(schedule, ((1, 3, 5), (), (), ())).values, ((1, 3, 5),) * 4
             )
             witness = read_workload_schedule(
                 json.loads(
@@ -265,13 +265,13 @@ class ExactPipelineTests(unittest.TestCase):
         self.assertEqual((limited.interval, validate_pipeline(limited).latency), (2, 3))
         expanded = materialize_pipeline(limited, 2)
         self.assertEqual(
-            simulate(
+            replay_plan(
                 expanded.plan,
                 (
                     (1, 2, 3, 4, 11, 12, 13, 14),
                     (101, 102, 103, 104, 111, 112, 113, 114),
                 ),
-            ),
+            ).values,
             ((102, 104, 122, 124), (106, 108, 126, 128)),
         )
 
@@ -283,7 +283,7 @@ class ExactPipelineTests(unittest.TestCase):
             (1, (), 0),
         )
         self.assertEqual(
-            simulate(materialize_pipeline(witness, 3).plan, ((89, 97, 101),)),
+            replay_plan(materialize_pipeline(witness, 3).plan, ((89, 97, 101),)).values,
             ((89, 97, 101),),
         )
         with self.assertRaisesRegex(PipelinePlanningError, "needs at least 3 rounds"):

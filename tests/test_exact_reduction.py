@@ -12,7 +12,7 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.io import plan_document, read_plan
@@ -101,7 +101,7 @@ class ExactReductionTests(unittest.TestCase):
         self.assertEqual(
             validate(compile_plan(topology, request, routing="compare")).rounds, 6
         )
-        self.assertEqual(simulate(plan, [[2], [-3], [7]]), ((6,), (6,), (6,)))
+        self.assertEqual(replay_plan(plan, [[2], [-3], [7]]).values, ((6,), (6,), (6,)))
         self.assertEqual(plan, read_plan(plan_document(plan)))
 
     def test_reduce_scatter_keeps_each_owner_chunk_separate(self):
@@ -117,7 +117,7 @@ class ExactReductionTests(unittest.TestCase):
         topology = Topology.preset("complete", 3, capacity=2)
         plan = compile_plan(topology, request, routing="exact", max_rounds=2)
         self.assertEqual(validate(plan).rounds, 2)
-        self.assertEqual(simulate(plan, inputs), expected)
+        self.assertEqual(replay_plan(plan, inputs).values, expected)
 
     def test_shared_capacity_can_rule_out_the_path_lower_bound(self):
         links = (Link(0, 1), Link(1, 0))
@@ -135,7 +135,7 @@ class ExactReductionTests(unittest.TestCase):
         self.assertEqual(
             (stats.rounds, stats.capacity_group_peaks), (3, (("half-duplex", 1),))
         )
-        self.assertEqual(simulate(plan, [[11], [4]]), ((15,), (15,)))
+        self.assertEqual(replay_plan(plan, [[11], [4]]).values, ((15,), (15,)))
 
     def test_custom_fan_in_uses_one_local_reduction_before_a_narrow_link(self):
         topology = Topology(2, (Link(0, 1),))
@@ -150,7 +150,7 @@ class ExactReductionTests(unittest.TestCase):
         self.assertIsInstance(transfer, Transfer)
         self.assertEqual(transfer.source, reduction.target)
         self.assertEqual(validate(compile_plan(topology, request)).rounds, 4)
-        self.assertEqual(simulate(plan, [[2, 3, 11], []]), ((), (16,)))
+        self.assertEqual(replay_plan(plan, [[2, 3, 11], []]).values, ((), (16,)))
 
     def test_overlapping_custom_sums_preserve_contributions_and_reuse_identical_outputs(
         self,
@@ -169,7 +169,8 @@ class ExactReductionTests(unittest.TestCase):
         self.assertEqual(validate(plan).rounds, 4)
         self.assertEqual(plan.outputs[2][0], plan.outputs[2][1])
         self.assertEqual(
-            simulate(plan, [[2, 3, 11], [], [17], [23]]), ((), (), (33, 33), (39,))
+            replay_plan(plan, [[2, 3, 11], [], [17], [23]]).values,
+            ((), (), (33, 33), (39,)),
         )
 
     def test_small_collectives_match_a_reference_search_across_topologies(self):
@@ -207,5 +208,5 @@ class ExactReductionTests(unittest.TestCase):
                             plan = compile_plan(topology, request, routing="exact")
                             self.assertEqual(validate(plan).rounds, expected)
                             self.assertEqual(
-                                tuple(map(set, simulate(plan, inputs))), goals
+                                tuple(map(set, replay_plan(plan, inputs).values)), goals
                             )

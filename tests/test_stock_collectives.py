@@ -11,8 +11,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 from msccl.collectives import StockCollective, stock_request
@@ -55,15 +55,15 @@ class StockCollectiveLayoutTests(unittest.TestCase):
             reduce.output_sources[3][1], tuple(Slot(rank, 1) for rank in range(4))
         )
         self.assertEqual(
-            simulate(compile_plan(topology, gather), _inputs(gather)),
+            replay_plan(compile_plan(topology, gather), _inputs(gather)).values,
             ((), (), (), (1, 2, 101, 102, 201, 202, 301, 302)),
         )
         self.assertEqual(
-            simulate(compile_plan(topology, scatter), _inputs(scatter)),
+            replay_plan(compile_plan(topology, scatter), _inputs(scatter)).values,
             ((301, 302), (303, 304), (305, 306), (307, 308)),
         )
         self.assertEqual(
-            simulate(compile_plan(topology, reduce), _inputs(reduce)),
+            replay_plan(compile_plan(topology, reduce), _inputs(reduce)).values,
             ((), (), (), (604, 608)),
         )
 
@@ -78,7 +78,7 @@ class StockCollectiveLayoutTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            simulate(compile_plan(topology, request), _inputs(request)),
+            replay_plan(compile_plan(topology, request), _inputs(request)).values,
             ((1, 2), (102, 104), (303, 306), (604, 608)),
         )
 
@@ -128,7 +128,8 @@ class StockCollectiveLayoutTests(unittest.TestCase):
             with self.subTest(request=request):
                 plan = compile_plan(topology, request, routing="compare")
                 self.assertEqual(
-                    simulate(plan, _inputs(request)), _result(_inputs(request), request)
+                    replay_plan(plan, _inputs(request)).values,
+                    _result(_inputs(request), request),
                 )
                 self.assertEqual(read_plan(plan_document(plan)), plan)
                 self.assertEqual(
@@ -148,7 +149,9 @@ class StockCollectiveLayoutTests(unittest.TestCase):
                 request = stock_request(kind, 1, 2, **options)
                 plan = compile_plan(Topology(1, ()), request)
                 self.assertEqual(plan.rounds, ())
-                self.assertEqual(simulate(plan, _inputs(request)), _inputs(request))
+                self.assertEqual(
+                    replay_plan(plan, _inputs(request)).values, _inputs(request)
+                )
         example = (
             Path(__file__).resolve().parents[1]
             / "examples"
@@ -262,7 +265,8 @@ class StockCollectiveExactTests(unittest.TestCase):
                 )
                 self.assertEqual(validate(plan).rounds, horizon)
                 self.assertEqual(
-                    simulate(plan, _inputs(request)), _result(_inputs(request), request)
+                    replay_plan(plan, _inputs(request)).values,
+                    _result(_inputs(request), request),
                 )
 
     def test_exact_rooted_reduce_honors_shared_ingress_capacity(self):

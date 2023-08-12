@@ -34,7 +34,7 @@ from .catalog import (
     RuntimeCatalog,
     load_runtime_catalog,
 )
-from .check import PlanStats, simulate, validate
+from .check import PlanStats, validate
 from .collectives import StockCollective, broadcast_as_custom_plan, stock_request
 from .composition import compose_plans
 from .cost_portfolio import (
@@ -399,7 +399,6 @@ __all__ = (
     "select_plan_by_cost",
     "select_portfolio_plan",
     "select_topology_ranks",
-    "simulate",
     "stock_request",
     "synthesize_cost_portfolio",
     "synthesize_pipeline",

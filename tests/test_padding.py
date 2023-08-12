@@ -15,8 +15,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 from msccl.collectives import stock_request
@@ -205,7 +205,7 @@ class PaddingTests(unittest.TestCase):
         topology = Topology.preset("complete", 3)
         padded = pad_custom_plan(compile_plan(topology, request))
         expected = ((), (), (12,))
-        self.assertEqual(simulate(padded.plan, ((3,), (4,), (5,)))[2], (12,))
+        self.assertEqual(replay_plan(padded.plan, ((3,), (4,), (5,))).values[2], (12,))
         parsed = read_msccl_xml(export_msccl_xml(padded.plan, max_bytes=8))
         self.assertEqual(
             replay_padded_message(padded.layout, parsed, ((3,), (4,), (5,))).values,

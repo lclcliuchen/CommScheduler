@@ -18,7 +18,7 @@ from msccl import (
     Transfer,
     compile_plan,
     export_msccl_xml,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.__main__ import main
@@ -52,7 +52,9 @@ class HierarchyTests(unittest.TestCase):
                 main([*command, "--hierarchy", str(example), "-o", str(target)])
             saved = target.read_bytes()
             plan = read_plan(json.loads(saved))
-            self.assertEqual(simulate(plan, [[5], [3], [10], [11]]), ((29,),) * 4)
+            self.assertEqual(
+                replay_plan(plan, [[5], [3], [10], [11]]).values, ((29,),) * 4
+            )
             with (
                 redirect_stderr(StringIO()) as error,
                 self.assertRaises(SystemExit) as exit_event,
@@ -90,8 +92,10 @@ class HierarchyTests(unittest.TestCase):
         self.assertEqual(set(_crossings(plan, groups)), {(0, 2), (2, 0)})
         self.assertEqual(validate(plan).capacity_group_peaks, (("interconnect", 1),))
         inputs = [[31 * rank + index for index in range(3)] for rank in range(4)]
-        self.assertEqual(simulate(plan, inputs), ((186, 190, 194),) * 4)
-        self.assertEqual(simulate(plan, inputs), simulate(flat, inputs))
+        self.assertEqual(replay_plan(plan, inputs).values, ((186, 190, 194),) * 4)
+        self.assertEqual(
+            replay_plan(plan, inputs).values, replay_plan(flat, inputs).values
+        )
         self.assertEqual(
             plan, compile_hierarchical_plan(topology, request, reversed(groups))
         )
@@ -104,7 +108,8 @@ class HierarchyTests(unittest.TestCase):
         self.assertEqual(crossings, {(0, 2): 4, (2, 0): 4})
         inputs = [[101 * rank + index for index in range(8)] for rank in range(4)]
         self.assertEqual(
-            simulate(plan, inputs), ((606, 610), (614, 618), (622, 626), (630, 634))
+            replay_plan(plan, inputs).values,
+            ((606, 610), (614, 618), (622, 626), (630, 634)),
         )
 
     def test_directed_gateway_relays_support_round_trip_schedule_and_runtime_xml(self):
@@ -144,7 +149,7 @@ class HierarchyTests(unittest.TestCase):
                     for rank in indices
                 )
                 self.assertEqual(xml_values, expected)
-                self.assertEqual(simulate(plan, inputs), expected)
+                self.assertEqual(replay_plan(plan, inputs).values, expected)
                 self.assertEqual(
                     origins,
                     tuple(
@@ -172,8 +177,8 @@ class HierarchyTests(unittest.TestCase):
                     ]
                     plan = compile_hierarchical_plan(topology, request, groups)
                     self.assertEqual(
-                        simulate(plan, inputs),
-                        simulate(compile_plan(topology, request), inputs),
+                        replay_plan(plan, inputs).values,
+                        replay_plan(compile_plan(topology, request), inputs).values,
                     )
                     self.assertEqual(len(plan.rounds) == 0, ranks == 1)
 
@@ -200,7 +205,7 @@ class HierarchyTests(unittest.TestCase):
             validate(plan).capacity_group_peaks, (("transit", 2), ("uplink", 1))
         )
         self.assertEqual(
-            simulate(plan, [[rank, rank + 1, rank + 2] for rank in range(6)]),
+            replay_plan(plan, [[rank, rank + 1, rank + 2] for rank in range(6)]).values,
             ((15, 21, 27),) * 6,
         )
 

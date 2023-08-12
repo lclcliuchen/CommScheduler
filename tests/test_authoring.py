@@ -26,7 +26,7 @@ from msccl import (
     export_msccl_xml,
     program_document,
     read_program,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.io import read_plan, read_topology
@@ -94,7 +94,7 @@ class AuthoredProgramTests(unittest.TestCase):
             (6, 12, 6, 1),
         )
         self.assertEqual(stats.capacity_group_peaks, (("shared-fabric", 2),))
-        self.assertEqual(simulate(plan, _INPUTS), ((10, 49, 131),) * 3)
+        self.assertEqual(replay_plan(plan, _INPUTS).values, ((10, 49, 131),) * 3)
         values, origins = _replay(export_msccl_xml(plan), _INPUTS)
         self.assertEqual(values, ((10, 49, 131),) * 3)
         self.assertEqual(
@@ -110,7 +110,7 @@ class AuthoredProgramTests(unittest.TestCase):
 
         reversed_ops = replace(program, operations=program.operations[::-1])
         self.assertEqual(
-            simulate(compile_program(topology, reversed_ops), _INPUTS), values
+            replay_plan(compile_program(topology, reversed_ops), _INPUTS).values, values
         )
         stricter = replace(
             topology,
@@ -129,7 +129,9 @@ class AuthoredProgramTests(unittest.TestCase):
             (Slot(1, 0), Slot(1, 1), Slot(0, 0), Slot(0, 1)),
         )
         self.assertEqual(validate(plan).capacity_group_peaks, (("fabric", 1),))
-        self.assertEqual(simulate(plan, ((2, 3), (5, 7), ())), ((), (), (2, 7)))
+        self.assertEqual(
+            replay_plan(plan, ((2, 3), (5, 7), ())).values, ((), (), (2, 7))
+        )
 
         impossible = replace(
             program,
@@ -165,7 +167,7 @@ class AuthoredProgramTests(unittest.TestCase):
         )
         plan = compile_program(topology, delayed)
         self.assertEqual(plan.rounds[:2], ((), ()))
-        self.assertEqual(simulate(plan, ((14,), (9,))), ((), (14,)))
+        self.assertEqual(replay_plan(plan, ((14,), (9,))).values, ((), (14,)))
 
         local = ScheduleProgram(
             Request("allgather", 1),
@@ -338,7 +340,7 @@ class AuthoredProgramTests(unittest.TestCase):
         )
         self.assertEqual(schedule.returncode, 0, schedule.stderr)
         self.assertEqual(
-            simulate(read_plan(json.loads(schedule.stdout)), _INPUTS),
+            replay_plan(read_plan(json.loads(schedule.stdout)), _INPUTS).values,
             ((10, 49, 131),) * 3,
         )
         xml = command(

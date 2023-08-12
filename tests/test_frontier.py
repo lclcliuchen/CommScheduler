@@ -13,8 +13,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 from msccl.exact import _Encoding, _ExactUnproved
@@ -109,7 +109,9 @@ class FrontierOptionsTests(unittest.TestCase):
             )
             self.assertTrue(local.complete)
             self.assertEqual(_metrics(local), [(0, 0)])
-            self.assertEqual(simulate(local.points[0].plan, ((19,),)), ((19,),))
+            self.assertEqual(
+                replay_plan(local.points[0].plan, ((19,),)).values, ((19,),)
+            )
             unreachable = compile_pareto_frontier(
                 Topology(5, topology.links[:1]),
                 request,
@@ -164,7 +166,9 @@ class FrontierProofTests(unittest.TestCase):
                 (stats.rounds, stats.transfers), (point.rounds, point.transfers)
             )
             self.assertEqual(point.transfers, expected[point.rounds])
-            self.assertEqual(simulate(point.plan, inputs), ((), (), (), (29,), (29,)))
+            self.assertEqual(
+                replay_plan(point.plan, inputs).values, ((), (), (), (29,), (29,))
+            )
             xml = read_msccl_xml(export_msccl_xml(point.plan))
             self.assertEqual(
                 replay_runtime_program(xml, inputs, request=request).origins,
@@ -206,7 +210,9 @@ class FrontierProofTests(unittest.TestCase):
         )
         self.assertTrue(result.complete)
         self.assertEqual(_metrics(result), [(2, 2)])
-        self.assertEqual(simulate(result.points[0].plan, ((8,), (-2,))), ((6,), (6,)))
+        self.assertEqual(
+            replay_plan(result.points[0].plan, ((8,), (-2,))).values, ((6,), (6,))
+        )
 
     def test_optional_cut_budget_preserves_the_same_frontier(self):
         topology, request = _tradeoff()
@@ -264,7 +270,8 @@ class FrontierProofTests(unittest.TestCase):
         self.assertTrue(result.complete)
         self.assertEqual(_metrics(result), [(3, 8)])
         self.assertEqual(
-            simulate(result.points[0].plan, ((7, 8), (), (), (), ())), ((7, 8),) * 5
+            replay_plan(result.points[0].plan, ((7, 8), (), (), (), ())).values,
+            ((7, 8),) * 5,
         )
 
     def test_partial_proofs_survive_a_model_or_time_limit(self):

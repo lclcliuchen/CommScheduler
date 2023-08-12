@@ -13,7 +13,7 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.io import (
@@ -53,7 +53,7 @@ class PlannerTests(unittest.TestCase):
                     plan = compile_plan(
                         Topology.preset(shape, 3), Request(name, 2, root)
                     )
-                    self.assertEqual(simulate(plan, inputs), outputs)
+                    self.assertEqual(replay_plan(plan, inputs).values, outputs)
                     stats = validate(plan)
                     self.assertEqual(stats.peak_link_load, 1)
                     self.assertGreater(stats.transfers, 0)
@@ -73,7 +73,7 @@ class PlannerTests(unittest.TestCase):
                 request = Request(name, 2, 0 if name == "broadcast" else None)
                 plan = compile_plan(Topology.preset("ring", 1), request)
                 self.assertEqual(plan.rounds, ())
-                self.assertEqual(simulate(plan, [[3, -7]]), ((3, -7),))
+                self.assertEqual(replay_plan(plan, [[3, -7]]).values, ((3, -7),))
 
     def test_higher_cost_direct_route_yields_to_weighted_two_hop_route(self):
         topology = Topology(
@@ -84,7 +84,7 @@ class PlannerTests(unittest.TestCase):
             (op.source.rank, op.target.rank) for row in plan.rounds for op in row
         ]
         self.assertEqual(transfers, [(0, 1), (1, 2)])
-        self.assertEqual(simulate(plan, [[9], [], []]), ((9,),) * 3)
+        self.assertEqual(replay_plan(plan, [[9], [], []]).values, ((9,),) * 3)
         with self.assertRaisesRegex(ValueError, "cannot receive contributions"):
             compile_plan(topology, Request("allreduce", 1))
 
@@ -102,7 +102,9 @@ class PlannerTests(unittest.TestCase):
         baseline = compile_plan(topology, request)
 
         self.assertEqual((validate(baseline).rounds, validate(direct).rounds), (5, 4))
-        self.assertEqual(simulate(direct, [[1, 2, 3, 4], [], []]), ((1, 2, 3, 4),) * 3)
+        self.assertEqual(
+            replay_plan(direct, [[1, 2, 3, 4], [], []]).values, ((1, 2, 3, 4),) * 3
+        )
         self.assertEqual({op.source.rank for row in direct.rounds for op in row}, {0})
 
     def test_capacity_routes_win_when_low_cost_and_shortest_hop_link_is_narrow(self):
@@ -164,7 +166,9 @@ class PlannerTests(unittest.TestCase):
 
         self.assertEqual((validate(direct).rounds, validate(scheduled).rounds), (2, 3))
         self.assertEqual(validate(scheduled).capacity_group_peaks, (("nic", 2),))
-        self.assertEqual(simulate(scheduled, [[5, 7, 9], [], []]), ((5, 7, 9),) * 3)
+        self.assertEqual(
+            replay_plan(scheduled, [[5, 7, 9], [], []]).values, ((5, 7, 9),) * 3
+        )
         with self.assertRaisesRegex(
             ValueError, "round 0 exceeds shared capacity of group 'nic'"
         ):
@@ -212,7 +216,7 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(
             validate(plan).capacity_group_peaks, (("fabric", 1), ("return", 0))
         )
-        self.assertEqual(simulate(plan, [[1, 2], [], []]), ((1, 2),) * 3)
+        self.assertEqual(replay_plan(plan, [[1, 2], [], []]).values, ((1, 2),) * 3)
 
     def test_json_roundtrip_is_independent_of_link_input_order(self):
         topology = Topology.preset("complete", 4, capacity=2)
@@ -254,7 +258,8 @@ class CustomCollectiveTests(unittest.TestCase):
         )
         plan = compile_plan(topology, spec, routing="compare")
         self.assertEqual(
-            simulate(plan, [[4, 8], [6], [], [], [3]]), ((), (), (10, 8), (4,), (3,))
+            replay_plan(plan, [[4, 8], [6], [], [], [3]]).values,
+            ((), (), (10, 8), (4,), (3,)),
         )
         # The first input reaches rank 1 once, even though two destinations use it.
         stats = validate(plan)
@@ -306,10 +311,10 @@ class CustomCollectiveTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "rank 1 output 0 has incorrect collective provenance"
         ):
-            simulate(
+            replay_plan(
                 replace(plan, outputs=((), tuple(reversed(plan.outputs[1])))),
                 [[5, 5], []],
-            )
+            ).values
         with self.assertRaisesRegex(ValueError, "output slots do not match"):
             replace(plan, outputs=((), ()))
 
@@ -351,7 +356,7 @@ class VerifierTests(unittest.TestCase):
         plan = compile_plan(topology, Request("allgather", 1))
         bad = replace(plan, outputs=(tuple(reversed(plan.outputs[0])), plan.outputs[1]))
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
-            simulate(bad, [[5], [5]])
+            replay_plan(bad, [[5], [5]]).values
 
     def test_duplicate_contribution_is_rejected_after_structurally_valid_sum(self):
         topology = Topology.preset("line", 2)
@@ -383,7 +388,7 @@ class VerifierTests(unittest.TestCase):
             compile_plan(Topology.preset("line", 2), Request("broadcast", 1, 2))
         plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
         with self.assertRaisesRegex(ValueError, "finite number"):
-            simulate(plan, [[float("inf")], [1]])
+            replay_plan(plan, [[float("inf")], [1]]).values
         with self.assertRaisesRegex(ValueError, "format"):
             read_plan({**plan_document(plan), "format": "old"})
         with self.assertRaisesRegex(ValueError, "outside the topology"):

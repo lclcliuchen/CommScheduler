@@ -20,7 +20,7 @@ from msccl import (
     compile_program,
     export_msccl_xml,
     read_program,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.check import _expected
@@ -211,7 +211,8 @@ class CompactXMLTests(unittest.TestCase):
                 document, inputs, rank_order=order
             )
             self.assertEqual(
-                values, tuple(simulate(plan, iteration) for iteration in inputs)
+                values,
+                tuple(replay_plan(plan, iteration).values for iteration in inputs),
             )
             self.assertEqual(origins, (expected,) * len(inputs))
             self.assertTrue(all(amount <= 2 for amount in peak.values()))

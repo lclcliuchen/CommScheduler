@@ -25,7 +25,7 @@ from msccl import (
     export_fused_reduction_xml,
     fused_reduction_document,
     read_fused_reduction,
-    simulate,
+    replay_plan,
     validate_fused_reduction,
 )
 from msccl.exact import _ExactUnproved
@@ -95,7 +95,7 @@ class FusedWireTraceTests(unittest.TestCase):
         self.assertEqual([len(operations) for operations in expanded.rounds], [1, 1, 2])
         self.assertEqual(expanded.rounds[0][0].source, self.forward.source)
         self.assertEqual(expanded.rounds[1][0].source, self.backward.source)
-        self.assertEqual(simulate(expanded, ((7,), (11,))), ((18,), (18,)))
+        self.assertEqual(replay_plan(expanded, ((7,), (11,))).values, ((18,), (18,)))
         native = export_fused_reduction_xml(restored)
         expected = ((18, frozenset(((0, 0), (1, 0)))),)
         self.assertEqual(replay_fused_xml(native, ((7,), (11,)), 1), (expected,) * 2)
@@ -208,7 +208,7 @@ class ExactWireBudgetTests(unittest.TestCase):
                 native = replay_fused_xml(export_fused_reduction_xml(trace), inputs, 1)
                 self.assertEqual(
                     tuple(tuple(value for value, _ in row) for row in native),
-                    simulate(expanded, inputs),
+                    replay_plan(expanded, inputs).values,
                 )
 
     def test_overlapping_capacity_groups_require_actually_packable_rounds(self):

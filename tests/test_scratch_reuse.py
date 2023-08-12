@@ -20,8 +20,8 @@ from msccl import (
     export_msccl_xml,
     read_msccl_xml,
     read_program,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate_runtime_program,
     verify_runtime_replay,
 )
@@ -118,7 +118,7 @@ class ScratchReuseTests(unittest.TestCase):
 
         inputs = [[rank * 41 + index for index in range(12)] for rank in range(4)]
         result = replay_runtime_program(reuse, inputs)
-        self.assertEqual(result.values, simulate(plan, inputs))
+        self.assertEqual(result.values, replay_plan(plan, inputs).values)
         self.assertEqual(result, replay_runtime_program(base, inputs))
         query = CatalogQuery("reduce-scatter", 4, 6, 4)
         message = [[rank * 83 + index for index in range(24)] for rank in range(4)]

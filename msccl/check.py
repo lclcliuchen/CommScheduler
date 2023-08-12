@@ -169,24 +169,3 @@ def _numeric_sum(values):
     if not _finite_number(result):
         raise ValueError("numeric reduction produced a non-finite value")
     return result
-
-
-def simulate(plan: Plan, inputs) -> tuple[tuple[int | float, ...], ...]:
-    """Validate and execute the plan for small finite numeric inputs."""
-    ranks = plan.topology.ranks
-    if not isinstance(inputs, (list, tuple)) or len(inputs) != ranks:
-        raise ValueError(
-            f"schedule replay requires one input list for each of the {ranks} ranks"
-        )
-    initial = {}
-    for rank, row in enumerate(inputs):
-        count = plan.request.input_count(ranks, rank)
-        if not isinstance(row, (list, tuple)) or len(row) != count:
-            raise ValueError(f"rank {rank} requires {count} input values")
-        for index, value in enumerate(row):
-            if not _finite_number(value):
-                raise ValueError(f"rank {rank} input {index} must be a finite number")
-            initial[Slot(rank, index)] = value
-    validate(plan)
-    outputs, _ = _execute(plan, initial, _numeric_sum)
-    return outputs

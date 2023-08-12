@@ -23,8 +23,8 @@ from msccl import (
     export_msccl_xml,
     read_distributed_alltoall,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 
@@ -89,7 +89,7 @@ class DistributedExactOptionsTests(unittest.TestCase):
             )
             self.assertEqual(local.routes, ())
             self.assertEqual(local.plan.rounds, ())
-            self.assertEqual(simulate(local.plan, [[25]]), ((25,),))
+            self.assertEqual(replay_plan(local.plan, [[25]]).values, ((25,),))
             with self.assertRaisesRegex(ValueError, "no route that fits"):
                 compile_distributed_alltoall(
                     topology, hosts, mode="exact", max_rounds=1
@@ -153,8 +153,8 @@ class DistributedExactTests(unittest.TestCase):
                     topology, Request("alltoall", 1), routing="exact", timeout_ms=1500
                 )
                 self.assertEqual(validate(reference).rounds, minimum)
-                self.assertEqual(simulate(reference, inputs), expected)
-                self.assertEqual(simulate(exact.plan, inputs), expected)
+                self.assertEqual(replay_plan(reference, inputs).values, expected)
+                self.assertEqual(replay_plan(exact.plan, inputs).values, expected)
                 witness = distributed_alltoall_document(exact)
                 self.assertEqual(read_distributed_alltoall(witness), exact)
                 result = replay_runtime_program(
@@ -180,7 +180,7 @@ class DistributedExactTests(unittest.TestCase):
             ring, singleton_hosts, allow_relay=True, mode="exact", max_rounds=8
         )
         self.assertEqual(validate(exact.plan).rounds, 3)
-        self.assertEqual(simulate(exact.plan, _inputs(3, 1)), _expected(3, 1))
+        self.assertEqual(replay_plan(exact.plan, _inputs(3, 1)).values, _expected(3, 1))
         self.assertEqual(
             next(
                 route.path

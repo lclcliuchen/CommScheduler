@@ -16,7 +16,7 @@ from msccl import (
     Transfer,
     compile_plan,
     export_msccl_xml,
-    simulate,
+    replay_plan,
     validate,
 )
 from msccl.composition import compose_plans
@@ -41,9 +41,10 @@ class CompositionTests(unittest.TestCase):
             )
         )
         inputs = [[4, 6, 9, 11], [12, 21, 33, 45]]
-        self.assertEqual(simulate(plan, inputs), ((16, 27, 42, 56),) * 2)
+        self.assertEqual(replay_plan(plan, inputs).values, ((16, 27, 42, 56),) * 2)
         self.assertEqual(
-            simulate(plan, inputs), simulate(gather, simulate(scatter, inputs))
+            replay_plan(plan, inputs).values,
+            replay_plan(gather, replay_plan(scatter, inputs).values).values,
         )
         self.assertEqual(plan, read_plan(plan_document(plan)))
 
@@ -69,7 +70,7 @@ class CompositionTests(unittest.TestCase):
         outputs, contributors = _replay(export_msccl_xml(plan, channels=2), inputs)
         expected = (tuple(map(sum, zip(*inputs))),) * 3
         self.assertEqual(outputs, expected)
-        self.assertEqual(simulate(plan, inputs), expected)
+        self.assertEqual(replay_plan(plan, inputs).values, expected)
         self.assertEqual(
             contributors,
             (
@@ -96,10 +97,12 @@ class CompositionTests(unittest.TestCase):
         plan = compose_plans(iter((exchange, mixing, gather)))
         self.assertEqual(plan.request, CustomRequest((2, 2), (sources, sources)))
         inputs = [[4, 7], [10, 20]]
-        self.assertEqual(simulate(plan, inputs), ((11, 30),) * 2)
+        self.assertEqual(replay_plan(plan, inputs).values, ((11, 30),) * 2)
         self.assertEqual(
-            simulate(plan, inputs),
-            simulate(gather, simulate(mixing, simulate(exchange, inputs))),
+            replay_plan(plan, inputs).values,
+            replay_plan(
+                gather, replay_plan(mixing, replay_plan(exchange, inputs).values).values
+            ).values,
         )
 
     def test_diagnostic_rejects_aliases_that_double_count_one_original_slot(self):
@@ -107,7 +110,9 @@ class CompositionTests(unittest.TestCase):
         duplicate = CustomRequest((1,), (((Slot(0, 0),), (Slot(0, 0),)),))
         combine = CustomRequest((2,), (((Slot(0, 0), Slot(0, 1)),),))
         stages = tuple(compile_plan(topology, spec) for spec in (duplicate, combine))
-        self.assertEqual(simulate(stages[1], simulate(stages[0], [[3]])), ((6,),))
+        self.assertEqual(
+            replay_plan(stages[1], replay_plan(stages[0], [[3]]).values).values, ((6,),)
+        )
         with self.assertRaisesRegex(
             ValueError,
             "stage 2 reduction at rank 0 would count original input 0:0 twice",
@@ -134,7 +139,7 @@ class CompositionTests(unittest.TestCase):
             composed.request,
             CustomRequest((1, 0), ((), ((Slot(0, 0),), (Slot(0, 0),)))),
         )
-        self.assertEqual(simulate(composed, [[13], []]), ((), (13, 13)))
+        self.assertEqual(replay_plan(composed, [[13], []]).values, ((), (13, 13)))
 
     def test_checks_topology_extents_and_stage_validity_before_composing(self):
         topology = Topology.preset("line", 2)
@@ -196,9 +201,9 @@ class CompositionTests(unittest.TestCase):
         scatter = compile_plan(topology, Request("reduce-scatter", 1))
         gather = compile_plan(topology, Request("allgather", 1))
         self.assertEqual(
-            simulate(
+            replay_plan(
                 compose_plans((scatter, gather), max_work_items=50), [[1, 2], [3, 4]]
-            ),
+            ).values,
             ((4, 6),) * 2,
         )
         with self.assertRaisesRegex(

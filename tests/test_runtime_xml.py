@@ -16,7 +16,7 @@ from msccl import (
     Transfer,
     compile_plan,
     export_msccl_xml,
-    simulate,
+    replay_plan,
 )
 from msccl.check import _expected
 
@@ -218,7 +218,7 @@ class RuntimeXMLTests(unittest.TestCase):
     def assert_replays_plan(self, plan, inputs, **options):
         xml = export_msccl_xml(plan, **options)
         values, origins = _replay(xml, inputs)
-        self.assertEqual(values, simulate(plan, inputs))
+        self.assertEqual(values, replay_plan(plan, inputs).values)
         self.assertEqual(
             origins,
             tuple(

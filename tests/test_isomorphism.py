@@ -17,8 +17,8 @@ from msccl import (
     compile_plan,
     export_msccl_xml,
     read_msccl_xml,
+    replay_plan,
     replay_runtime_program,
-    simulate,
     validate,
 )
 from msccl.io import read_topology
@@ -212,11 +212,11 @@ class IsomorphismTests(unittest.TestCase):
                     peer_chunks=2 if kind in {"alltoall", "reduce-scatter"} else None,
                 )
                 expected = _move_rows(
-                    simulate(plan, inputs),
+                    replay_plan(plan, inputs).values,
                     mapping,
                     peer_chunks=2 if kind in {"allgather", "alltoall"} else None,
                 )
-                self.assertEqual(simulate(relocated, moved_inputs), expected)
+                self.assertEqual(replay_plan(relocated, moved_inputs).values, expected)
                 self.assertEqual(validate(relocated).rounds, validate(plan).rounds)
                 self.assertEqual(
                     validate(relocated).transfers, validate(plan).transfers
@@ -256,7 +256,8 @@ class IsomorphismTests(unittest.TestCase):
         )
         inputs = [[5, 7], [], [11], [13]]
         self.assertEqual(
-            simulate(relocated, _move_rows(inputs, mapping)), ((13, 5), (7,), (18,), ())
+            replay_plan(relocated, _move_rows(inputs, mapping)).values,
+            ((13, 5), (7,), (18,), ()),
         )
 
     @unittest.skipUnless(
@@ -269,7 +270,9 @@ class IsomorphismTests(unittest.TestCase):
         original = compile_plan(source, Request("allreduce", 1), routing="exact")
         transplanted = transplant_plan(original, target, mapping)
         self.assertEqual(validate(transplanted).rounds, validate(original).rounds)
-        self.assertEqual(simulate(transplanted, [[11], [7], [5]]), ((23,),) * 3)
+        self.assertEqual(
+            replay_plan(transplanted, [[11], [7], [5]]).values, ((23,),) * 3
+        )
         self.assertEqual(transplant_plan(transplanted, source, mapping), original)
 
     def test_rejects_invalid_or_incompatible_mappings_and_malformed_input(self):
