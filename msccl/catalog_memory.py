@@ -47,7 +47,7 @@ def entry_scratch(entry: CatalogEntry) -> EntryScratch:
         protocol=stats.protocol.value,
         chunks_per_loop=stats.chunks_per_loop,
         xml_max_bytes=stats.max_bytes,
-        selection_max_bytes=min(entry.max_bytes, stats.supported_max_bytes),
+        selection_max_bytes=entry._selection_ceiling(),
         slots=stats.scratch_chunks,
         reserved_bytes=_registration_scratch_bytes(stats, f"entry {entry.id!r}"),
     )

@@ -4,7 +4,7 @@
 
 from dataclasses import dataclass
 
-from .catalog import CatalogQuery
+from .catalog import CatalogQuery, _selector_upper_bytes
 from .catalog_memory import _registration_scratch_bytes
 from .message import _check_program_query
 from .runtime_protocol import RuntimeProtocol, _primitive_chunk_limit
@@ -22,7 +22,6 @@ _STOCK_CALLS = {
     "alltoall": "ncclAllToAll",
     "reduce_scatter": "ncclReduceScatter",
 }
-_MAX_SELECTABLE_ELEMENTS = (1 << 31) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,16 +74,13 @@ def inspect_stock_launch(program: RuntimeProgram, query: CatalogQuery) -> StockL
     if stats.ranks < 2:
         raise ValueError("legacy stock launches require at least two ranks")
     width, grid_width = _check_program_query(program, query)
-    selection_unit = "bytes" if query.collective == "allgather" else "elements"
-    selection_count = (
-        query.message_bytes if selection_unit == "bytes" else query.total_elements
-    )
-    if query.collective == "alltoall":
-        if stats.name == "2D":
-            raise ValueError("native 2D AllToAll selects a different execution path")
-    elif selection_count > _MAX_SELECTABLE_ELEMENTS:
+    if query.collective == "alltoall" and stats.name == "2D":
+        raise ValueError("native 2D AllToAll selects a different execution path")
+    if query.message_bytes >= _selector_upper_bytes(
+        query.collective, query.element_bytes
+    ):
         raise ValueError(
-            f"total call {selection_unit} exceed the selector's signed integer range"
+            f"total call {query.selection_unit} exceed the selector's signed integer range"
         )
     chunk_bytes = width * query.element_bytes
     aligned = _program_for_message(program, chunk_bytes)
@@ -125,8 +121,8 @@ def inspect_stock_launch(program: RuntimeProgram, query: CatalogQuery) -> StockL
         stats.inplace,
         query.count,
         query.total_elements,
-        selection_count,
-        selection_unit,
+        query.selection_count,
+        query.selection_unit,
         query.dtype,
         query.element_bytes,
         query.message_bytes,

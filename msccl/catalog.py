@@ -32,6 +32,8 @@ _MAX_MANIFEST_BYTES = 512 * 1024
 _MAX_ASSET_BYTES = 16 * 1024 * 1024
 _MAX_ENTRIES = 128
 _MAX_MESSAGE_BYTES = (1 << 63) - 1
+_SIGNED_SELECTION_LIMIT = 1 << 31
+_SCALAR_WIDTHS = (1, 2, 4, 8)
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _RANK_MULTIPLIED = {"allgather", "alltoall", "reduce_scatter"}
@@ -39,7 +41,7 @@ _COLLECTIVES = _RANK_MULTIPLIED | {"allreduce", "custom"}
 
 
 def _scalar_width(value):
-    if type(value) is not int or value not in (1, 2, 4, 8):
+    if type(value) is not int or value not in _SCALAR_WIDTHS:
         raise ValueError("element_bytes must be 1, 2, 4, or 8")
 
 
@@ -66,6 +68,14 @@ def _multiplier(collective, ranks):
 def _first_multiple(lower, upper, alignment):
     first = max(alignment, ((lower + alignment - 1) // alignment) * alignment)
     return first if first < upper else None
+
+
+def _selector_upper_bytes(collective, width):
+    if collective == "allgather":
+        return _SIGNED_SELECTION_LIMIT
+    if collective == "alltoall":
+        return _MAX_MESSAGE_BYTES + 1
+    return _SIGNED_SELECTION_LIMIT * width
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +135,18 @@ class CatalogQuery:
     def message_bytes(self) -> int:
         return self.total_elements * self.element_bytes
 
+    @property
+    def selection_unit(self) -> str:
+        return "bytes" if self.collective == "allgather" else "elements"
+
+    @property
+    def selection_count(self) -> int:
+        return (
+            self.message_bytes
+            if self.selection_unit == "bytes"
+            else self.total_elements
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class CatalogEntry:
@@ -183,14 +205,20 @@ class CatalogEntry:
             ),
         )
         object.__setattr__(self, "program", program)
-        supported = (None,) if self.dtypes is None else self.dtypes
-        for dtype in supported:
-            width = 1 if dtype is None else _element_bytes(dtype, None)
-            if self.first_compatible_bytes(width, dtype=dtype) is None:
-                suffix = "" if dtype is None else f" for {dtype}"
+        if self.dtypes is None:
+            if not any(
+                self.compatible_message_bytes(width) for width in _SCALAR_WIDTHS
+            ):
                 raise ValueError(
-                    f"catalog entry {self.id!r} has an unreachable byte window{suffix}"
+                    f"catalog entry {self.id!r} has an unreachable byte window"
                 )
+        else:
+            for dtype in self.dtypes:
+                width = _element_bytes(dtype, None)
+                if self.first_compatible_bytes(width, dtype=dtype) is None:
+                    raise ValueError(
+                        f"catalog entry {self.id!r} has an unreachable byte window for {dtype}"
+                    )
 
     def first_compatible_bytes(
         self, element_bytes: int, *, dtype: DType | str | None = None
@@ -217,10 +245,26 @@ class CatalogEntry:
             return range(0)
         stats = self.program.stats
         stride = lcm(_multiplier(stats.collective, stats.ranks), stats.chunks_per_loop)
-        upper = min(self.max_bytes, stats.supported_max_bytes)
+        upper = self._selection_upper_bytes(element_bytes)
         step = stride * element_bytes
         first = _first_multiple(self.min_bytes, upper, step)
         return range(0) if first is None else range(first, upper, step)
+
+    def _selection_upper_bytes(self, width):
+        stats = self.program.stats
+        return min(
+            self.max_bytes,
+            stats.supported_max_bytes,
+            _selector_upper_bytes(stats.collective, width),
+        )
+
+    def _selection_ceiling(self):
+        widest = (
+            _SCALAR_WIDTHS[-1]
+            if self.dtypes is None
+            else max(_element_bytes(dtype, None) for dtype in self.dtypes)
+        )
+        return self._selection_upper_bytes(widest)
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,18 +282,16 @@ def _family(entry):
     return stats.collective, stats.ranks, stats.inplace, entry.request
 
 
-def _overlap_width(entry, peer):
+def _overlap_widths(entry, peer):
     if entry.dtypes is None and peer.dtypes is None:
-        return 1
+        return _SCALAR_WIDTHS
     if entry.dtypes is None:
         shared = peer.dtypes
     elif peer.dtypes is None:
         shared = entry.dtypes
     else:
         shared = set(entry.dtypes).intersection(peer.dtypes)
-    # Supported widths are nested powers of two. Any alignment of a larger
-    # common width also aligns to the smallest common width.
-    return min((_element_bytes(dtype, None) for dtype in shared), default=None)
+    return tuple(sorted({_element_bytes(dtype, None) for dtype in shared}))
 
 
 def _check_conflicts(entries):
@@ -258,30 +300,26 @@ def _check_conflicts(entries):
         peers = families.setdefault((*_family(entry), entry.priority), [])
         here = entry.program.stats
         for peer in peers:
-            width = _overlap_width(entry, peer)
-            if width is None:
-                continue
             there = peer.program.stats
             every = lcm(
                 _multiplier(here.collective, here.ranks),
                 here.chunks_per_loop,
                 there.chunks_per_loop,
             )
-            first = _first_multiple(
-                max(entry.min_bytes, peer.min_bytes),
-                min(
-                    entry.max_bytes,
-                    peer.max_bytes,
-                    here.supported_max_bytes,
-                    there.supported_max_bytes,
-                ),
-                every * width,
-            )
-            if first is not None:
-                raise ValueError(
-                    f"catalog entries {peer.id!r} and {entry.id!r} overlap at "
-                    f"{first} bytes with equal priority"
+            for width in _overlap_widths(entry, peer):
+                first = _first_multiple(
+                    max(entry.min_bytes, peer.min_bytes),
+                    min(
+                        entry._selection_upper_bytes(width),
+                        peer._selection_upper_bytes(width),
+                    ),
+                    every * width,
                 )
+                if first is not None:
+                    raise ValueError(
+                        f"catalog entries {peer.id!r} and {entry.id!r} overlap at "
+                        f"{first} bytes with equal priority"
+                    )
         peers.append(entry)
 
 
@@ -310,6 +348,14 @@ def _incompatibilities(entry, query):
         reasons.append("message bytes are outside the half-open window")
     elif query.message_bytes >= program.supported_max_bytes:
         reasons.append("message exceeds the protocol's grid iteration limit")
+    elif (
+        program.collective == query.collective
+        and query.message_bytes
+        >= _selector_upper_bytes(program.collective, query.element_bytes)
+    ):
+        reasons.append(
+            f"total call {query.selection_unit} exceed the selector's signed integer range"
+        )
     if query.total_elements % program.chunks_per_loop:
         reasons.append("total elements do not divide evenly into loop chunks")
     if query.topology is not None:

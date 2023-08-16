@@ -97,16 +97,17 @@ msccl select-runtime examples/runtime-catalog/catalog.json allreduce \
 The catalog binds local XML assets by SHA-256. A call matches a program when
 the collective, rank count, buffer layout, half-open byte window, and loop
 chunk alignment agree. The eligible entry with the highest priority wins.
-The command prints its asset and checksum, along with the reason for each
-rejected or lower-priority entry. The example selects `basic` at 36 bytes
+The command prints its asset and checksum, the dispatch count and unit,
+and the reason for each rejected or lower-priority entry. The example selects `basic` at 36 bytes
 because nine elements cannot divide into `wide`'s two loop chunks.
 
 Use `--protocol` to require a protocol and `--topology` to check the program's
 required directed links. Low-latency entries also check the pinned
-grid iteration limit. For a custom
+grid iteration limit. Catalog selection enforces the native count range
+for each call layout. For a custom
 program, also provide the request with `--spec`. In Python,
 `load_runtime_catalog(path).select(CatalogQuery(...))` returns a verified
-entry, and `.inspect(query)` provides diagnostics for every entry.
+entry, and `.inspect(query)` provides diagnostics for every entry. [Runtime call geometry](runtime.md#check-the-memory-layout-for-a-stock-call)
 For legacy input accumulators, opt in at the catalog entry with
 `"allow_input_writes": true` and at selection or message replay with
 `--allow-input-writes` (Python `CatalogQuery(allow_input_writes=True, ...)`).

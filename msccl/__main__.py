@@ -1300,6 +1300,8 @@ def _select_runtime(args):
     )
     report = {
         "message_bytes": query.message_bytes,
+        "selection_count": query.selection_count,
+        "selection_unit": query.selection_unit,
         "selected": (
             {"id": selected.id, "asset": selected.asset, "sha256": selected.sha256}
             if selected is not None

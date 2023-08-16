@@ -111,6 +111,12 @@ multiplier is the communicator size for AllGather, AllToAll and
 ReduceScatter. A catalog that restricts scalar types uses those types
 alone. Otherwise widths of 1, 2, 4 and 8 bytes are considered.
 
+AllGather is limited by the native signed byte count. AllReduce,
+ReduceScatter and the custom entry point are limited by a signed element
+count, so their byte ceiling depends on the scalar width. AllToAll uses
+its direct size-based selector. Capacity preserves aligned calls inside
+each applicable limit. [Runtime call geometry](runtime.md#check-the-memory-layout-for-a-stock-call)
+
 For a rank with `s` positive scratch slots and `c` chunks per loop, the
 largest admissible XML maximum for a budget of `L` bytes is
 `floor(min(2^64 − 1, (L + 1) × c − 1) / s)`. A rank with zero slots
