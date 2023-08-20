@@ -3,6 +3,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as XML
 
 from test_cli import command
 
@@ -35,6 +36,21 @@ def _entry(name, document, **options):
 
 
 class NativeCatalogLimitTests(unittest.TestCase):
+    def test_specialized_alltoall_name_has_distinct_native_dispatch(self):
+        tree = XML.fromstring(_document("alltoall"))
+        tree.set("name", "2D")
+        with self.assertRaisesRegex(
+            ValueError, "native 2D AllToAll bypasses the catalog XML"
+        ):
+            _entry("reserved", XML.tostring(tree))
+        for name in ("2d", "2D-ring"):
+            tree.set("name", name)
+            ordinary = _entry("ordinary", XML.tostring(tree))
+            self.assertIs(
+                RuntimeCatalog((ordinary,)).select(CatalogQuery("alltoall", 2, 1, 4)),
+                ordinary,
+            )
+
     def test_gather_aligns_below_its_byte_count_and_rejects_the_first_overflow(self):
         entry = _entry("gather", _document("allgather"), dtypes=("int32",))
         catalog = RuntimeCatalog((entry,))

@@ -181,8 +181,15 @@ class CatalogEntry:
         program = read_msccl_xml(document, allow_input_writes=self.allow_input_writes)
         validate_runtime_program(program, request=self.request)
         stats = program.stats
-        if stats.collective == "alltoall" and stats.inplace:
-            raise ValueError("in-place alltoall is unavailable in the pinned runtime")
+        if stats.collective == "alltoall":
+            if stats.inplace:
+                raise ValueError(
+                    "in-place alltoall is unavailable in the pinned runtime"
+                )
+            if stats.name == "2D":
+                raise ValueError(
+                    "native 2D AllToAll bypasses the catalog XML instruction graph"
+                )
         lower = stats.min_bytes if self.min_bytes is None else self.min_bytes
         upper = stats.max_bytes if self.max_bytes is None else self.max_bytes
         if (

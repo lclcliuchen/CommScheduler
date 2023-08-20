@@ -108,6 +108,8 @@ for each call layout. For a custom
 program, also provide the request with `--spec`. In Python,
 `load_runtime_catalog(path).select(CatalogQuery(...))` returns a verified
 entry, and `.inspect(query)` provides diagnostics for every entry. [Runtime call geometry](runtime.md#check-the-memory-layout-for-a-stock-call)
+The AllToAll name `2D` invokes a separate native implementation and is reserved
+outside the catalog's verified XML programs. [Pinned AllToAll dispatcher](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/all_to_all.cc#L45-L106)
 For legacy input accumulators, opt in at the catalog entry with
 `"allow_input_writes": true` and at selection or message replay with
 `--allow-input-writes` (Python `CatalogQuery(allow_input_writes=True, ...)`).
