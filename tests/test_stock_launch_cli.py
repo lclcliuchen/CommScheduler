@@ -11,6 +11,33 @@ from msccl import Request, Topology, compile_plan, export_msccl_xml
 
 
 class StockLaunchCLITests(unittest.TestCase):
+    def test_catalog_preflight_reports_the_selected_program_and_shared_scratch(self):
+        args = (
+            "check-stock-launch",
+            "allreduce",
+            "--ranks",
+            2,
+            "--dtype",
+            "int32",
+            "--catalog",
+            "examples/runtime-catalog/catalog.json",
+            "--count",
+        )
+        selected = command(*args, 8)
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        report = json.loads(selected.stdout)
+        self.assertEqual(report["catalog_entry"], "wide")
+        self.assertEqual(report["catalog_registered_scratch_bytes"], [128, 64])
+        self.assertEqual(
+            [rank["registered_scratch_bytes"] for rank in report["by_rank"]], [64, 64]
+        )
+        self.assertEqual(
+            [rank["scratch_bytes"] for rank in report["by_rank"]], [16, 16]
+        )
+        missed = command(*args, 16)
+        self.assertEqual(missed.returncode, 2, missed.stderr)
+        self.assertIn("no stock catalog program is compatible", missed.stderr)
+
     def test_inplace_rank_pointers_and_failed_alignment_leave_report_intact(self):
         plan = compile_plan(Topology.preset("ring", 3), Request("allgather", 2))
         xml = export_msccl_xml(plan, protocol="LL128", inplace=True, compact=True)

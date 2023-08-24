@@ -100,7 +100,7 @@ from . import (
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
 from .catalog_capacity import capacity_document
 from .catalog_compaction import write_compact_catalog
-from .catalog_memory import scratch_document
+from .catalog_memory import catalog_scratch, scratch_document
 from .composition import DEFAULT_COMPOSITION_WORK_ITEMS
 from .distributed import DEFAULT_DISTRIBUTED_WORK_ITEMS
 from .exact import DEFAULT_EXACT_TIMEOUT_MS
@@ -979,9 +979,29 @@ def _check_stock_launch(args):
     if args.xml == args.topology == "-":
         raise ValueError("only one input document can come from standard input")
     query = _catalog_query(args)
-    program = _runtime_program(args.xml, allow_input_writes=query.allow_input_writes)
+    catalog_fields = {}
+    if args.catalog is None:
+        program = _runtime_program(
+            args.xml, allow_input_writes=query.allow_input_writes
+        )
+    else:
+        catalog = load_runtime_catalog(args.catalog)
+        entry = catalog.select(query)
+        if entry is None:
+            raise ValueError("no stock catalog program is compatible with this call")
+        program = entry.program
+        (communicator,) = catalog_scratch(catalog, ranks=query.ranks)
+        catalog_fields = {
+            "catalog_entry": entry.id,
+            "catalog_registered_scratch_bytes": [
+                rank.reserved_bytes for rank in communicator.by_rank
+            ],
+        }
     launch = inspect_stock_launch(program, query)
-    _write_json(args.output, {"format": "msccl.stock-launch/v1", **asdict(launch)})
+    _write_json(
+        args.output,
+        {"format": "msccl.stock-launch/v1", **asdict(launch), **catalog_fields},
+    )
 
 
 def _replay(args):
@@ -2418,9 +2438,9 @@ def _parser():
         help="check the native call and per-rank storage for stock XML",
     )
     _runtime_query_arguments(stock_launch, allow_custom=False)
-    stock_launch.add_argument(
-        "--xml", required=True, help="MSCCL runtime XML file or - for stdin"
-    )
+    stock_source = stock_launch.add_mutually_exclusive_group(required=True)
+    stock_source.add_argument("--xml", help="MSCCL runtime XML file or - for stdin")
+    stock_source.add_argument("--catalog", type=Path, help="local runtime catalog JSON")
     stock_launch.set_defaults(handler=_check_stock_launch)
     _output_argument(stock_launch)
 

@@ -110,6 +110,8 @@ link. Custom programs use `check-custom-launch` with an explicit contract.
 ```sh
 msccl check-stock-launch allgather --xml gather-inplace.xml --ranks 3 \
   --count 4 --dtype int32 --inplace
+msccl check-stock-launch allreduce --catalog examples/runtime-catalog/catalog.json \
+  --ranks 2 --count 8 --dtype int32
 ```
 
 The `allocation_bytes` array contains the separate input and output lengths
@@ -126,6 +128,8 @@ special `2D` name invokes its own runtime path. [Pinned call classifier](https:/
 
 `scratch_bytes` is the required allocation at the call size.
 `registered_scratch_bytes` is the native reservation at the XML maximum.
+With `--catalog`, the report also identifies the selected entry and its
+communicator's shared reservation in `catalog_registered_scratch_bytes`.
 For LL and LL128, the report also includes the grid iteration count and the
 maximum chunks per primitive under the default protocol payload size.
 For an explicitly authorized out-of-place ReduceScatter that updates inputs,
