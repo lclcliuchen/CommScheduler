@@ -68,6 +68,35 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_typed_catalog_deployment_reserves_within_cap_and_replays_both_calls(self):
+        observed = self.run_example("prepare_a_collective_catalog")
+        self.assertEqual(observed["scratch_limit_per_rank"], 100)
+        self.assertEqual(observed["registered_before"], [1_572_864, 524_288, 1_048_576])
+        self.assertEqual(observed["registered_after"], [97, 32, 65])
+        self.assertEqual(
+            observed["calls"],
+            [
+                {
+                    "entry": "control",
+                    "protocol": "Simple",
+                    "message_bytes": 16,
+                    "rank_zero_buffers": [16, 16],
+                    "rank_zero_scratch_bytes": 24,
+                    "checked_values": 12,
+                    "checked_contributors": 36,
+                },
+                {
+                    "entry": "snapshot",
+                    "protocol": "LL128",
+                    "message_bytes": 512,
+                    "rank_zero_buffers": [512],
+                    "rank_zero_scratch_bytes": 0,
+                    "checked_values": 384,
+                    "checked_contributors": 1152,
+                },
+            ],
+        )
+
     def test_compact_low_latency_ring_replays_the_same_values_on_both_protocols(self):
         observation = self.run_example("compact_a_low_latency_ring")
         self.assertEqual(observation["values"], [17, -3, 23, 9, -13, 41])

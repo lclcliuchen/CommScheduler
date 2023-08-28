@@ -74,6 +74,13 @@ which can be inspected separately before choosing another destination.
 The new XML may have a narrower selection window outside this catalog.
 Keep consumers of other manifests on their existing version.
 
+Run `python examples/prepare_a_collective_catalog.py` to compile two
+three-rank AllReduce layouts and prepare their catalog for a 100-byte
+scratch cap. The control message uses separate Simple buffers. The
+snapshot uses one shared LL128 buffer and a zero-scratch schedule. Each
+call's allocation report and CPU replay check its full payload after the
+catalog windows are tightened.
+
 For an in-memory build, `export_compact_catalog` returns a manifest and
 a mapping of filenames to XML bytes.
 
