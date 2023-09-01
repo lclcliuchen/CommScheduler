@@ -128,12 +128,14 @@ class RuntimeProtocolTests(unittest.TestCase):
                     read_msccl_xml(xml.replace(f'proto="{protocol}"', 'proto="Simple"'))
 
     def test_protocol_profile_has_half_open_window_and_whole_scalar_alignment(self):
-        plan = _program()
+        plan = _program("alltoall")
+        ranks = plan.topology.ranks
+        chunks = ranks * plan.request.chunks
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
                 compact_window = export_msccl_xml(plan, protocol=protocol, max_bytes=81)
                 self.assertEqual(read_msccl_xml(compact_window).stats.max_bytes, 81)
-                size = 3 * protocol.data_bytes_per_step * 65_536
+                size = chunks * protocol.data_bytes_per_step * 65_536
                 baseline = export_msccl_xml(
                     plan, protocol=protocol, max_bytes=size + 100
                 )
@@ -150,10 +152,11 @@ class RuntimeProtocolTests(unittest.TestCase):
                 self.assertEqual(entry.first_compatible_bytes(8), size)
                 with self.assertRaisesRegex(ValueError, "unreachable byte window"):
                     _entry(baseline, "bad-window", min_bytes=size - 1, max_bytes=size)
-                query = CatalogQuery("allreduce", 3, size // 8, 8, protocol=protocol)
+                count = size // (ranks * 8)
+                query = CatalogQuery("alltoall", ranks, count, 8, protocol=protocol)
                 with self.assertRaisesRegex(ValueError, "exceeds the budget"):
                     replay_runtime_message(program, query, [], max_work_items=1)
-                beyond = CatalogQuery("allreduce", 3, size // 8 + 3, 8)
+                beyond = CatalogQuery("alltoall", ranks, count + plan.request.chunks, 8)
                 with self.assertRaisesRegex(ValueError, "grid iteration limit"):
                     replay_runtime_message(program, beyond, [])
 
@@ -167,19 +170,35 @@ class RuntimeProtocolTests(unittest.TestCase):
                     "message exceeds the protocol's grid iteration limit",
                     catalog.inspect(beyond)[0].reasons,
                 )
-                bad_alignment = CatalogQuery("allreduce", 3, size // 8 - 1, 8)
+                bad_alignment = CatalogQuery("alltoall", ranks, count - 1, 8)
                 self.assertIn(
                     "total elements do not divide evenly into loop chunks",
                     catalog.inspect(bad_alignment)[0].reasons,
                 )
                 wrong_protocol = CatalogQuery(
-                    "allreduce", 3, size // 8, 8, protocol=RuntimeProtocol.SIMPLE
+                    "alltoall", ranks, count, 8, protocol=RuntimeProtocol.SIMPLE
                 )
                 self.assertIsNone(catalog.select(wrong_protocol))
                 self.assertIn(
                     "runtime protocol differs",
                     catalog.inspect(wrong_protocol)[0].reasons,
                 )
+
+    def test_ll128_allreduce_catalog_ends_at_the_signed_dispatch_bound(self):
+        protocol = RuntimeProtocol.LL128
+        plan = _program()
+        near_grid_limit = plan.request.chunks * protocol.data_bytes_per_step * 65_536
+        xml = export_msccl_xml(plan, protocol=protocol, max_bytes=near_grid_limit + 1)
+        self.assertEqual(
+            read_msccl_xml(xml).stats.supported_max_bytes, near_grid_limit + 1
+        )
+        with self.assertRaisesRegex(ValueError, "unreachable byte window for float64"):
+            _entry(xml, "unreachable", min_bytes=1 << 34, dtypes=("float64",))
+        entry = _entry(xml, "valid", dtypes=("float64",))
+        largest = ((1 << 31) - 1) // plan.request.chunks * plan.request.chunks * 8
+        self.assertEqual(
+            entry.compatible_message_bytes(8, dtype="float64")[-1], largest
+        )
 
     def test_multiple_grids_use_full_chunk_strides_and_preserve_input_origins(self):
         plan = compile_plan(Topology.preset("complete", 2), Request("alltoall", 1))
