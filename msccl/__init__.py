@@ -193,6 +193,7 @@ from .runtime_reader import (
     replay_runtime_program,
     validate_runtime_program,
 )
+from .runtime_traffic import RuntimePeerTraffic, RuntimeTraffic, inspect_runtime_traffic
 from .runtime_xml import export_msccl_xml
 from .scratch import ScratchAllocationError
 from .stock_launch import StockLaunch, StockLaunchRank, inspect_stock_launch
@@ -295,12 +296,14 @@ __all__ = (
     "Request",
     "RuntimeCatalog",
     "RuntimeMessageResult",
+    "RuntimePeerTraffic",
     "RuntimeProgram",
     "RuntimeProtocol",
     "RuntimeRankMigration",
     "RuntimeReplayComparison",
     "RuntimeResult",
     "RuntimeStats",
+    "RuntimeTraffic",
     "ScheduleProgram",
     "ScratchAllocationError",
     "Send",
@@ -351,6 +354,7 @@ __all__ = (
     "fused_reduction_document",
     "hierarchy_document",
     "inspect_custom_launch",
+    "inspect_runtime_traffic",
     "inspect_stock_launch",
     "load_fabric_layout",
     "load_rank_buffers",

@@ -156,6 +156,15 @@ class _Action:
 
 
 @dataclass(frozen=True, slots=True)
+class _PeerInstructions:
+    channel: int
+    source: int
+    target: int
+    sends: tuple[int, ...]
+    receives: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RuntimeProgram:
     """A parsed runtime program with a bounded peer and dependency graph."""
 
@@ -167,6 +176,7 @@ class RuntimeProgram:
     _alias_dependencies: tuple[tuple[int, ...], ...] | None = None
     _batch_blocks: tuple[_Block, ...] = ()
     _batch_profiles: tuple[int, ...] = ()
+    _peer_instructions: tuple[_PeerInstructions, ...] = ()
 
 
 class _BoundedTree(XML.TreeBuilder):
@@ -507,15 +517,17 @@ def _actions_for(blocks, fifo_chunks, *, local_order, packet_chunks=None):
             )
         parents[action].append(publish[dependency])
     alias_dependencies = tuple(map(tuple, parents)) if local_order else None
-    traffic = []
+    traffic, peer_instructions = [], []
     for edge in sorted({edge for edge, _ in queues}):
         sends = queues[edge, "send"]
         receives = queues[edge, "receive"]
-        if tuple(map(len, sends)) != tuple(map(len, receives)):
+        send_counts, receive_counts = tuple(map(len, sends)), tuple(map(len, receives))
+        if send_counts != receive_counts:
             if packet_chunks is None:
                 raise ValueError(
                     f"runtime XML peer FIFO instruction counts do not pair on channel {edge[0]} {edge[1]}->{edge[2]}"
                 )
+        peer_instructions.append(_PeerInstructions(*edge, send_counts, receive_counts))
         sends = tuple(_packets(sends, packet_chunks or 1))
         receives = tuple(_packets(receives, packet_chunks or 1))
         if tuple(map(len, sends)) != tuple(map(len, receives)):
@@ -545,6 +557,7 @@ def _actions_for(blocks, fifo_chunks, *, local_order, packet_chunks=None):
         order,
         tuple(traffic),
         alias_dependencies,
+        tuple(peer_instructions),
     )
 
 
@@ -566,7 +579,7 @@ def _program_for_message(program, chunk_bytes):
     )
     if capacity == program._batch_profiles[0]:
         return program
-    actions, dependencies, order, _, local = _batch_graph(
+    actions, dependencies, order, _, local, _ = _batch_graph(
         program._batch_blocks, protocol, capacity
     )
     return replace(
@@ -692,7 +705,7 @@ def read_msccl_xml(
             protocol.fifo_chunks,
             local_order=mutates_inputs or (low_latency and inplace),
         )
-    actions, dependencies, order, traffic, alias_dependencies = graph
+    actions, dependencies, order, traffic, alias_dependencies, peer_instructions = graph
     stats = RuntimeStats(
         name,
         collective,
@@ -720,6 +733,7 @@ def read_msccl_xml(
         alias_dependencies,
         blocks if batched else (),
         profiles,
+        peer_instructions,
     )
 
 
