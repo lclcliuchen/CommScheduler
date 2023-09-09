@@ -48,6 +48,7 @@ from . import (
     fused_reduction_document,
     hierarchy_document,
     inspect_custom_launch,
+    inspect_runtime_traffic,
     inspect_stock_launch,
     load_rank_buffers,
     load_runtime_catalog,
@@ -1352,6 +1353,32 @@ def _replay_message(args):
     _write_json("-", report)
 
 
+def _runtime_traffic(args):
+    if (args.xml, args.spec, args.topology).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    query = _catalog_query(args)
+    entry_id = None
+    if args.catalog is None:
+        program = _runtime_program(
+            args.xml, allow_input_writes=query.allow_input_writes
+        )
+    else:
+        entry = load_runtime_catalog(args.catalog).select(query)
+        if entry is None:
+            raise ValueError("no catalog program is compatible with this call")
+        program, entry_id = entry.program, entry.id
+    traffic = inspect_runtime_traffic(program, query)
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.runtime-traffic/v1",
+            "catalog_entry": entry_id,
+            "total_payload_bytes": traffic.total_payload_bytes,
+            **asdict(traffic),
+        },
+    )
+
+
 def _scratch_export_options(args):
     return {
         key: value
@@ -2537,6 +2564,19 @@ def _parser():
         "--max-work-items", type=int, default=DEFAULT_MESSAGE_WORK_ITEMS
     )
     message.set_defaults(handler=_replay_message)
+
+    traffic = subcommands.add_parser(
+        "runtime-traffic",
+        help="report LL and LL128 payload and proxy steps by directed peer",
+    )
+    _runtime_query_arguments(traffic)
+    traffic_source = traffic.add_mutually_exclusive_group(required=True)
+    traffic_source.add_argument(
+        "--catalog", type=Path, help="local runtime catalog JSON"
+    )
+    traffic_source.add_argument("--xml", help="MSCCL runtime XML file or - for stdin")
+    traffic.set_defaults(handler=_runtime_traffic)
+    _output_argument(traffic)
 
     export = subcommands.add_parser(
         "export", help="render a verified schedule as CSV, DOT, or MSCCL XML"

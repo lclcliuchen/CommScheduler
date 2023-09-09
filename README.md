@@ -92,6 +92,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 - <a name="check-the-memory-layout-for-a-stock-call"></a>[Check the memory layout for a stock call](docs/runtime.md#check-the-memory-layout-for-a-stock-call)
 - <a name="move-an-existing-xml-program-to-new-ranks"></a>[Move an existing XML program to new ranks](docs/runtime.md#move-an-existing-xml-program-to-new-ranks)
 - <a name="export-a-low-latency-xml-program"></a>[Export a low-latency XML program](docs/runtime.md#export-a-low-latency-xml-program)
+- <a name="inspect-native-peer-traffic"></a>[Inspect native peer traffic](docs/runtime.md#inspect-native-peer-traffic)
 - <a name="fuse-a-one-channel-program"></a>[Fuse a one-channel program](docs/runtime.md#fuse-a-one-channel-program)
 - <a name="reuse-scratch-slots"></a>[Reuse scratch slots](docs/runtime.md#reuse-scratch-slots)
 - <a name="export-an-asymmetric-collective-with-explicit-padding"></a>[Export an asymmetric collective with explicit padding](docs/runtime.md#export-an-asymmetric-collective-with-explicit-padding)

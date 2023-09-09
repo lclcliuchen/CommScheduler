@@ -253,6 +253,29 @@ admitted size class in the XML window. Batched programs use local ordering
 for buffer reads and writes. Reduction and fused instructions retain
 unit counts. [Runtime subgroup limit](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/enqueue.cc#L669-L712) · [Proxy steps](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/proxy.cc#L403-L435)
 
+### Inspect native peer traffic
+
+Use `runtime-traffic` for an LL or LL128 call to inspect each directed peer
+connection. Provide XML directly or select the program through a verified
+catalog. The command checks the call's count, datatype, guarded input
+writes, and original output contributors.
+
+```sh
+msccl topology line --ranks 2 --capacity 3 -o exchange-topology.json
+msccl plan alltoall --topology exchange-topology.json --chunks 3 -o exchange.json
+msccl export exchange.json --format msccl-xml --protocol LL --batch \
+  --max-bytes 200000 -o exchange.xml
+msccl runtime-traffic alltoall --xml exchange.xml --ranks 2 --count 24576 --dtype float16
+```
+
+The report keeps the XML send and receive counts for every channel and
+peer pair. It uses the full chunk byte stride and the pinned default
+protocol payload to count primitive calls per grid, the final grid's
+payload per chunk, and proxy steps for the complete message. `payload_bytes`
+counts communication data, including forwarded chunks. Device protocol
+overhead, network framing, and physical timing require hardware measurements.
+Use `inspect_runtime_traffic(program, query)` from Python. [Native packet sizing](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/enqueue.cc#L669-L712) · [Native peer proxy work](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/proxy.cc#L403-L435)
+
 ### Fuse a one-channel program
 
 ```sh
