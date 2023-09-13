@@ -276,6 +276,12 @@ counts communication data, including forwarded chunks. Device protocol
 overhead, network framing, and physical timing require hardware measurements.
 Use `inspect_runtime_traffic(program, query)` from Python. [Native packet sizing](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/enqueue.cc#L669-L712) · [Native peer proxy work](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/proxy.cc#L403-L435)
 
+Run `python examples/profile_low_latency_exchange.py` to compare a grouped
+and a unit program for the same AllToAll. At the smaller call, grouping
+reduces each peer's proxy steps from three to one. The largest call needs
+two grids, including a two-byte slice of each chunk at the end. Both
+programs retain the same scalar values and original offsets in CPU replay.
+
 ### Fuse a one-channel program
 
 ```sh

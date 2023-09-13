@@ -141,6 +141,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [move_plan_after_gpu_renumbering.py](examples/move_plan_after_gpu_renumbering.py) | Match three renumbered GPUs by UUID, move their AllToAll, and restore all 18 values and original offsets. |
 | [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
 | [prepare_a_collective_catalog.py](examples/prepare_a_collective_catalog.py) | Fit two typed AllReduce calls into 100 bytes of scratch per rank, then check their call layouts and outputs. |
+| [profile_low_latency_exchange.py](examples/profile_low_latency_exchange.py) | Compare grouped and unit LL transfers at four sizes, including a two-byte tail grid, and replay the same outputs. |
 | [relocate_native_reduce_scatter.py](examples/relocate_native_reduce_scatter.py) | Reuse two-channel in-place XML across a host rank change and verify all 30 values and 150 input contributors. |
 | [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link, keep the first two executable rounds, and check every delivered value and offset. |
 | [repair_peer_exchange.py](examples/repair_peer_exchange.py) | Rerank an AllGather after a peer link is lost, reuse already delivered chunks, and restore all caller buffers (exact). |

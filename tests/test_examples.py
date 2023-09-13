@@ -97,6 +97,29 @@ class ExampleTests(unittest.TestCase):
             ],
         )
 
+    def test_exchange_profile_compares_grouping_and_tail_grid_traffic(self):
+        result = self.run_example("profile_low_latency_exchange")
+        self.assertEqual(result["checked_scalar_positions"], 96)
+        reports = result["traffic"]
+        self.assertEqual(
+            [amount["message_bytes"] for amount in reports],
+            [96, 98_304, 98_316, 196_620],
+        )
+        self.assertEqual(
+            [amount["payload_bytes"] for amount in reports],
+            [96, 98_304, 98_316, 196_620],
+        )
+        self.assertEqual(
+            [amount["unit_proxy_steps"] for amount in reports],
+            [[3, 3], [3, 3], [3, 3], [6, 6]],
+        )
+        self.assertEqual(
+            [amount["grouped_proxy_steps"] for amount in reports],
+            [[1, 1], [2, 2], [3, 3], [6, 6]],
+        )
+        self.assertEqual(reports[-1]["grid_iterations"], 2)
+        self.assertEqual(reports[-1]["final_grid_bytes_per_chunk"], 2)
+
     def test_compact_low_latency_ring_replays_the_same_values_on_both_protocols(self):
         observation = self.run_example("compact_a_low_latency_ring")
         self.assertEqual(observation["values"], [17, -3, 23, 9, -13, 41])
