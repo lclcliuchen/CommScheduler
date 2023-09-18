@@ -18,6 +18,7 @@ from .isomorphism import (
 from .message import RuntimeMessageResult
 from .model import CustomRequest, Slot, _integer
 from .runtime_reader import (
+    _MAX_STEPS,
     _READ,
     _WRITE,
     MAX_XML_BYTES,
@@ -42,6 +43,7 @@ class RuntimeRankMigration:
     request: CustomRequest | None
     source_to_target: tuple[int, ...]
     stats: RuntimeStats
+    split_instructions: int = 0
     target_to_source: tuple[int, ...] = field(init=False)
 
     def __post_init__(self):
@@ -161,9 +163,10 @@ def relabel_msccl_xml(
     *,
     request: CustomRequest | None = None,
     allow_input_writes: bool = False,
+    split_batches: bool = False,
 ) -> RuntimeRankMigration:
     """Permute ranks, remap peer-relative ranges, and verify the native XML again."""
-    return _relabel_xml(document, mapping, request, allow_input_writes)
+    return _relabel_xml(document, mapping, request, allow_input_writes, split_batches)
 
 
 def migrate_fabric_xml(
@@ -174,6 +177,7 @@ def migrate_fabric_xml(
     replacements: Iterable[tuple[RankLocation, RankLocation]] = (),
     request: CustomRequest | None = None,
     allow_input_writes: bool = False,
+    split_batches: bool = False,
 ) -> RuntimeRankMigration:
     """Move validated XML between fabric devices with equivalent link constraints."""
     mapping = _fabric_device_mapping(source, target, replacements)
@@ -181,7 +185,9 @@ def migrate_fabric_xml(
         raise ValueError(
             "XML rank mapping does not preserve the target topology constraints"
         )
-    return _relabel_xml(document, mapping, request, allow_input_writes, source.topology)
+    return _relabel_xml(
+        document, mapping, request, allow_input_writes, split_batches, source.topology
+    )
 
 
 def _check_runtime_links(root, topology):
@@ -202,7 +208,53 @@ def _check_runtime_links(root, topology):
         )
 
 
-def _relabel_xml(document, mapping, request, allow_input_writes, topology=None):
+def _split_batches(root):
+    expanded = 0
+    for gpu in root:
+        ends = {}
+        for block in gpu:
+            local_ends = []
+            size = 0
+            for step in block:
+                size += max(1, int(step.get("cnt")))
+                local_ends.append(size - 1)
+            if size > _MAX_STEPS:
+                raise ValueError(
+                    f"splitting rank {gpu.get('id')} block {block.get('id')} exceeds {_MAX_STEPS} steps"
+                )
+            ends[int(block.get("id"))] = local_ends
+        for block in gpu:
+            instructions = []
+            for step in block:
+                count = int(step.get("cnt"))
+                expanded += count > 1
+                for lane in range(max(1, count)):
+                    attributes = dict(step.attrib)
+                    attributes["s"] = str(len(instructions))
+                    attributes["cnt"] = "0" if count == 0 else "1"
+                    if lane:
+                        attributes["depid"] = attributes["deps"] = "-1"
+                        for prefix, used in (("src", _READ), ("dst", _WRITE)):
+                            if attributes["type"] in used:
+                                offset = f"{prefix}off"
+                                attributes[offset] = str(int(attributes[offset]) + lane)
+                    elif int(attributes["depid"]) >= 0:
+                        peer_block = int(attributes["depid"])
+                        attributes["deps"] = str(
+                            ends[peer_block][int(attributes["deps"])]
+                        )
+                    if lane + 1 < count:
+                        attributes["hasdep"] = "0"
+                    instructions.append(XML.Element("step", attributes))
+            block[:] = instructions
+    return expanded
+
+
+def _relabel_xml(
+    document, mapping, request, allow_input_writes, split_batches, topology=None
+):
+    if type(split_batches) is not bool:
+        raise TypeError("split_batches must be a boolean")
     program = read_msccl_xml(document, allow_input_writes=allow_input_writes)
     stats = validate_runtime_program(program, request=request)
     if topology is not None and topology.ranks != stats.ranks:
@@ -218,6 +270,7 @@ def _relabel_xml(document, mapping, request, allow_input_writes, topology=None):
     root = _parse_xml(document)
     if topology is not None:
         _check_runtime_links(root, topology)
+    expanded = _split_batches(root) if split_batches else 0
     for gpu in root:
         source = int(gpu.get("id"))
         gpu.set("id", str(mapping[source]))
@@ -242,4 +295,4 @@ def _relabel_xml(document, mapping, request, allow_input_writes, topology=None):
     custom = _relabel_custom_request(request, mapping) if request is not None else None
     moved = read_msccl_xml(text, allow_input_writes=allow_input_writes)
     moved_stats = validate_runtime_program(moved, request=custom)
-    return RuntimeRankMigration(text, custom, mapping, moved_stats)
+    return RuntimeRankMigration(text, custom, mapping, moved_stats, expanded)
