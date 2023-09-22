@@ -170,6 +170,15 @@ A batched access can move as one step when all of its old peer segments
 remain adjacent in the same order. An incompatible mapping aborts with
 the rank, block, step, and affected buffer operand.
 
+Use `--split-batches` to relocate programs whose peer segments become
+noncontiguous. The command expands batched operations into unit instructions
+and retargets waits to the terminal instruction of each original publishing
+step. It checks the resulting FIFO order, step limits, and output sources
+before returning the XML. The packet counts can change. Use `runtime-traffic`
+to inspect the LL or LL128 work at the target call size. Python supports
+`split_batches=True`, and the returned `split_instructions` gives the count
+of original operations expanded.
+
 For custom layouts supply `--spec`. Use `--format bundle` to store XML,
 the remapped contract in `spec`, and both rank maps together. If the
 program uses a checked input accumulator, include `--allow-input-writes`

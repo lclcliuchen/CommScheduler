@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as XML
 
 from test_cli import command
+from test_runtime_batch_migration import _line_exchange
 
 from msccl import CustomRequest, Request, Slot, Topology, compile_plan, export_msccl_xml
 from msccl.io import custom_collective_document
@@ -13,6 +14,20 @@ _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 class RuntimeMigrationCLITests(unittest.TestCase):
+    def test_explicit_batch_splitting_supports_the_exported_forwarding_case(self):
+        document = _line_exchange()
+        args = ("relabel-xml", "-", "--mapping", 1, 2, 3, 0, "--format", "bundle")
+        incompatible = command(*args, stdin=document)
+        self.assertEqual(incompatible.returncode, 2)
+        self.assertIn("spans reordered peer segments", incompatible.stderr)
+        moved = command(*args, "--split-batches", stdin=document)
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        bundle = json.loads(moved.stdout)
+        self.assertGreater(bundle["split_instructions"], 0)
+        self.assertEqual(bundle["source_to_target"], [1, 2, 3, 0])
+        checked = command("check-xml", "-", stdin=bundle["xml"])
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
     def test_move_xml_from_stdin_and_preserve_previous_file_on_failed_validation(self):
         graph = Topology.preset("ring", 3)
         document = export_msccl_xml(compile_plan(graph, Request("allgather", 2)))

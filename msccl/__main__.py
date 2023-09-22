@@ -1228,6 +1228,7 @@ def _relabel_xml(args):
             replacements=_fabric_replacements(args),
             request=request,
             allow_input_writes=args.allow_input_writes,
+            split_batches=args.split_batches,
         )
     else:
         result = relabel_msccl_xml(
@@ -1235,6 +1236,7 @@ def _relabel_xml(args):
             args.mapping,
             request=request,
             allow_input_writes=args.allow_input_writes,
+            split_batches=args.split_batches,
         )
     if args.format == "xml":
         _write(args.output, result.xml)
@@ -1245,6 +1247,7 @@ def _relabel_xml(args):
                 "format": "msccl.runtime-rank-migration/v1",
                 "source_to_target": result.source_to_target,
                 "target_to_source": result.target_to_source,
+                "split_instructions": result.split_instructions,
                 "allow_input_writes": args.allow_input_writes,
                 "xml": result.xml,
                 "spec": (
@@ -2504,6 +2507,11 @@ def _parser():
         help="map devices between equivalent fabric bundles",
     )
     relabel_xml.add_argument("--spec", help="v2 custom collective specification")
+    relabel_xml.add_argument(
+        "--split-batches",
+        action="store_true",
+        help="split batches into unit instructions and verify the new peer order",
+    )
     relabel_xml.add_argument(
         "--format",
         choices=("xml", "bundle"),
