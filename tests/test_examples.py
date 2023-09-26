@@ -170,6 +170,21 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_grouped_exchange_relocation_preserves_payload_and_exposes_extra_steps(
+        self,
+    ):
+        self.assertEqual(
+            self.run_example("rerank_a_grouped_exchange"),
+            {
+                "source_to_target": [1, 2, 3, 0],
+                "split_instructions": 4,
+                "payload_bytes": 160,
+                "proxy_steps_before": 18,
+                "proxy_steps_after": 20,
+                "checked_scalar_positions": 32,
+            },
+        )
+
     def test_reranked_exchange_restores_sources_despite_finer_runtime_chunks(self):
         self.assertEqual(
             self.run_example("rerank_fabric_exchange"),

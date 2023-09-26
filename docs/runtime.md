@@ -179,6 +179,11 @@ to inspect the LL or LL128 work at the target call size. Python supports
 `split_batches=True`, and the returned `split_instructions` gives the count
 of original operations expanded.
 
+Run `python examples/rerank_a_grouped_exchange.py` to move a saved LL128
+AllToAll across an interleaved two-host rank map. The program splits
+forwarding batches and restores all 32 original result positions. Its
+total communication payload remains 160 bytes across the two layouts.
+
 For custom layouts supply `--spec`. Use `--format bundle` to store XML,
 the remapped contract in `spec`, and both rank maps together. If the
 program uses a checked input accumulator, include `--allow-input-writes`

@@ -150,6 +150,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [replay_float_widths.py](examples/replay_float_widths.py) | Compare binary32 and binary64 rounding of the same aligned AllReduce. |
 | [replay_inplace_shards.py](examples/replay_inplace_shards.py) | ReduceScatter and AllGather into the original rank buffers, with zero scratch and all contributors checked. |
 | [replay_rank_buffers.py](examples/replay_rank_buffers.py) | Read big-endian rank inputs, replay AllReduce, and verify the published little-endian results. |
+| [rerank_a_grouped_exchange.py](examples/rerank_a_grouped_exchange.py) | Move a batched AllToAll across an interleaved fabric order and check the payload, proxy steps, and 32 original offsets. |
 | [rerank_fabric_exchange.py](examples/rerank_fabric_exchange.py) | Move an AllToAll across host rank orders and restore its logical outputs and contributors. |
 | [reserve_checkpoint.py](examples/reserve_checkpoint.py) | Keep a checkpoint in its assigned round while routing a new broadcast through the other relay (exact). |
 | [route_allreduce_by_numa.py](examples/route_allreduce_by_numa.py) | Derive leaders for a two-node NUMA topology, then replay the AllReduce and verify its cross-node transfers. |
