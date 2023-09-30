@@ -2,6 +2,8 @@
 
 """Relabel native XML while retaining its peer instruction and buffer order."""
 
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from xml.etree import ElementTree as XML
@@ -20,6 +22,8 @@ from .model import CustomRequest, Slot, _integer
 from .runtime_reader import (
     _MAX_STEPS,
     _READ,
+    _RECEIVE,
+    _SEND,
     _WRITE,
     MAX_XML_BYTES,
     RuntimeResult,
@@ -146,15 +150,20 @@ def _relabel_instruction(step, peer_buffers, span, mapping, location):
         if kind not in used or step.get(f"{prefix}buf") not in peer_buffers:
             continue
         start, count = int(step.get(f"{prefix}off")), int(step.get("cnt"))
-        first, last = start // span, (start + count - 1) // span
-        if any(
-            mapping[peer] != mapping[first] + peer - first
-            for peer in range(first + 1, last + 1)
-        ):
+        if _peer_crossings(start, count, span, mapping):
             raise ValueError(
                 f"{location} {prefix} access spans reordered peer segments"
             )
         step.set(f"{prefix}off", str(_permute_peers(start, span, mapping)))
+
+
+def _peer_crossings(start, count, span, mapping):
+    first, last = start // span, (start + count - 1) // span
+    return tuple(
+        peer * span - start
+        for peer in range(first + 1, last + 1)
+        if mapping[peer] != mapping[peer - 1] + 1
+    )
 
 
 def relabel_msccl_xml(
@@ -164,9 +173,12 @@ def relabel_msccl_xml(
     request: CustomRequest | None = None,
     allow_input_writes: bool = False,
     split_batches: bool = False,
+    split_crossings: bool = False,
 ) -> RuntimeRankMigration:
     """Permute ranks, remap peer-relative ranges, and verify the native XML again."""
-    return _relabel_xml(document, mapping, request, allow_input_writes, split_batches)
+    return _relabel_xml(
+        document, mapping, request, allow_input_writes, split_batches, split_crossings
+    )
 
 
 def migrate_fabric_xml(
@@ -178,6 +190,7 @@ def migrate_fabric_xml(
     request: CustomRequest | None = None,
     allow_input_writes: bool = False,
     split_batches: bool = False,
+    split_crossings: bool = False,
 ) -> RuntimeRankMigration:
     """Move validated XML between fabric devices with equivalent link constraints."""
     mapping = _fabric_device_mapping(source, target, replacements)
@@ -186,7 +199,13 @@ def migrate_fabric_xml(
             "XML rank mapping does not preserve the target topology constraints"
         )
     return _relabel_xml(
-        document, mapping, request, allow_input_writes, split_batches, source.topology
+        document,
+        mapping,
+        request,
+        allow_input_writes,
+        split_batches,
+        split_crossings,
+        source.topology,
     )
 
 
@@ -208,15 +227,63 @@ def _check_runtime_links(root, topology):
         )
 
 
-def _split_batches(root):
-    expanded = 0
+def _crossing_partitions(root, peer_buffers, span, mapping):
+    partitions = {}
+    connections = defaultdict(lambda: ([], []))
+    for gpu in root:
+        rank = int(gpu.get("id"))
+        for block in gpu:
+            channel = int(block.get("chan"))
+            send, receive = int(block.get("send")), int(block.get("recv"))
+            for step in block:
+                kind, count = step.get("type"), int(step.get("cnt"))
+                cuts = set()
+                for prefix, used in (("src", _READ), ("dst", _WRITE)):
+                    if kind in used and step.get(f"{prefix}buf") in peer_buffers:
+                        start = int(step.get(f"{prefix}off"))
+                        cuts.update(_peer_crossings(start, count, span, mapping))
+                if cuts:
+                    partitions[step] = tuple(sorted(cuts))
+                if kind in _SEND:
+                    connections[channel, rank, send][0].append(step)
+                if kind in _RECEIVE:
+                    connections[channel, receive, rank][1].append(step)
+
+    for sends, receives in connections.values():
+        if not any(step in partitions for step in (*sends, *receives)):
+            continue
+        # Keep existing packet boundaries on both ends of the affected FIFO.
+        boundaries = set()
+        for queue in (sends, receives):
+            offset = 0
+            for step in queue:
+                boundaries.update(offset + cut for cut in partitions.get(step, ()))
+                offset += int(step.get("cnt"))
+                boundaries.add(offset)
+        ordered = sorted(boundaries)
+        for queue in (sends, receives):
+            offset = 0
+            for step in queue:
+                end = offset + int(step.get("cnt"))
+                first, last = bisect_right(ordered, offset), bisect_left(ordered, end)
+                if last > first:
+                    partitions[step] = tuple(
+                        cut - offset for cut in ordered[first:last]
+                    )
+                offset = end
+    return partitions
+
+
+def _partition_batches(root, partitions):
+    if not partitions:
+        return
     for gpu in root:
         ends = {}
         for block in gpu:
             local_ends = []
             size = 0
             for step in block:
-                size += max(1, int(step.get("cnt")))
+                size += len(partitions.get(step, ())) + 1
                 local_ends.append(size - 1)
             if size > _MAX_STEPS:
                 raise ValueError(
@@ -227,34 +294,45 @@ def _split_batches(root):
             instructions = []
             for step in block:
                 count = int(step.get("cnt"))
-                expanded += count > 1
-                for lane in range(max(1, count)):
+                cuts = partitions.get(step, ())
+                for first, end in zip((0, *cuts), (*cuts, count), strict=True):
                     attributes = dict(step.attrib)
                     attributes["s"] = str(len(instructions))
-                    attributes["cnt"] = "0" if count == 0 else "1"
-                    if lane:
+                    attributes["cnt"] = str(end - first)
+                    if first:
                         attributes["depid"] = attributes["deps"] = "-1"
                         for prefix, used in (("src", _READ), ("dst", _WRITE)):
                             if attributes["type"] in used:
                                 offset = f"{prefix}off"
-                                attributes[offset] = str(int(attributes[offset]) + lane)
+                                attributes[offset] = str(
+                                    int(attributes[offset]) + first
+                                )
                     elif int(attributes["depid"]) >= 0:
                         peer_block = int(attributes["depid"])
                         attributes["deps"] = str(
                             ends[peer_block][int(attributes["deps"])]
                         )
-                    if lane + 1 < count:
+                    if end < count:
                         attributes["hasdep"] = "0"
                     instructions.append(XML.Element("step", attributes))
             block[:] = instructions
-    return expanded
 
 
 def _relabel_xml(
-    document, mapping, request, allow_input_writes, split_batches, topology=None
+    document,
+    mapping,
+    request,
+    allow_input_writes,
+    split_batches,
+    split_crossings,
+    topology=None,
 ):
     if type(split_batches) is not bool:
         raise TypeError("split_batches must be a boolean")
+    if type(split_crossings) is not bool:
+        raise TypeError("split_crossings must be a boolean")
+    if split_batches and split_crossings:
+        raise ValueError("split_batches and split_crossings are mutually exclusive")
     program = read_msccl_xml(document, allow_input_writes=allow_input_writes)
     stats = validate_runtime_program(program, request=request)
     if topology is not None and topology.ranks != stats.ranks:
@@ -270,7 +348,16 @@ def _relabel_xml(
     root = _parse_xml(document)
     if topology is not None:
         _check_runtime_links(root, topology)
-    expanded = _split_batches(root) if split_batches else 0
+    partitions = {}
+    if split_batches:
+        partitions = {
+            step: tuple(range(1, count))
+            for step in root.iter("step")
+            if (count := int(step.get("cnt"))) > 1
+        }
+    elif split_crossings and peer_buffers:
+        partitions = _crossing_partitions(root, peer_buffers, span, mapping)
+    _partition_batches(root, partitions)
     for gpu in root:
         source = int(gpu.get("id"))
         gpu.set("id", str(mapping[source]))
@@ -295,4 +382,4 @@ def _relabel_xml(
     custom = _relabel_custom_request(request, mapping) if request is not None else None
     moved = read_msccl_xml(text, allow_input_writes=allow_input_writes)
     moved_stats = validate_runtime_program(moved, request=custom)
-    return RuntimeRankMigration(text, custom, mapping, moved_stats, expanded)
+    return RuntimeRankMigration(text, custom, mapping, moved_stats, len(partitions))

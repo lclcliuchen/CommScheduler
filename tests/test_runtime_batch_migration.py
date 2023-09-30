@@ -27,6 +27,62 @@ def _line_exchange():
 
 
 class RuntimeBatchMigrationTests(unittest.TestCase):
+    def test_selective_split_keeps_unaffected_groups_and_pairs_both_endpoints(self):
+        original = _line_exchange()
+        moving = (1, 2, 3, 0)
+        selective = relabel_msccl_xml(original, moving, split_crossings=True)
+        self.assertEqual(selective.split_instructions, 2)
+        query = CatalogQuery("alltoall", 4, 2, 4, dtype="int32")
+        report = inspect_runtime_traffic(read_msccl_xml(selective.xml), query)
+        kept = next(
+            peer for peer in report.by_peer if (peer.source, peer.target) == (0, 3)
+        )
+        self.assertEqual(kept.send_chunks_per_instruction, (2, 1))
+        self.assertEqual(kept.receive_chunks_per_instruction, (2, 1))
+        self.assertEqual(sum(peer.proxy_steps for peer in report.by_peer), 19)
+        self.assertEqual(report.total_payload_bytes, 160)
+
+        source = tuple(
+            tuple(rank * 100 + offset for offset in range(8)) for rank in range(4)
+        )
+        moved_inputs = selective.pack_inputs(source, elements_per_chunk=2)
+        restored = selective.restore_replay(
+            replay_runtime_message(read_msccl_xml(selective.xml), query, moved_inputs)
+        )
+        baseline = replay_runtime_message(read_msccl_xml(original), query, source)
+        self.assertEqual(
+            (restored.values, restored.origins), (baseline.values, baseline.origins)
+        )
+
+    def test_selective_splits_only_at_noncontiguous_boundaries_in_a_local_batch(self):
+        root = XML.fromstring(_line_exchange())
+        gpu = root[0]
+        start = int(gpu.get("s_chunks"))
+        gpu.set("s_chunks", str(start + 3))
+        writer = _block(gpu)
+        _step(writer, "cpy", source=("i", 1), target=("s", start), count=3, publish=1)
+        reader = _block(gpu)
+        gpu.set("s_chunks", str(start + 4))
+        _step(
+            reader,
+            "cpy",
+            source=("s", start + 2),
+            target=("s", start + 3),
+            wait=(int(writer.get("id")), 0),
+        )
+        moved = relabel_msccl_xml(_document(root), (2, 0, 1, 3), split_crossings=True)
+        writer, reader = XML.fromstring(moved.xml)[2][-2:]
+        self.assertEqual([step.get("cnt") for step in writer], ["2", "1"])
+        self.assertEqual([step.get("srcoff") for step in writer], ["0", "3"])
+        self.assertEqual([step.get("hasdep") for step in writer], ["0", "1"])
+        self.assertEqual(reader[0].get("deps"), "1")
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            relabel_msccl_xml(
+                _document(root), (2, 0, 1, 3), split_batches=True, split_crossings=True
+            )
+        with self.assertRaisesRegex(TypeError, "split_crossings must be a boolean"):
+            relabel_msccl_xml(_document(root), (2, 0, 1, 3), split_crossings=1)
+
     def test_splits_a_live_forwarding_exchange_and_preserves_all_source_offsets(self):
         original = _line_exchange()
         mapping = (1, 2, 3, 0)
