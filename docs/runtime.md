@@ -170,14 +170,14 @@ A batched access can move as one step when all of its old peer segments
 remain adjacent in the same order. An incompatible mapping aborts with
 the rank, block, step, and affected buffer operand.
 
-Use `--split-batches` to relocate programs whose peer segments become
-noncontiguous. The command expands batched operations into unit instructions
-and retargets waits to the terminal instruction of each original publishing
-step. It checks the resulting FIFO order, step limits, and output sources
-before returning the XML. The packet counts can change. Use `runtime-traffic`
-to inspect the LL or LL128 work at the target call size. Python supports
-`split_batches=True`, and the returned `split_instructions` gives the count
-of original operations expanded.
+Use `--split-crossings` to relocate a program whose peer segments become
+noncontiguous. It keeps unaffected batches and splits both ends of an affected
+FIFO at matching chunk boundaries. `--split-batches` expands every batch
+into unit instructions. Both modes retarget waits to the terminal instruction
+of each original publishing step and check the resulting FIFO order, step
+limits, and output sources. Use `runtime-traffic` to inspect the new LL or
+LL128 work. In Python, use `split_crossings=True` or `split_batches=True`.
+`split_instructions` gives the count of original operations expanded.
 
 Run `python examples/rerank_a_grouped_exchange.py` to move a saved LL128
 AllToAll across an interleaved two-host rank map. The program splits

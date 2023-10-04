@@ -27,6 +27,13 @@ class RuntimeMigrationCLITests(unittest.TestCase):
         self.assertEqual(bundle["source_to_target"], [1, 2, 3, 0])
         checked = command("check-xml", "-", stdin=bundle["xml"])
         self.assertEqual(checked.returncode, 0, checked.stderr)
+        selective = command(*args, "--split-crossings", stdin=document)
+        self.assertEqual(selective.returncode, 0, selective.stderr)
+        self.assertEqual(json.loads(selective.stdout)["split_instructions"], 2)
+        conflict = command(
+            *args, "--split-batches", "--split-crossings", stdin=document
+        )
+        self.assertEqual(conflict.returncode, 2)
 
     def test_move_xml_from_stdin_and_preserve_previous_file_on_failed_validation(self):
         graph = Topology.preset("ring", 3)

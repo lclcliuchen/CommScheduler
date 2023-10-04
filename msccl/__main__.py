@@ -1229,6 +1229,7 @@ def _relabel_xml(args):
             request=request,
             allow_input_writes=args.allow_input_writes,
             split_batches=args.split_batches,
+            split_crossings=args.split_crossings,
         )
     else:
         result = relabel_msccl_xml(
@@ -1237,6 +1238,7 @@ def _relabel_xml(args):
             request=request,
             allow_input_writes=args.allow_input_writes,
             split_batches=args.split_batches,
+            split_crossings=args.split_crossings,
         )
     if args.format == "xml":
         _write(args.output, result.xml)
@@ -2507,10 +2509,16 @@ def _parser():
         help="map devices between equivalent fabric bundles",
     )
     relabel_xml.add_argument("--spec", help="v2 custom collective specification")
-    relabel_xml.add_argument(
+    batch_modes = relabel_xml.add_mutually_exclusive_group()
+    batch_modes.add_argument(
         "--split-batches",
         action="store_true",
         help="split batches into unit instructions and verify the new peer order",
+    )
+    batch_modes.add_argument(
+        "--split-crossings",
+        action="store_true",
+        help="split only batches that cross relocated peer boundaries",
     )
     relabel_xml.add_argument(
         "--format",
