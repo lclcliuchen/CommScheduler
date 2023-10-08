@@ -1,0 +1,68 @@
+# Licensed under the MIT License.
+
+"""Collective planning across alternative fabrics with the same rank order."""
+
+from collections.abc import Mapping
+
+from .model import CapacityGroup, Link, Topology
+
+
+def _ordered_variants(variants):
+    if not isinstance(variants, Mapping) or not variants:
+        raise ValueError("provide a nonempty mapping of named topology variants")
+    ranks = None
+    for name, topology in variants.items():
+        if not isinstance(name, str) or not name or name != name.strip():
+            raise ValueError(
+                "variant names must be nonempty with no surrounding whitespace"
+            )
+        if not isinstance(topology, Topology):
+            raise ValueError(f"variant {name!r} must be a Topology")
+        if ranks is None:
+            ranks = topology.ranks
+        elif topology.ranks != ranks:
+            raise ValueError("topology variants must use the same number of ranks")
+    return tuple(sorted(variants.items()))
+
+
+def _intersect(variants):
+    by_variant = [
+        {(link.source, link.target): link for link in topology.links}
+        for _, topology in variants
+    ]
+    common = set(by_variant[0]).intersection(*by_variant[1:])
+    links = []
+    for edge in sorted(common):
+        records = [table[edge] for table in by_variant]
+        links.append(
+            Link(
+                *edge,
+                capacity=min(link.capacity for link in records),
+                cost=max(link.cost for link in records),
+            )
+        )
+
+    group_limits = {}
+    for _, topology in variants:
+        for group in topology.capacity_groups:
+            edges = tuple(edge for edge in group.links if edge in common)
+            if edges:
+                group_limits[edges] = min(
+                    group_limits.get(edges, group.capacity), group.capacity
+                )
+    groups = tuple(
+        CapacityGroup(f"shared-{index}", capacity, edges)
+        for index, (edges, capacity) in enumerate(sorted(group_limits.items()))
+    )
+    return Topology(variants[0][1].ranks, tuple(links), groups)
+
+
+def intersect_topologies(variants: Mapping[str, Topology]) -> Topology:
+    """Build the topology whose round loads satisfy every named variant.
+
+    Rank indices must refer to the same devices in each input. Common links
+    use the smallest capacity and largest declared routing cost. Shared
+    groups retain their limits on the surviving links, even for a single
+    remaining link. Identical projected groups use the smallest limit.
+    """
+    return _intersect(_ordered_variants(variants))
