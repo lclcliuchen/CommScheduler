@@ -37,18 +37,16 @@ def main():
     plan = compile_plan(before.topology, Request("alltoall", 1))
     initial = export_msccl_xml(plan, protocol="LL128", batch=True)
     moved = migrate_fabric_xml(initial, before, after, split_batches=True)
+    selective = migrate_fabric_xml(initial, before, after, split_crossings=True)
 
-    width, ranks = 2, 4
+    width, ranks = 2, before.topology.ranks
     source_inputs = tuple(
         tuple(rank * 100 + offset for offset in range(ranks * width))
         for rank in range(ranks)
     )
-    inputs = moved.pack_inputs(source_inputs, elements_per_chunk=width)
-    source_program, target_program = read_msccl_xml(initial), read_msccl_xml(moved.xml)
     query = CatalogQuery(
         "alltoall", ranks, width, 4, dtype="int32", topology=after.topology
     )
-    output = moved.restore_replay(replay_runtime_message(target_program, query, inputs))
     expected_origins = tuple(
         tuple(
             (Slot(source, target * width + lane),)
@@ -61,29 +59,38 @@ def main():
         tuple(source_inputs[slot.rank][slot.index] for (slot,) in row)
         for row in expected_origins
     )
-    if (output.values, output.origins) != (expected_values, expected_origins):
-        raise ValueError("rank relocation changed an AllToAll value or source offset")
-
     old_query = CatalogQuery(
         "alltoall", ranks, width, 4, dtype="int32", topology=before.topology
     )
-    old_traffic = inspect_runtime_traffic(source_program, old_query)
-    new_traffic = inspect_runtime_traffic(target_program, query)
-    if old_traffic.total_payload_bytes != new_traffic.total_payload_bytes:
-        raise ValueError("rank relocation changed the total directed payload")
+    old_traffic = inspect_runtime_traffic(read_msccl_xml(initial), old_query)
+    steps = []
+    for relocation in (moved, selective):
+        inputs = relocation.pack_inputs(source_inputs, elements_per_chunk=width)
+        program = read_msccl_xml(relocation.xml)
+        output = relocation.restore_replay(
+            replay_runtime_message(program, query, inputs)
+        )
+        if (output.values, output.origins) != (expected_values, expected_origins):
+            raise ValueError(
+                "rank relocation changed an AllToAll value or source offset"
+            )
+        traffic = inspect_runtime_traffic(program, query)
+        if traffic.total_payload_bytes != old_traffic.total_payload_bytes:
+            raise ValueError("rank relocation changed the total directed payload")
+        steps.append(sum(peer.proxy_steps for peer in traffic.by_peer))
     print(
         json.dumps(
             {
                 "source_to_target": moved.source_to_target,
                 "split_instructions": moved.split_instructions,
-                "payload_bytes": new_traffic.total_payload_bytes,
+                "selective_split_instructions": selective.split_instructions,
+                "payload_bytes": old_traffic.total_payload_bytes,
                 "proxy_steps_before": sum(
                     peer.proxy_steps for peer in old_traffic.by_peer
                 ),
-                "proxy_steps_after": sum(
-                    peer.proxy_steps for peer in new_traffic.by_peer
-                ),
-                "checked_scalar_positions": sum(map(len, output.values)),
+                "proxy_steps_after": steps[0],
+                "selective_proxy_steps_after": steps[1],
+                "checked_scalar_positions": sum(map(len, expected_values)),
             }
         )
     )

@@ -178,9 +178,11 @@ class ExampleTests(unittest.TestCase):
             {
                 "source_to_target": [1, 2, 3, 0],
                 "split_instructions": 4,
+                "selective_split_instructions": 2,
                 "payload_bytes": 160,
                 "proxy_steps_before": 18,
                 "proxy_steps_after": 20,
+                "selective_proxy_steps_after": 19,
                 "checked_scalar_positions": 32,
             },
         )
