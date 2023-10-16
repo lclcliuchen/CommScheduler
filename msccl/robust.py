@@ -3,8 +3,10 @@
 """Collective planning across alternative fabrics with the same rank order."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 
-from .model import CapacityGroup, Link, Topology
+from .check import PlanStats, validate
+from .model import CapacityGroup, Link, Plan, Topology
 
 
 def _ordered_variants(variants):
@@ -66,3 +68,24 @@ def intersect_topologies(variants: Mapping[str, Topology]) -> Topology:
     remaining link. Identical projected groups use the smallest limit.
     """
     return _intersect(_ordered_variants(variants))
+
+
+def _validate_across(plan, variants):
+    if not isinstance(plan, Plan):
+        raise ValueError("variant validation requires a Plan")
+    if plan.topology.ranks != variants[0][1].ranks:
+        raise ValueError("the plan and variants must use the same number of ranks")
+    reports = {}
+    for name, topology in variants:
+        try:
+            reports[name] = validate(replace(plan, topology=topology))
+        except ValueError as error:
+            raise ValueError(f"variant {name!r}: {error}") from error
+    return reports
+
+
+def validate_across_variants(
+    plan: Plan, variants: Mapping[str, Topology]
+) -> dict[str, PlanStats]:
+    """Verify the same rounds and collective outputs on each original fabric."""
+    return _validate_across(plan, _ordered_variants(variants))

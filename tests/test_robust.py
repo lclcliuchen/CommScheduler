@@ -3,8 +3,9 @@
 import unittest
 from itertools import product
 
-from msccl.model import CapacityGroup, Link, Topology
-from msccl.robust import intersect_topologies
+from msccl.model import CapacityGroup, Link, Request, Topology
+from msccl.planner import compile_plan
+from msccl.robust import intersect_topologies, validate_across_variants
 
 
 def _variants():
@@ -93,6 +94,51 @@ class TopologyIntersectionTest(unittest.TestCase):
                 intersect_topologies(invalid)
         with self.assertRaisesRegex(ValueError, "same number of ranks"):
             intersect_topologies({"one": valid, "two": Topology(2, ())})
+
+
+class VariantValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.link = Link(0, 1, 2)
+        self.topology = Topology(2, (self.link,))
+        self.plan = compile_plan(self.topology, Request("broadcast", 2, root=0))
+
+    def test_checks_rounds_on_original_fabrics_and_retains_group_names(self):
+        with_group = Topology(
+            2, (self.link,), (CapacityGroup("physical-rail", 2, ((0, 1),)),)
+        )
+        reports = validate_across_variants(
+            self.plan, {"second": self.topology, "first": with_group}
+        )
+        self.assertEqual(tuple(reports), ("first", "second"))
+        self.assertEqual(reports["first"].capacity_group_peaks, (("physical-rail", 2),))
+        self.assertEqual(reports["second"].capacity_group_peaks, ())
+        self.assertEqual(reports["first"].rounds, reports["second"].rounds)
+        self.assertEqual(reports["first"].transfers, 2)
+        self.assertIs(self.plan.topology, self.topology)
+
+    def test_identifies_the_original_fabric_and_its_failed_constraint(self):
+        weak = Topology(2, (Link(0, 1),))
+        shared = Topology(
+            2, (self.link,), (CapacityGroup("physical-rail", 1, ((0, 1),)),)
+        )
+        for bad, reason in (
+            (Topology(2, ()), "missing link 0->1"),
+            (weak, "capacity of link 0->1"),
+            (shared, "capacity of group 'physical-rail'"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                self.assertRaisesRegex(ValueError, f"variant 'stressed': .*{reason}"),
+            ):
+                validate_across_variants(
+                    self.plan, {"normal": self.topology, "stressed": bad}
+                )
+
+    def test_rejects_mismatched_plan_and_variant_rank_counts(self):
+        with self.assertRaisesRegex(
+            ValueError, "plan and variants.*same number of ranks"
+        ):
+            validate_across_variants(self.plan, {"small": Topology(1, ())})
 
 
 if __name__ == "__main__":
