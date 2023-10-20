@@ -1,11 +1,17 @@
 # Licensed under the MIT License.
 
 import unittest
+from dataclasses import replace
 from itertools import product
 
 from msccl.model import CapacityGroup, Link, Request, Topology
 from msccl.planner import compile_plan
-from msccl.robust import intersect_topologies, validate_across_variants
+from msccl.replay import replay_plan
+from msccl.robust import (
+    intersect_topologies,
+    plan_for_variants,
+    validate_across_variants,
+)
 
 
 def _variants():
@@ -38,6 +44,13 @@ def _fits(topology, load):
         sum(load.get(edge, 0) for edge in group.links) <= group.capacity
         for group in topology.capacity_groups
     )
+
+
+def _broadcast_variants():
+    return {
+        "normal": Topology(3, (Link(0, 1, 2), Link(0, 2, 2, 5), Link(2, 1, 1, 2))),
+        "maintenance": Topology(3, (Link(0, 2, 1, 3), Link(2, 1, 2, 4), Link(1, 2))),
+    }
 
 
 class TopologyIntersectionTest(unittest.TestCase):
@@ -139,6 +152,47 @@ class VariantValidationTest(unittest.TestCase):
             ValueError, "plan and variants.*same number of ranks"
         ):
             validate_across_variants(self.plan, {"small": Topology(1, ())})
+
+
+class VariantPlanningTest(unittest.TestCase):
+    def test_plans_one_route_and_replays_identical_values_and_provenance(self):
+        variants = _broadcast_variants()
+        request = Request("broadcast", 2, root=0)
+        naive = compile_plan(variants["normal"], request)
+        with self.assertRaisesRegex(ValueError, "maintenance.*missing link 0->1"):
+            validate_across_variants(naive, variants)
+
+        plan = plan_for_variants(variants, request, routing="compare")
+        self.assertEqual(plan.topology, intersect_topologies(variants))
+        self.assertEqual(
+            plan,
+            plan_for_variants(
+                dict(reversed(tuple(variants.items()))), request, routing="compare"
+            ),
+        )
+        source = replay_plan(plan, ((17, -9), (), ()))
+        self.assertEqual(source.values, ((17, -9),) * 3)
+        for name, topology in variants.items():
+            with self.subTest(name=name):
+                actual = replay_plan(
+                    replace(plan, topology=topology), ((17, -9), (), ())
+                )
+                self.assertEqual(actual.values, source.values)
+                self.assertEqual(actual.origins, source.origins)
+
+    def test_individually_reachable_fabrics_can_lack_a_common_route(self):
+        variants = {
+            "direct": Topology(3, (Link(0, 1), Link(0, 2))),
+            "relay": Topology(3, (Link(0, 2), Link(2, 1))),
+        }
+        request = Request("broadcast", 1, root=0)
+        for topology in variants.values():
+            per_fabric = compile_plan(topology, request)
+            self.assertEqual(
+                replay_plan(per_fabric, ((27,), (), ())).values, ((27,),) * 3
+            )
+        with self.assertRaisesRegex(ValueError, r"rank 0 cannot reach ranks \[1\]"):
+            plan_for_variants(variants, request)
 
 
 if __name__ == "__main__":

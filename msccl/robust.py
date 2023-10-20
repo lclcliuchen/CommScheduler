@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from .check import PlanStats, validate
-from .model import CapacityGroup, Link, Plan, Topology
+from .model import CapacityGroup, CustomRequest, Link, Plan, Request, Topology
+from .planner import compile_plan
 
 
 def _ordered_variants(variants):
@@ -89,3 +90,26 @@ def validate_across_variants(
 ) -> dict[str, PlanStats]:
     """Verify the same rounds and collective outputs on each original fabric."""
     return _validate_across(plan, _ordered_variants(variants))
+
+
+def plan_for_variants(
+    variants: Mapping[str, Topology],
+    request: Request | CustomRequest,
+    *,
+    routing: str = "cost",
+    max_rounds: int | None = None,
+    timeout_ms: int | None = None,
+) -> Plan:
+    """Compile one fixed schedule and verify it against every supplied fabric."""
+    if not isinstance(request, (Request, CustomRequest)):
+        raise ValueError("variant planning requires a collective request")
+    ordered = _ordered_variants(variants)
+    plan = compile_plan(
+        _intersect(ordered),
+        request,
+        routing=routing,
+        max_rounds=max_rounds,
+        timeout_ms=timeout_ms,
+    )
+    _validate_across(plan, ordered)
+    return plan
