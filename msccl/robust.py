@@ -3,11 +3,31 @@
 """Collective planning across alternative fabrics with the same rank order."""
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from .check import PlanStats, validate
 from .model import CapacityGroup, CustomRequest, Link, Plan, Request, Topology
 from .planner import compile_plan
+
+
+@dataclass(frozen=True, slots=True)
+class LinkLimit:
+    link: Link
+    capacity_variants: tuple[str, ...]
+    cost_variants: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MissingLink:
+    edge: tuple[int, int]
+    missing_from: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VariantTopologyReport:
+    topology: Topology
+    link_limits: tuple[LinkLimit, ...]
+    missing_links: tuple[MissingLink, ...]
 
 
 def _ordered_variants(variants):
@@ -28,11 +48,12 @@ def _ordered_variants(variants):
     return tuple(sorted(variants.items()))
 
 
+def _edge_records(topology):
+    return {(link.source, link.target): link for link in topology.links}
+
+
 def _intersect(variants):
-    by_variant = [
-        {(link.source, link.target): link for link in topology.links}
-        for _, topology in variants
-    ]
+    by_variant = [_edge_records(topology) for _, topology in variants]
     common = set(by_variant[0]).intersection(*by_variant[1:])
     links = []
     for edge in sorted(common):
@@ -69,6 +90,40 @@ def intersect_topologies(variants: Mapping[str, Topology]) -> Topology:
     remaining link. Identical projected groups use the smallest limit.
     """
     return _intersect(_ordered_variants(variants))
+
+
+def inspect_variant_topologies(
+    variants: Mapping[str, Topology],
+) -> VariantTopologyReport:
+    """Identify the fabrics supplying each link limit or excluding a link."""
+    ordered = _ordered_variants(variants)
+    common = _intersect(ordered)
+    by_variant = {name: _edge_records(topology) for name, topology in ordered}
+    links = _edge_records(common)
+    limits = tuple(
+        LinkLimit(
+            link,
+            tuple(
+                name
+                for name, table in by_variant.items()
+                if table[edge].capacity == link.capacity
+            ),
+            tuple(
+                name
+                for name, table in by_variant.items()
+                if table[edge].cost == link.cost
+            ),
+        )
+        for edge, link in links.items()
+    )
+    removed = set().union(*by_variant.values()).difference(links)
+    missing = tuple(
+        MissingLink(
+            edge, tuple(name for name, table in by_variant.items() if edge not in table)
+        )
+        for edge in sorted(removed)
+    )
+    return VariantTopologyReport(common, limits, missing)
 
 
 def _validate_across(plan, variants):

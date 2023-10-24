@@ -8,6 +8,9 @@ from msccl.model import CapacityGroup, Link, Request, Topology
 from msccl.planner import compile_plan
 from msccl.replay import replay_plan
 from msccl.robust import (
+    LinkLimit,
+    MissingLink,
+    inspect_variant_topologies,
     intersect_topologies,
     plan_for_variants,
     validate_across_variants,
@@ -92,6 +95,26 @@ class TopologyIntersectionTest(unittest.TestCase):
             "inbound": Topology(2, (Link(1, 0),)),
         }
         self.assertEqual(intersect_topologies(variants), Topology(2, ()))
+
+    def test_reports_link_limit_ties_and_the_fabrics_missing_each_link(self):
+        variants = _variants()
+        report = inspect_variant_topologies(variants)
+        self.assertEqual(report.topology, intersect_topologies(variants))
+        self.assertEqual(
+            report.link_limits,
+            (
+                LinkLimit(Link(0, 1, 2, 6), ("west",), ("west",)),
+                LinkLimit(Link(0, 2, 2, 9), ("east", "west"), ("west",)),
+                LinkLimit(Link(1, 2, 5, 3), ("east",), ("east",)),
+            ),
+        )
+        self.assertEqual(
+            report.missing_links,
+            (MissingLink((2, 0), ("east",)), MissingLink((2, 3), ("west",))),
+        )
+        self.assertEqual(
+            report, inspect_variant_topologies(dict(reversed(tuple(variants.items()))))
+        )
 
     def test_requires_named_topologies_with_one_rank_count(self):
         valid = Topology(1, ())
