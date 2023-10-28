@@ -50,6 +50,7 @@ from . import (
     inspect_custom_launch,
     inspect_runtime_traffic,
     inspect_stock_launch,
+    intersect_topologies,
     load_rank_buffers,
     load_runtime_catalog,
     materialize_pipeline,
@@ -61,6 +62,7 @@ from . import (
     parse_nvidia_peer_access,
     parse_nvidia_smi_topology,
     pipeline_document,
+    plan_for_variants,
     read_cost_portfolio,
     read_distributed_alltoall,
     read_fused_reduction,
@@ -88,6 +90,7 @@ from . import (
     synthesize_plan_by_cost,
     transplant_plan,
     validate,
+    validate_across_variants,
     validate_fused_reduction,
     validate_hierarchical_reduction,
     validate_pipeline,
@@ -706,15 +709,55 @@ def _analysis_request(args):
     if args.topology == args.spec == "-":
         raise ValueError("only one input document can come from standard input")
     topology = read_topology(_read(args.topology))
+    return topology, _collective_request(args, topology)
+
+
+def _collective_request(args, topology):
     if args.spec is None:
-        request = _named_request(args, topology)
-    else:
-        if args.chunks is not None or args.root is not None or args.roots is not None:
-            raise ValueError(
-                "--chunks, --root, and --roots apply to built-in collectives"
-            )
-        request = read_custom_collective(_read(args.spec))
-    return topology, request
+        return _named_request(args, topology)
+    if args.chunks is not None or args.root is not None or args.roots is not None:
+        raise ValueError("--chunks, --root, and --roots apply to built-in collectives")
+    return read_custom_collective(_read(args.spec))
+
+
+def _read_variant_topologies(variants, *other_inputs):
+    names = [name for name, _ in variants]
+    if len(set(names)) != len(names):
+        raise ValueError("variant names must be unique")
+    if (*other_inputs, *(path for _, path in variants)).count("-") > 1:
+        raise ValueError("only one input document can come from standard input")
+    return {name: read_topology(_read(path)) for name, path in variants}
+
+
+def _intersect_variants(args):
+    variants = _read_variant_topologies(args.variant)
+    _write_json(args.output, topology_document(intersect_topologies(variants)))
+
+
+def _plan_variants(args):
+    variants = _read_variant_topologies(args.variant, args.spec)
+    request = _collective_request(args, next(iter(variants.values())))
+    plan = plan_for_variants(
+        variants,
+        request,
+        routing=args.routing,
+        max_rounds=args.max_rounds,
+        timeout_ms=args.timeout_ms,
+    )
+    _write_json(args.output, plan_document(plan))
+
+
+def _check_variants(args):
+    variants = _read_variant_topologies(args.variant, args.schedule)
+    plan = read_plan(_read(args.schedule))
+    reports = validate_across_variants(plan, variants)
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.variant-verification/v1",
+            "by_variant": {name: asdict(stats) for name, stats in reports.items()},
+        },
+    )
 
 
 def _bounds(args):
@@ -1745,14 +1788,30 @@ def _runtime_query_arguments(parser, *, allow_custom=True):
     parser.add_argument("--topology", help="check required directed links")
 
 
-def _analysis_arguments(parser):
+def _collective_layout_arguments(parser):
     collective = parser.add_mutually_exclusive_group(required=True)
     collective.add_argument("--collective", choices=_PLAN_NAMES)
     collective.add_argument("--spec", help="v2 custom collective specification")
-    parser.add_argument("--topology", required=True, help="v2 topology JSON document")
     parser.add_argument("--chunks", type=int, help="chunks per collective lane")
     parser.add_argument("--root", type=int, help="rank for a single-root collective")
     parser.add_argument("--roots", type=int, nargs="+", help="ordered multiroot lanes")
+
+
+def _analysis_arguments(parser):
+    _collective_layout_arguments(parser)
+    parser.add_argument("--topology", required=True, help="v2 topology JSON document")
+
+
+def _variant_arguments(parser):
+    parser.add_argument(
+        "--variant",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("NAME", "TOPOLOGY"),
+        help="named topology with the common rank order (repeat for each variant)",
+    )
+    _output_argument(parser)
 
 
 def _cost_input_arguments(parser):
@@ -1963,6 +2022,38 @@ def _parser():
     _replan_budget_arguments(repaired_fabric)
     repaired_fabric.set_defaults(handler=_repair_fabric_plan)
     _output_argument(repaired_fabric)
+
+    intersection = subcommands.add_parser(
+        "intersect-topologies",
+        help="derive common link and shared capacity constraints",
+    )
+    _variant_arguments(intersection)
+    intersection.set_defaults(handler=_intersect_variants)
+
+    plan_variants = subcommands.add_parser(
+        "plan-variants", help="compile one schedule across named topology variants"
+    )
+    _variant_arguments(plan_variants)
+    _collective_layout_arguments(plan_variants)
+    plan_variants.add_argument(
+        "--routing", choices=("cost", "compare", "exact"), default="cost"
+    )
+    plan_variants.add_argument(
+        "--max-rounds", type=int, help="bound exact scheduling rounds"
+    )
+    plan_variants.add_argument(
+        "--timeout-ms", type=int, help="exact solver time budget"
+    )
+    plan_variants.set_defaults(handler=_plan_variants)
+
+    check_variants = subcommands.add_parser(
+        "check-variants", help="validate a fixed plan against each supplied topology"
+    )
+    check_variants.add_argument(
+        "schedule", help="existing portable Plan or - for stdin"
+    )
+    _variant_arguments(check_variants)
+    check_variants.set_defaults(handler=_check_variants)
 
     matching = subcommands.add_parser(
         "match-topology", help="find a verified rank bijection"

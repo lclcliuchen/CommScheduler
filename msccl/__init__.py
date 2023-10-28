@@ -179,6 +179,7 @@ from .replay import (
     verify_runtime_replay,
 )
 from .replication import expand_plan_instances
+from .robust import intersect_topologies, plan_for_variants, validate_across_variants
 from .runtime_migration import (
     RuntimeRankMigration,
     migrate_fabric_xml,
@@ -356,6 +357,7 @@ __all__ = (
     "inspect_custom_launch",
     "inspect_runtime_traffic",
     "inspect_stock_launch",
+    "intersect_topologies",
     "load_fabric_layout",
     "load_rank_buffers",
     "load_runtime_catalog",
@@ -371,6 +373,7 @@ __all__ = (
     "parse_nvidia_smi_topology",
     "performance_profile_document",
     "pipeline_document",
+    "plan_for_variants",
     "place_workload",
     "program_document",
     "project_fabric_performance_profile",
@@ -410,6 +413,7 @@ __all__ = (
     "transplant_plan",
     "unpack_padded_outputs",
     "validate",
+    "validate_across_variants",
     "validate_bounds",
     "validate_cost_portfolio",
     "validate_distributed_alltoall",
