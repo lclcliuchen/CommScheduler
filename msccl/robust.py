@@ -24,10 +24,23 @@ class MissingLink:
 
 
 @dataclass(frozen=True, slots=True)
+class CapacityGroupSource:
+    variant: str
+    group: str
+
+
+@dataclass(frozen=True, slots=True)
+class GroupLimit:
+    group: CapacityGroup
+    limiting_groups: tuple[CapacityGroupSource, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class VariantTopologyReport:
     topology: Topology
     link_limits: tuple[LinkLimit, ...]
     missing_links: tuple[MissingLink, ...]
+    group_limits: tuple[GroupLimit, ...] = ()
 
 
 def _ordered_variants(variants):
@@ -52,6 +65,14 @@ def _edge_records(topology):
     return {(link.source, link.target): link for link in topology.links}
 
 
+def _project_shared_groups(variants, common):
+    for name, topology in variants:
+        for group in topology.capacity_groups:
+            edges = tuple(edge for edge in group.links if edge in common)
+            if edges:
+                yield name, group, edges
+
+
 def _intersect(variants):
     by_variant = [_edge_records(topology) for _, topology in variants]
     common = set(by_variant[0]).intersection(*by_variant[1:])
@@ -67,13 +88,10 @@ def _intersect(variants):
         )
 
     group_limits = {}
-    for _, topology in variants:
-        for group in topology.capacity_groups:
-            edges = tuple(edge for edge in group.links if edge in common)
-            if edges:
-                group_limits[edges] = min(
-                    group_limits.get(edges, group.capacity), group.capacity
-                )
+    for _, group, edges in _project_shared_groups(variants, common):
+        group_limits[edges] = min(
+            group_limits.get(edges, group.capacity), group.capacity
+        )
     groups = tuple(
         CapacityGroup(f"shared-{index}", capacity, edges)
         for index, (edges, capacity) in enumerate(sorted(group_limits.items()))
@@ -95,7 +113,7 @@ def intersect_topologies(variants: Mapping[str, Topology]) -> Topology:
 def inspect_variant_topologies(
     variants: Mapping[str, Topology],
 ) -> VariantTopologyReport:
-    """Identify the fabrics supplying each link limit or excluding a link."""
+    """Trace common link and shared limits to the original fabric declarations."""
     ordered = _ordered_variants(variants)
     common = _intersect(ordered)
     by_variant = {name: _edge_records(topology) for name, topology in ordered}
@@ -123,7 +141,16 @@ def inspect_variant_topologies(
         )
         for edge in sorted(removed)
     )
-    return VariantTopologyReport(common, limits, missing)
+    source_groups = {group.links: [] for group in common.capacity_groups}
+    common_groups = {group.links: group for group in common.capacity_groups}
+    for name, group, edges in _project_shared_groups(ordered, links):
+        if common_groups[edges].capacity == group.capacity:
+            source_groups[edges].append(CapacityGroupSource(name, group.name))
+    group_limits = tuple(
+        GroupLimit(group, tuple(source_groups[group.links]))
+        for group in common.capacity_groups
+    )
+    return VariantTopologyReport(common, limits, missing, group_limits)
 
 
 def _validate_across(plan, variants):

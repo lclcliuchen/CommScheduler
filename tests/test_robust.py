@@ -8,6 +8,7 @@ from msccl.model import CapacityGroup, Link, Request, Topology
 from msccl.planner import compile_plan
 from msccl.replay import replay_plan
 from msccl.robust import (
+    CapacityGroupSource,
     LinkLimit,
     MissingLink,
     inspect_variant_topologies,
@@ -114,6 +115,31 @@ class TopologyIntersectionTest(unittest.TestCase):
         )
         self.assertEqual(
             report, inspect_variant_topologies(dict(reversed(tuple(variants.items()))))
+        )
+
+    def test_attributes_projected_shared_limits_to_tied_original_groups(self):
+        variants = _variants()
+        east = variants["east"]
+        aliases = (
+            CapacityGroup("narrow", 2, ((0, 1), (1, 2), (2, 3))),
+            CapacityGroup("narrow-secondary", 2, ((0, 1), (1, 2))),
+        )
+        variants["east"] = replace(
+            east, capacity_groups=(*east.capacity_groups, *aliases)
+        )
+        report = inspect_variant_topologies(variants)
+        self.assertEqual(
+            {item.group.links: item.limiting_groups for item in report.group_limits},
+            {
+                ((0, 1),): (CapacityGroupSource("east", "shared"),),
+                ((0, 1), (0, 2), (1, 2)): (CapacityGroupSource("west", "wide"),),
+                ((0, 1), (1, 2)): (
+                    CapacityGroupSource("east", "narrow"),
+                    CapacityGroupSource("east", "narrow-secondary"),
+                    CapacityGroupSource("west", "same"),
+                ),
+                ((0, 2), (1, 2)): (CapacityGroupSource("west", "shared"),),
+            },
         )
 
     def test_requires_named_topologies_with_one_rank_count(self):
