@@ -11,10 +11,12 @@ from msccl.robust import (
     CapacityGroupSource,
     LinkLimit,
     MissingLink,
+    certify_variant_bounds,
     inspect_variant_topologies,
     intersect_topologies,
     plan_for_variants,
     validate_across_variants,
+    validate_variant_bounds,
 )
 
 
@@ -242,6 +244,59 @@ class VariantPlanningTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, r"rank 0 cannot reach ranks \[1\]"):
             plan_for_variants(variants, request)
+
+
+class VariantBoundsTest(unittest.TestCase):
+    def test_certifies_unreachable_common_route_without_rejecting_either_fabric(self):
+        variants = {
+            "direct": Topology(3, (Link(0, 1), Link(0, 2))),
+            "relay": Topology(3, (Link(0, 2), Link(2, 1))),
+        }
+        request = Request("broadcast", 1, root=0)
+        report = certify_variant_bounds(variants, request)
+        validate_variant_bounds(variants, request, report)
+        self.assertEqual(report.common.status, "unreachable")
+        self.assertIsNone(report.common.rounds)
+        self.assertEqual(report.common.congestion.capacity, 0)
+        self.assertEqual(
+            [(name, bound.status, bound.rounds) for name, bound in report.by_variant],
+            [("direct", "complete", 1), ("relay", "complete", 2)],
+        )
+
+    def test_checks_capacity_covers_and_refuses_missing_variant_certificates(self):
+        variants = {
+            "direct": Topology(2, (Link(0, 1, 2),)),
+            "busy": Topology(2, (Link(0, 1),)),
+        }
+        request = Request("broadcast", 3, root=0)
+        report = certify_variant_bounds(variants, request)
+        validate_variant_bounds(variants, request, report)
+        self.assertEqual(report.common.rounds, 3)
+        self.assertEqual([bound.rounds for _, bound in report.by_variant], [3, 2])
+        with self.assertRaisesRegex(ValueError, "do not match the named fabrics"):
+            validate_variant_bounds(
+                variants, request, replace(report, by_variant=report.by_variant[1:])
+            )
+
+        name, bound = report.by_variant[0]
+        forged = replace(
+            bound,
+            congestion=replace(bound.congestion, capacity=0),
+            status="unreachable",
+        )
+        damaged = replace(report, by_variant=((name, forged), report.by_variant[1]))
+        with self.assertRaisesRegex(ValueError, "variant 'busy':"):
+            validate_variant_bounds(variants, request, damaged)
+
+    def test_bounded_search_retains_incomplete_results_in_every_fabric(self):
+        variants = _broadcast_variants()
+        request = Request("broadcast", 4, root=0)
+        report = certify_variant_bounds(variants, request, max_work_items=1)
+        self.assertEqual(report.common.status, "incomplete")
+        self.assertTrue(
+            all(bound.status == "incomplete" for _, bound in report.by_variant)
+        )
+        validate_variant_bounds(variants, request, report)
 
 
 if __name__ == "__main__":

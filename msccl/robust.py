@@ -5,6 +5,12 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
+from .bounds import (
+    DEFAULT_BOUND_WORK_ITEMS,
+    CollectiveBounds,
+    certify_bounds,
+    validate_bounds,
+)
 from .check import PlanStats, validate
 from .model import CapacityGroup, CustomRequest, Link, Plan, Request, Topology
 from .planner import compile_plan
@@ -41,6 +47,12 @@ class VariantTopologyReport:
     link_limits: tuple[LinkLimit, ...]
     missing_links: tuple[MissingLink, ...]
     group_limits: tuple[GroupLimit, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class VariantBounds:
+    common: CollectiveBounds
+    by_variant: tuple[tuple[str, CollectiveBounds], ...]
 
 
 def _ordered_variants(variants):
@@ -195,3 +207,52 @@ def plan_for_variants(
     )
     _validate_across(plan, ordered)
     return plan
+
+
+def certify_variant_bounds(
+    variants: Mapping[str, Topology],
+    request: Request | CustomRequest,
+    *,
+    max_work_items: int = DEFAULT_BOUND_WORK_ITEMS,
+) -> VariantBounds:
+    """Certify round bounds for the common fabric and each original fabric.
+
+    The work limit applies to each certificate. Each transfer-cost bound
+    uses the routing costs of its corresponding topology.
+    """
+    ordered = _ordered_variants(variants)
+    common = certify_bounds(_intersect(ordered), request, max_work_items=max_work_items)
+    separate = tuple(
+        (name, certify_bounds(topology, request, max_work_items=max_work_items))
+        for name, topology in ordered
+    )
+    return VariantBounds(common, separate)
+
+
+def validate_variant_bounds(
+    variants: Mapping[str, Topology],
+    request: Request | CustomRequest,
+    bounds: VariantBounds,
+    *,
+    max_work_items: int = DEFAULT_BOUND_WORK_ITEMS,
+) -> None:
+    """Check the common and per-variant certificates against their fabrics."""
+    if not isinstance(bounds, VariantBounds):
+        raise ValueError("expected a VariantBounds report")
+    ordered = _ordered_variants(variants)
+    if tuple(name for name, _ in bounds.by_variant) != tuple(
+        name for name, _ in ordered
+    ):
+        raise ValueError("variant certificates do not match the named fabrics")
+    validate_bounds(
+        _intersect(ordered), request, bounds.common, max_work_items=max_work_items
+    )
+    for (name, topology), (_, certificate) in zip(
+        ordered, bounds.by_variant, strict=True
+    ):
+        try:
+            validate_bounds(
+                topology, request, certificate, max_work_items=max_work_items
+            )
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"variant {name!r}: {error}") from error
