@@ -50,6 +50,7 @@ from . import (
     inspect_custom_launch,
     inspect_runtime_traffic,
     inspect_stock_launch,
+    inspect_variant_topologies,
     intersect_topologies,
     load_rank_buffers,
     load_runtime_catalog,
@@ -732,6 +733,20 @@ def _read_variant_topologies(variants, *other_inputs):
 def _intersect_variants(args):
     variants = _read_variant_topologies(args.variant)
     _write_json(args.output, topology_document(intersect_topologies(variants)))
+
+
+def _inspect_variants(args):
+    report = inspect_variant_topologies(_read_variant_topologies(args.variant))
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.topology-variant-report/v1",
+            "topology": topology_document(report.topology),
+            "link_limits": [asdict(limit) for limit in report.link_limits],
+            "missing_links": [asdict(link) for link in report.missing_links],
+            "group_limits": [asdict(limit) for limit in report.group_limits],
+        },
+    )
 
 
 def _plan_variants(args):
@@ -2029,6 +2044,12 @@ def _parser():
     )
     _variant_arguments(intersection)
     intersection.set_defaults(handler=_intersect_variants)
+
+    inspect_variants = subcommands.add_parser(
+        "inspect-variants", help="report which fabric determines each common constraint"
+    )
+    _variant_arguments(inspect_variants)
+    inspect_variants.set_defaults(handler=_inspect_variants)
 
     plan_variants = subcommands.add_parser(
         "plan-variants", help="compile one schedule across named topology variants"

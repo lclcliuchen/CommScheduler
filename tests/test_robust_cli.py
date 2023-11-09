@@ -30,6 +30,25 @@ class RobustCLITests(unittest.TestCase):
             self.assertEqual(
                 [group.capacity for group in intersection.capacity_groups], [1]
             )
+            explanation = command("inspect-variants", *flags)
+            self.assertEqual(explanation.returncode, 0, explanation.stderr)
+            report = json.loads(explanation.stdout)
+            self.assertEqual(report["format"], "msccl.topology-variant-report/v1")
+            self.assertEqual(report["topology"], json.loads(intersected.stdout))
+            self.assertEqual(
+                report["missing_links"],
+                [
+                    {"edge": [0, 2], "missing_from": ["maintenance"]},
+                    {"edge": [2, 0], "missing_from": ["fast"]},
+                ],
+            )
+            self.assertEqual(
+                report["link_limits"][0]["capacity_variants"], ["maintenance"]
+            )
+            self.assertEqual(
+                report["group_limits"][0]["limiting_groups"],
+                [{"variant": "maintenance", "group": "shared-port"}],
+            )
             planned = command(
                 "plan-variants",
                 *flags,

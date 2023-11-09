@@ -179,7 +179,13 @@ from .replay import (
     verify_runtime_replay,
 )
 from .replication import expand_plan_instances
-from .robust import intersect_topologies, plan_for_variants, validate_across_variants
+from .robust import (
+    VariantTopologyReport,
+    inspect_variant_topologies,
+    intersect_topologies,
+    plan_for_variants,
+    validate_across_variants,
+)
 from .runtime_migration import (
     RuntimeRankMigration,
     migrate_fabric_xml,
@@ -317,6 +323,7 @@ __all__ = (
     "Topology",
     "TopologyMatch",
     "Transfer",
+    "VariantTopologyReport",
     "WorkloadJob",
     "WorkloadJobStats",
     "WorkloadPlanningError",
@@ -357,6 +364,7 @@ __all__ = (
     "inspect_custom_launch",
     "inspect_runtime_traffic",
     "inspect_stock_launch",
+    "inspect_variant_topologies",
     "intersect_topologies",
     "load_fabric_layout",
     "load_rank_buffers",
