@@ -5,6 +5,7 @@ from dataclasses import replace
 from itertools import product
 
 from msccl.model import CapacityGroup, Link, Request, Topology
+from msccl.performance import GroupPerformance, LinkPerformance, PerformanceProfile
 from msccl.planner import compile_plan
 from msccl.replay import replay_plan
 from msccl.robust import (
@@ -12,6 +13,7 @@ from msccl.robust import (
     LinkLimit,
     MissingLink,
     certify_variant_bounds,
+    estimate_variant_costs,
     inspect_variant_topologies,
     intersect_topologies,
     plan_for_variants,
@@ -297,6 +299,46 @@ class VariantBoundsTest(unittest.TestCase):
             all(bound.status == "incomplete" for _, bound in report.by_variant)
         )
         validate_variant_bounds(variants, request, report)
+
+
+class VariantCostTest(unittest.TestCase):
+    def test_prices_peer_transfers_and_original_shared_resources_in_each_profile(self):
+        normal = Topology(2, (Link(0, 1, 2),))
+        shared = Topology(
+            2, normal.links, (CapacityGroup("shared-port", 2, ((0, 1),)),)
+        )
+        profile = PerformanceProfile(
+            normal, (LinkPerformance(0, 1, 4, 1_000_000_000),), round_overhead_ns=5
+        )
+        busy = PerformanceProfile(
+            shared,
+            (LinkPerformance(0, 1, 1, 1_000_000_000),),
+            (GroupPerformance("shared-port", 7, 500_000_000),),
+            round_overhead_ns=4,
+        )
+        plan = plan_for_variants(
+            {"normal": normal, "busy": shared}, Request("broadcast", 2, 0)
+        )
+        report = estimate_variant_costs(
+            plan, {"normal": profile, "busy": busy}, count=4, element_bytes=2
+        )
+        self.assertEqual([name for name, _ in report.by_variant], ["busy", "normal"])
+        self.assertEqual([cost.duration_ns for _, cost in report.by_variant], [27, 17])
+        self.assertEqual([cost.wire_bytes for _, cost in report.by_variant], [8, 8])
+        self.assertEqual(
+            (report.worst_duration_ns, report.limiting_variants), (27, ("busy",))
+        )
+        ties = estimate_variant_costs(
+            plan, {"b": busy, "a": busy}, count=4, element_bytes=2
+        )
+        self.assertEqual(ties.limiting_variants, ("a", "b"))
+
+    def test_cost_estimation_reports_a_named_incompatible_fabric(self):
+        topology = Topology(2, (Link(0, 1, 2),))
+        plan = compile_plan(topology, Request("broadcast", 2, 0))
+        missing = PerformanceProfile(Topology(2, ()), ())
+        with self.assertRaisesRegex(ValueError, "variant 'offline': .*missing link"):
+            estimate_variant_costs(plan, {"offline": missing}, count=4, element_bytes=2)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,12 @@ from .bounds import (
 )
 from .check import PlanStats, validate
 from .model import CapacityGroup, CustomRequest, Link, Plan, Request, Topology
+from .performance import (
+    DEFAULT_COST_WORK_ITEMS,
+    PerformanceProfile,
+    PlanCost,
+    estimate_plan_cost,
+)
 from .planner import compile_plan
 
 
@@ -53,6 +59,22 @@ class VariantTopologyReport:
 class VariantBounds:
     common: CollectiveBounds
     by_variant: tuple[tuple[str, CollectiveBounds], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VariantPlanCost:
+    by_variant: tuple[tuple[str, PlanCost], ...]
+
+    @property
+    def worst_duration_ns(self) -> int:
+        return max(cost.duration_ns for _, cost in self.by_variant)
+
+    @property
+    def limiting_variants(self) -> tuple[str, ...]:
+        duration = self.worst_duration_ns
+        return tuple(
+            name for name, cost in self.by_variant if cost.duration_ns == duration
+        )
 
 
 def _ordered_variants(variants):
@@ -256,3 +278,43 @@ def validate_variant_bounds(
             )
         except (ValueError, TypeError) as error:
             raise ValueError(f"variant {name!r}: {error}") from error
+
+
+def estimate_variant_costs(
+    plan: Plan,
+    profiles: Mapping[str, PerformanceProfile],
+    *,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    element_bytes: int,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+) -> VariantPlanCost:
+    """Price a fixed schedule using each fabric's original timing resources."""
+    if not isinstance(plan, Plan):
+        raise ValueError("variant cost estimation requires a Plan")
+    if not isinstance(profiles, Mapping) or not profiles:
+        raise ValueError("provide a nonempty mapping of named performance profiles")
+    if any(
+        not isinstance(profile, PerformanceProfile) for profile in profiles.values()
+    ):
+        raise ValueError("each named fabric requires a PerformanceProfile")
+    ordered = _ordered_variants(
+        {name: profile.topology for name, profile in profiles.items()}
+    )
+    if plan.topology.ranks != ordered[0][1].ranks:
+        raise ValueError("the plan and profiles must use the same number of ranks")
+    estimates = []
+    for name, topology in ordered:
+        try:
+            cost = estimate_plan_cost(
+                replace(plan, topology=topology),
+                profiles[name],
+                count=count,
+                elements_per_chunk=elements_per_chunk,
+                element_bytes=element_bytes,
+                max_work_items=max_work_items,
+            )
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"variant {name!r}: {error}") from error
+        estimates.append((name, cost))
+    return VariantPlanCost(tuple(estimates))
