@@ -5,7 +5,14 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import CapacityGroup, Link, Topology, replay_plan
+from msccl import (
+    CapacityGroup,
+    Link,
+    Request,
+    Topology,
+    certify_variant_bounds,
+    replay_plan,
+)
 from msccl.io import read_plan, read_topology, topology_document
 
 
@@ -64,6 +71,27 @@ class RobustCLITests(unittest.TestCase):
             self.assertEqual(len(plan.rounds), 4)
             self.assertEqual(
                 replay_plan(plan, ((-17, 39), (), ())).values, ((-17, 39),) * 3
+            )
+            proof = command(
+                "bounds-variants",
+                *flags,
+                "--collective",
+                "broadcast",
+                "--chunks",
+                2,
+                "--root",
+                0,
+            )
+            self.assertEqual(proof.returncode, 0, proof.stderr)
+            bounds = json.loads(proof.stdout)
+            reference = certify_variant_bounds(
+                {"fast": first, "maintenance": second}, Request("broadcast", 2, root=0)
+            )
+            self.assertEqual(bounds["format"], "msccl.variant-bounds/v1")
+            self.assertEqual(bounds["common"]["rounds"], reference.common.rounds)
+            self.assertEqual(
+                {key: value["rounds"] for key, value in bounds["by_variant"].items()},
+                {key: value.rounds for key, value in reference.by_variant},
             )
             checked = command("check-variants", "-", *flags, stdin=planned.stdout)
             self.assertEqual(checked.returncode, 0, checked.stderr)

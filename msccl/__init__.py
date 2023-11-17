@@ -180,11 +180,14 @@ from .replay import (
 )
 from .replication import expand_plan_instances
 from .robust import (
+    VariantBounds,
     VariantTopologyReport,
+    certify_variant_bounds,
     inspect_variant_topologies,
     intersect_topologies,
     plan_for_variants,
     validate_across_variants,
+    validate_variant_bounds,
 )
 from .runtime_migration import (
     RuntimeRankMigration,
@@ -323,6 +326,7 @@ __all__ = (
     "Topology",
     "TopologyMatch",
     "Transfer",
+    "VariantBounds",
     "VariantTopologyReport",
     "WorkloadJob",
     "WorkloadJobStats",
@@ -334,6 +338,7 @@ __all__ = (
     "bind_nvidia_gpu_inventory",
     "broadcast_as_custom_plan",
     "certify_bounds",
+    "certify_variant_bounds",
     "compile_distributed_alltoall",
     "compile_exact_hierarchical_reduction",
     "compile_fused_reduction",
@@ -381,8 +386,8 @@ __all__ = (
     "parse_nvidia_smi_topology",
     "performance_profile_document",
     "pipeline_document",
-    "plan_for_variants",
     "place_workload",
+    "plan_for_variants",
     "program_document",
     "project_fabric_performance_profile",
     "read_composed_fabric",
@@ -429,6 +434,7 @@ __all__ = (
     "validate_hierarchical_reduction",
     "validate_pipeline",
     "validate_runtime_program",
+    "validate_variant_bounds",
     "validate_workload",
     "verify_cost_portfolio",
     "verify_runtime_replay",

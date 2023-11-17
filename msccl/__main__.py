@@ -25,6 +25,7 @@ from . import (
     bind_nvidia_gpu_inventory,
     broadcast_as_custom_plan,
     certify_bounds,
+    certify_variant_bounds,
     compile_distributed_alltoall,
     compile_exact_hierarchical_reduction,
     compile_fused_reduction,
@@ -775,19 +776,38 @@ def _check_variants(args):
     )
 
 
-def _bounds(args):
-    topology, request = _analysis_request(args)
-    result = certify_bounds(topology, request, max_work_items=args.max_work_items)
+def _bounds_document(result):
+    return {
+        "format": "msccl.bounds/v2",
+        "rounds": result.rounds,
+        "network_steps": result.network_steps,
+        "transfer_cost": result.transfer_cost,
+        **asdict(result),
+    }
+
+
+def _bounds_variants(args):
+    variants = _read_variant_topologies(args.variant, args.spec)
+    request = _collective_request(args, next(iter(variants.values())))
+    result = certify_variant_bounds(
+        variants, request, max_work_items=args.max_work_items
+    )
     _write_json(
         args.output,
         {
-            "format": "msccl.bounds/v2",
-            "rounds": result.rounds,
-            "network_steps": result.network_steps,
-            "transfer_cost": result.transfer_cost,
-            **asdict(result),
+            "format": "msccl.variant-bounds/v1",
+            "common": _bounds_document(result.common),
+            "by_variant": {
+                name: _bounds_document(bounds) for name, bounds in result.by_variant
+            },
         },
     )
+
+
+def _bounds(args):
+    topology, request = _analysis_request(args)
+    result = certify_bounds(topology, request, max_work_items=args.max_work_items)
+    _write_json(args.output, _bounds_document(result))
 
 
 def _frontier(args):
@@ -2075,6 +2095,16 @@ def _parser():
     )
     _variant_arguments(check_variants)
     check_variants.set_defaults(handler=_check_variants)
+
+    variant_bounds = subcommands.add_parser(
+        "bounds-variants", help="certify round bounds for common and individual fabrics"
+    )
+    _variant_arguments(variant_bounds)
+    _collective_layout_arguments(variant_bounds)
+    variant_bounds.add_argument(
+        "--max-work-items", type=int, default=DEFAULT_BOUND_WORK_ITEMS
+    )
+    variant_bounds.set_defaults(handler=_bounds_variants)
 
     matching = subcommands.add_parser(
         "match-topology", help="find a verified rank bijection"
