@@ -48,6 +48,9 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 - <a name="bind-a-performance-profile-to-devices"></a>[Bind a performance profile to devices](docs/topology.md#bind-a-performance-profile-to-devices)
 - <a name="move-a-verified-plan-to-equivalent-ranks"></a>[Move a verified plan to equivalent ranks](docs/topology.md#move-a-verified-plan-to-equivalent-ranks)
 - <a name="repair-a-schedule-after-a-topology-change"></a>[Repair a schedule after a topology change](docs/topology.md#repair-a-schedule-after-a-topology-change)
+- <a name="choose-one-schedule-for-both-fabrics"></a>[Choose one schedule for both fabrics](docs/fabric-variants.md#choose-one-schedule-for-both-fabrics)
+- <a name="check-the-original-capacity-limits"></a>[Check the original capacity limits](docs/fabric-variants.md#check-the-original-capacity-limits)
+- <a name="prove-the-common-round-bound"></a>[Prove the common round bound](docs/fabric-variants.md#prove-the-common-round-bound)
 
 ## Routing, proofs, and message sizes
 
@@ -140,6 +143,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [gather_with_padding.py](examples/gather_with_padding.py) | Gather to repeated roots with unequal output sizes, recovering logical values and input offsets from the packed XML. |
 | [move_plan_after_gpu_renumbering.py](examples/move_plan_after_gpu_renumbering.py) | Match three renumbered GPUs by UUID, move their AllToAll, and restore all 18 values and original offsets. |
 | [periodic_broadcast.py](examples/periodic_broadcast.py) | Trade one round of per-message latency for a shorter steady launch interval and replay three launches (exact). |
+| [plan_for_fabric_variants.py](examples/plan_for_fabric_variants.py) | Plan one collective across two network variants and check its resource limits and outputs. |
 | [prepare_a_collective_catalog.py](examples/prepare_a_collective_catalog.py) | Fit two typed AllReduce calls into 100 bytes of scratch per rank, then check their call layouts and outputs. |
 | [profile_low_latency_exchange.py](examples/profile_low_latency_exchange.py) | Compare grouped and unit LL transfers at four sizes, including a two-byte tail grid, and replay the same outputs. |
 | [relocate_native_reduce_scatter.py](examples/relocate_native_reduce_scatter.py) | Reuse two-channel in-place XML across a host rank change and verify all 30 values and 150 input contributors. |

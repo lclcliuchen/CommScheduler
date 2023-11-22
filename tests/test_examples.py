@@ -35,6 +35,20 @@ class ExampleTests(unittest.TestCase):
             {"rounds": 6, "outputs": [[10, 49, 131]] * 3},
         )
 
+    def test_alternative_fabrics_share_an_optimal_scatter(self):
+        result = self.run_example("plan_for_fabric_variants")
+        self.assertEqual(result["nominal_rounds"], 1)
+        self.assertIn("shared-uplink", result["nominal_failure"])
+        self.assertEqual(result["common_rounds"], 4)
+        self.assertEqual(result["common_round_lower_bound"], 4)
+        self.assertEqual(result["values"], [[], [11, -7], [31, 23]])
+        self.assertEqual(
+            result["origins"], [[], [[[0, 0]], [[0, 1]]], [[[0, 2]], [[0, 3]]]]
+        )
+        self.assertEqual(
+            set(result["verified_original_limits"]), {"normal", "maintenance"}
+        )
+
     def test_custom_launch_parses_real_buffer_sizes_and_relay_scratch(self):
         report = self.run_example("check_a_custom_launch")
         self.assertEqual(report["count"], 4)
