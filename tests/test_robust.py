@@ -17,6 +17,7 @@ from msccl.robust import (
     inspect_variant_topologies,
     intersect_topologies,
     plan_for_variants,
+    select_variant_plan,
     validate_across_variants,
     validate_variant_bounds,
 )
@@ -339,6 +340,81 @@ class VariantCostTest(unittest.TestCase):
         missing = PerformanceProfile(Topology(2, ()), ())
         with self.assertRaisesRegex(ValueError, "variant 'offline': .*missing link"):
             estimate_variant_costs(plan, {"offline": missing}, count=4, element_bytes=2)
+
+
+class VariantCostSelectionTest(unittest.TestCase):
+    def setUp(self):
+        links = (Link(0, 1), Link(0, 2), Link(1, 3), Link(2, 3))
+        topology = Topology(4, links)
+        self.profiles = {
+            name: PerformanceProfile(
+                topology,
+                tuple(
+                    LinkPerformance(link.source, link.target, startup, 1_000_000_000)
+                    for link, startup in zip(links, starts, strict=True)
+                ),
+            )
+            for name, starts in (("first", (0, 0, 0, 20)), ("second", (0, 0, 99, 1)))
+        }
+        self.request = Request("broadcast", 1, 0)
+        self.first = compile_plan(topology, self.request)
+        alternative = Topology(4, (*links[:2], Link(1, 3, cost=20), links[3]))
+        self.second = compile_plan(alternative, self.request)
+
+    def test_selects_the_minimum_worst_duration_and_retains_rejection_reason(self):
+        direct = Topology(4, (Link(0, 1), Link(0, 2), Link(0, 3)))
+        unavailable = compile_plan(direct, self.request)
+        result = select_variant_plan(
+            (unavailable, self.first, self.second),
+            self.profiles,
+            count=1,
+            element_bytes=1,
+        )
+        self.assertEqual(result.selected_index, 2)
+        self.assertIs(result.plan, self.second)
+        self.assertIn("variant 'first'", result.candidates[0].incompatible)
+        self.assertIn("missing link 0->3", result.candidates[0].incompatible)
+        self.assertEqual(
+            [entry.estimate.worst_duration_ns for entry in result.candidates[1:]],
+            [101, 22],
+        )
+        self.assertEqual(result.candidates[2].estimate.limiting_variants, ("first",))
+
+    def test_skips_unaligned_counts_and_retains_the_first_exact_tie(self):
+        unaligned = compile_plan(self.first.topology, replace(self.request, chunks=2))
+        result = select_variant_plan(
+            (unaligned, self.first, self.first),
+            self.profiles,
+            count=1,
+            element_bytes=1,
+        )
+        self.assertEqual(result.selected_index, 1)
+        self.assertIn("does not divide evenly", result.candidates[0].incompatible)
+        with self.assertRaisesRegex(ValueError, "same collective contract"):
+            select_variant_plan(
+                (
+                    self.first,
+                    compile_plan(
+                        Topology.preset("complete", 4), Request("broadcast", 1, 1)
+                    ),
+                ),
+                self.profiles,
+                count=1,
+                element_bytes=1,
+            )
+
+    def test_exhausted_analysis_budget_stops_selection(self):
+        select_variant_plan(
+            (self.first,), self.profiles, count=1, element_bytes=1, max_work_items=60
+        )
+        with self.assertRaisesRegex(ValueError, "exceeds the budget"):
+            select_variant_plan(
+                (self.first, self.second),
+                self.profiles,
+                count=1,
+                element_bytes=1,
+                max_work_items=60,
+            )
 
 
 if __name__ == "__main__":

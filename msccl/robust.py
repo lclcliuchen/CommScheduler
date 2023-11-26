@@ -2,7 +2,7 @@
 
 """Collective planning across alternative fabrics with the same rank order."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from .bounds import (
@@ -17,7 +17,11 @@ from .performance import (
     DEFAULT_COST_WORK_ITEMS,
     PerformanceProfile,
     PlanCost,
-    estimate_plan_cost,
+    _Analysis,
+    _collective_key,
+    _CostWorkLimit,
+    _UnalignedCount,
+    _width,
 )
 from .planner import compile_plan
 
@@ -75,6 +79,19 @@ class VariantPlanCost:
         return tuple(
             name for name, cost in self.by_variant if cost.duration_ns == duration
         )
+
+
+@dataclass(frozen=True, slots=True)
+class VariantCostCandidate:
+    estimate: VariantPlanCost | None
+    incompatible: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VariantCostSelection:
+    selected_index: int | None
+    plan: Plan | None
+    candidates: tuple[VariantCostCandidate, ...]
 
 
 def _ordered_variants(variants):
@@ -280,6 +297,43 @@ def validate_variant_bounds(
             raise ValueError(f"variant {name!r}: {error}") from error
 
 
+def _profile_analyses(profiles, max_work_items):
+    if not isinstance(profiles, Mapping) or not profiles:
+        raise ValueError("provide a nonempty mapping of named performance profiles")
+    if any(
+        not isinstance(profile, PerformanceProfile) for profile in profiles.values()
+    ):
+        raise ValueError("each named fabric requires a PerformanceProfile")
+    ordered = _ordered_variants(
+        {name: profile.topology for name, profile in profiles.items()}
+    )
+    return tuple(
+        (name, _Analysis(profiles[name], max_work_items)) for name, _ in ordered
+    )
+
+
+def _price_across(plan, analyses, count, elements_per_chunk, element_bytes):
+    if not isinstance(plan, Plan):
+        raise ValueError("variant cost estimation requires a Plan")
+    if plan.topology.ranks != analyses[0][1].profile.topology.ranks:
+        raise ValueError("the plan and profiles must use the same number of ranks")
+    estimates = []
+    for name, analysis in analyses:
+        try:
+            cost = analysis.measure(
+                replace(plan, topology=analysis.profile.topology),
+                count=count,
+                elements_per_chunk=elements_per_chunk,
+                element_bytes=element_bytes,
+            )
+        except _CostWorkLimit:
+            raise
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"variant {name!r}: {error}") from error
+        estimates.append((name, cost))
+    return VariantPlanCost(tuple(estimates))
+
+
 def estimate_variant_costs(
     plan: Plan,
     profiles: Mapping[str, PerformanceProfile],
@@ -290,31 +344,58 @@ def estimate_variant_costs(
     max_work_items: int = DEFAULT_COST_WORK_ITEMS,
 ) -> VariantPlanCost:
     """Price a fixed schedule using each fabric's original timing resources."""
-    if not isinstance(plan, Plan):
-        raise ValueError("variant cost estimation requires a Plan")
-    if not isinstance(profiles, Mapping) or not profiles:
-        raise ValueError("provide a nonempty mapping of named performance profiles")
-    if any(
-        not isinstance(profile, PerformanceProfile) for profile in profiles.values()
-    ):
-        raise ValueError("each named fabric requires a PerformanceProfile")
-    ordered = _ordered_variants(
-        {name: profile.topology for name, profile in profiles.items()}
-    )
-    if plan.topology.ranks != ordered[0][1].ranks:
-        raise ValueError("the plan and profiles must use the same number of ranks")
-    estimates = []
-    for name, topology in ordered:
-        try:
-            cost = estimate_plan_cost(
-                replace(plan, topology=topology),
-                profiles[name],
-                count=count,
-                elements_per_chunk=elements_per_chunk,
-                element_bytes=element_bytes,
-                max_work_items=max_work_items,
+    analyses = _profile_analyses(profiles, max_work_items)
+    return _price_across(plan, analyses, count, elements_per_chunk, element_bytes)
+
+
+def select_variant_plan(
+    plans: Iterable[Plan],
+    profiles: Mapping[str, PerformanceProfile],
+    *,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    element_bytes: int,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+) -> VariantCostSelection:
+    """Select the smallest worst-fabric estimate across compatible schedules.
+
+    Ties retain input order. Each fabric's analysis budget covers the entire
+    search. Incompatible candidates retain their reason for rejection.
+    """
+    analyses = _profile_analyses(profiles, max_work_items)
+    contract = None
+    selected_index = selected = best = None
+    candidates = []
+    for index, plan in enumerate(plans):
+        for _, analysis in analyses:
+            analysis.budget.use(1)
+        if not isinstance(plan, Plan):
+            raise ValueError("variant selection requires Plan records")
+        key = _collective_key(plan.request)
+        if contract is None:
+            contract = key
+        elif key != contract:
+            raise ValueError(
+                "variant candidates must implement the same collective contract"
             )
-        except (ValueError, TypeError) as error:
-            raise ValueError(f"variant {name!r}: {error}") from error
-        estimates.append((name, cost))
-    return VariantPlanCost(tuple(estimates))
+        try:
+            _width(plan.request, count, elements_per_chunk, element_bytes)
+        except _UnalignedCount as error:
+            candidates.append(VariantCostCandidate(None, str(error)))
+            continue
+        try:
+            estimate = _price_across(
+                plan, analyses, count, elements_per_chunk, element_bytes
+            )
+        except _CostWorkLimit:
+            raise
+        except ValueError as error:
+            candidates.append(VariantCostCandidate(None, str(error)))
+            continue
+        candidates.append(VariantCostCandidate(estimate))
+        duration = estimate.worst_duration_ns
+        if best is None or duration < best:
+            selected_index, selected, best = index, plan, duration
+    if not candidates:
+        raise ValueError("variant selection needs at least one candidate plan")
+    return VariantCostSelection(selected_index, selected, tuple(candidates))
