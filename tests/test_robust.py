@@ -17,6 +17,7 @@ from msccl.robust import (
     inspect_variant_topologies,
     intersect_topologies,
     plan_for_variants,
+    propose_variant_plans,
     select_variant_plan,
     validate_across_variants,
     validate_variant_bounds,
@@ -415,6 +416,38 @@ class VariantCostSelectionTest(unittest.TestCase):
                 element_bytes=1,
                 max_work_items=60,
             )
+
+    def test_proposes_distinct_common_routes_from_original_timing_profiles(self):
+        candidates = propose_variant_plans(
+            self.profiles, self.request, count=1, element_bytes=1
+        )
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(
+            [candidate.from_common_topology for candidate in candidates], [True, False]
+        )
+        self.assertEqual(
+            [candidate.profile_names for candidate in candidates],
+            [("first",), ("second",)],
+        )
+        variants = {name: profile.topology for name, profile in self.profiles.items()}
+        common = intersect_topologies(variants)
+        for candidate in candidates:
+            self.assertEqual(candidate.plan.topology, common)
+            self.assertEqual(
+                tuple(validate_across_variants(candidate.plan, variants)),
+                ("first", "second"),
+            )
+            self.assertEqual(
+                replay_plan(candidate.plan, ((23,), (), (), ())).values, ((23,),) * 4
+            )
+        selection = select_variant_plan(
+            (candidate.plan for candidate in candidates),
+            self.profiles,
+            count=1,
+            element_bytes=1,
+        )
+        self.assertEqual(selection.selected_index, 1)
+        self.assertEqual(selection.candidates[1].estimate.worst_duration_ns, 22)
 
 
 if __name__ == "__main__":

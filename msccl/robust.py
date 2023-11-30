@@ -20,6 +20,7 @@ from .performance import (
     _Analysis,
     _collective_key,
     _CostWorkLimit,
+    _service,
     _UnalignedCount,
     _width,
 )
@@ -92,6 +93,13 @@ class VariantCostSelection:
     selected_index: int | None
     plan: Plan | None
     candidates: tuple[VariantCostCandidate, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VariantRouteCandidate:
+    plan: Plan
+    from_common_topology: bool
+    profile_names: tuple[str, ...]
 
 
 def _ordered_variants(variants):
@@ -297,7 +305,7 @@ def validate_variant_bounds(
             raise ValueError(f"variant {name!r}: {error}") from error
 
 
-def _profile_analyses(profiles, max_work_items):
+def _ordered_profiles(profiles):
     if not isinstance(profiles, Mapping) or not profiles:
         raise ValueError("provide a nonempty mapping of named performance profiles")
     if any(
@@ -307,8 +315,13 @@ def _profile_analyses(profiles, max_work_items):
     ordered = _ordered_variants(
         {name: profile.topology for name, profile in profiles.items()}
     )
+    return tuple((name, profiles[name]) for name, _ in ordered)
+
+
+def _profile_analyses(profiles, max_work_items):
     return tuple(
-        (name, _Analysis(profiles[name], max_work_items)) for name, _ in ordered
+        (name, _Analysis(profile, max_work_items))
+        for name, profile in _ordered_profiles(profiles)
     )
 
 
@@ -399,3 +412,58 @@ def select_variant_plan(
     if not candidates:
         raise ValueError("variant selection needs at least one candidate plan")
     return VariantCostSelection(selected_index, selected, tuple(candidates))
+
+
+def _time_weighted_topology(common, profile, chunk_bytes):
+    edge_times = {
+        (link.source, link.target): _service(
+            chunk_bytes, link.startup_ns, link.bytes_per_second
+        )
+        for link in profile.links
+    }
+    group_times = {
+        group.name: _service(chunk_bytes, group.startup_ns, group.bytes_per_second)
+        for group in profile.groups
+    }
+    groups_by_link = profile.topology.groups_by_link()
+    links = []
+    for link in common.links:
+        edge = link.source, link.target
+        service = max(
+            (edge_times[edge], *(group_times[g.name] for g in groups_by_link[edge]))
+        )
+        links.append(replace(link, cost=service + profile.round_overhead_ns))
+    return replace(common, links=tuple(links))
+
+
+def propose_variant_plans(
+    profiles: Mapping[str, PerformanceProfile],
+    request: Request | CustomRequest,
+    *,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    element_bytes: int,
+) -> tuple[VariantRouteCandidate, ...]:
+    """Propose distinct common schedules, guided by each fabric's rates."""
+    if not isinstance(request, (Request, CustomRequest)):
+        raise ValueError("variant planning requires a collective request")
+    ordered_profiles = _ordered_profiles(profiles)
+    variants = tuple((name, profile.topology) for name, profile in ordered_profiles)
+    common = _intersect(variants)
+    chunk_bytes = (
+        _width(request, count, elements_per_chunk, element_bytes) * element_bytes
+    )
+    baseline = compile_plan(common, request, routing="compare")
+    baseline_key = baseline.rounds, baseline.outputs
+    candidates = {baseline_key: (baseline, [])}
+    for name, profile in ordered_profiles:
+        weighted = _time_weighted_topology(common, profile, chunk_bytes)
+        plan = replace(compile_plan(weighted, request), topology=common)
+        key = plan.rounds, plan.outputs
+        if key not in candidates:
+            candidates[key] = plan, []
+        candidates[key][1].append(name)
+    return tuple(
+        VariantRouteCandidate(plan, key == baseline_key, tuple(names))
+        for key, (plan, names) in candidates.items()
+    )
