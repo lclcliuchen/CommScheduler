@@ -150,6 +150,10 @@ def write_compact_catalog(
     manifest, assets = export_compact_catalog(
         path, max_scratch_bytes=max_scratch_bytes, rank_limits=rank_limits
     )
+    return _write_catalog_deployment(manifest, assets, directory)
+
+
+def _write_catalog_deployment(manifest, assets, directory):
     root = Path(directory)
     root.mkdir(mode=0o700)
     written = {}

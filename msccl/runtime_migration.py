@@ -193,11 +193,7 @@ def migrate_fabric_xml(
     split_crossings: bool = False,
 ) -> RuntimeRankMigration:
     """Move validated XML between fabric devices with equivalent link constraints."""
-    mapping = _fabric_device_mapping(source, target, replacements)
-    if not _equivalent_under_mapping(source.topology, target.topology, mapping):
-        raise ValueError(
-            "XML rank mapping does not preserve the target topology constraints"
-        )
+    mapping = _fabric_xml_mapping(source, target, replacements)
     return _relabel_xml(
         document,
         mapping,
@@ -207,6 +203,15 @@ def migrate_fabric_xml(
         split_crossings,
         source.topology,
     )
+
+
+def _fabric_xml_mapping(source, target, replacements):
+    mapping = _fabric_device_mapping(source, target, replacements)
+    if not _equivalent_under_mapping(source.topology, target.topology, mapping):
+        raise ValueError(
+            "XML rank mapping does not preserve the target topology constraints"
+        )
+    return mapping
 
 
 def _check_runtime_links(root, topology):
