@@ -12,6 +12,7 @@ from .catalog import (
     _MAX_ASSET_BYTES,
     _MAX_MANIFEST_BYTES,
     CATALOG_FORMAT,
+    CatalogQuery,
     RuntimeCatalog,
     _load_catalog,
 )
@@ -22,6 +23,11 @@ from .catalog_compaction import (
     _write_catalog_deployment,
 )
 from .fabric_topology import ComposedFabric, RankLocation
+from .isomorphism import (
+    _inverse_rank_mapping,
+    _relabel_custom_request,
+    relabel_topology,
+)
 from .runtime_migration import RuntimeRankMigration, _fabric_xml_mapping, _relabel_xml
 
 
@@ -32,6 +38,29 @@ class RuntimeCatalogMigration:
     catalog: RuntimeCatalog
     source_to_target: tuple[int, ...]
     programs: Mapping[str, RuntimeRankMigration]
+
+    @property
+    def target_to_source(self) -> tuple[int, ...]:
+        return _inverse_rank_mapping(self.source_to_target)
+
+    def remap_query(self, query: CatalogQuery) -> CatalogQuery:
+        """Convert a source call's custom contract and link filter to target ranks."""
+        if not isinstance(query, CatalogQuery):
+            raise TypeError("catalog rank migration requires a CatalogQuery")
+        mapping = self.source_to_target
+        if query.ranks != len(mapping):
+            raise ValueError("query rank count differs from the relocated catalog")
+        request = (
+            _relabel_custom_request(query.request, mapping)
+            if query.request is not None
+            else None
+        )
+        topology = (
+            relabel_topology(query.topology, mapping)
+            if query.topology is not None
+            else None
+        )
+        return replace(query, request=request, topology=topology)
 
     def write(self, directory: str | Path) -> Path:
         """Publish a standalone catalog in a new directory, with its manifest last."""

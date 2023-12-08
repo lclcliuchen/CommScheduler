@@ -97,6 +97,7 @@ class CatalogMigrationTests(unittest.TestCase):
         )
         self.assertFalse(self.output.exists())
         self.assertEqual(migration.source_to_target, (1, 2, 3, 0))
+        self.assertEqual(migration.target_to_source, (3, 0, 1, 2))
         self.assertEqual(tuple(migration.programs), ("preferred", "base"))
         self.assertEqual(migration.programs["base"].split_instructions, 2)
         after = load_runtime_catalog(migration.write(self.output))
@@ -120,7 +121,8 @@ class CatalogMigrationTests(unittest.TestCase):
                 query = CatalogQuery(
                     "alltoall", 4, width, 4, dtype=dtype, topology=source.topology
                 )
-                moved_query = replace(query, topology=target.topology)
+                moved_query = migration.remap_query(query)
+                self.assertEqual(moved_query.topology, target.topology)
                 self.assertEqual(before.inspect(query), after.inspect(moved_query))
                 self.assertEqual(after.select(moved_query).id, selected)
                 values = tuple(
@@ -138,6 +140,23 @@ class CatalogMigrationTests(unittest.TestCase):
                 self.assertEqual(
                     (result.values, result.origins), (expected.values, expected.origins)
                 )
+        restricted = replace(
+            source.topology,
+            links=tuple(
+                link
+                for link in source.topology.links
+                if (link.source, link.target) != (1, 2)
+            ),
+        )
+        call = CatalogQuery("alltoall", 4, 2, 4, dtype="int32", topology=restricted)
+        self.assertIsNone(before.select(call))
+        mapped = migration.remap_query(call)
+        self.assertIsNone(after.select(mapped))
+        self.assertIn("2->3", after.inspect(mapped)[0].reasons[0])
+        with self.assertRaisesRegex(ValueError, "query rank count"):
+            migration.remap_query(CatalogQuery("allgather", 2, 1, 4))
+        with self.assertRaisesRegex(TypeError, "requires a CatalogQuery"):
+            migration.remap_query(call.collective)
 
     def test_moves_custom_provenance_and_formal_write_permission(self):
         examples = Path(__file__).resolve().parents[1] / "examples"
@@ -160,7 +179,10 @@ class CatalogMigrationTests(unittest.TestCase):
         self.assertEqual(
             entry.request, CustomRequest((1, 1), (contract.output_sources[1], ()))
         )
-        denied = CatalogQuery("custom", 2, 1, 4, request=entry.request)
+        denied = migration.remap_query(
+            CatalogQuery("custom", 2, 1, 4, request=contract)
+        )
+        self.assertEqual(denied.request, entry.request)
         self.assertIsNone(after.select(denied))
         allowed = replace(denied, allow_input_writes=True)
         adapter = migration.programs["owned-sum"]
