@@ -56,6 +56,7 @@ from . import (
     load_rank_buffers,
     load_runtime_catalog,
     materialize_pipeline,
+    migrate_fabric_catalog,
     migrate_fabric_xml,
     numa_rank_groups,
     pad_custom_plan,
@@ -1380,6 +1381,39 @@ def _compact_catalog(args):
     )
 
 
+def _relocate_catalog(args):
+    if args.source == args.target == "-":
+        raise ValueError("only one fabric can come from standard input")
+    source, target = (
+        read_composed_fabric(_read(path)) for path in (args.source, args.target)
+    )
+    result = migrate_fabric_catalog(
+        args.catalog,
+        source,
+        target,
+        replacements=_fabric_replacements(args),
+        split_batches=args.split_batches,
+        split_crossings=args.split_crossings,
+    )
+    ready = result.write(args.directory)
+    _write_json(
+        "-",
+        {
+            "format": "msccl.runtime-catalog-migration/v1",
+            "catalog": str(ready),
+            "source_to_target": result.source_to_target,
+            "target_to_source": result.target_to_source,
+            "entries": {
+                entry.id: {
+                    "sha256": entry.sha256,
+                    "split_instructions": result.programs[entry.id].split_instructions,
+                }
+                for entry in result.catalog.entries
+            },
+        },
+    )
+
+
 def _catalog_memory(args):
     report = args.analyze(
         load_runtime_catalog(args.catalog),
@@ -1649,6 +1683,20 @@ def _fabric_replacement_argument(parser):
         default=[],
         metavar=("OLD_HOST", "OLD_DEVICE", "NEW_HOST", "NEW_DEVICE"),
         help="give a departed device's logical rank to a named spare",
+    )
+
+
+def _batch_relocation_arguments(parser):
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--split-batches",
+        action="store_true",
+        help="split batches into unit instructions and verify the new peer order",
+    )
+    modes.add_argument(
+        "--split-crossings",
+        action="store_true",
+        help="split only batches that cross relocated peer boundaries",
     )
 
 
@@ -2651,17 +2699,7 @@ def _parser():
         help="map devices between equivalent fabric bundles",
     )
     relabel_xml.add_argument("--spec", help="v2 custom collective specification")
-    batch_modes = relabel_xml.add_mutually_exclusive_group()
-    batch_modes.add_argument(
-        "--split-batches",
-        action="store_true",
-        help="split batches into unit instructions and verify the new peer order",
-    )
-    batch_modes.add_argument(
-        "--split-crossings",
-        action="store_true",
-        help="split only batches that cross relocated peer boundaries",
-    )
+    _batch_relocation_arguments(relabel_xml)
     relabel_xml.add_argument(
         "--format",
         choices=("xml", "bundle"),
@@ -2699,6 +2737,17 @@ def _parser():
     _catalog_budget_arguments(compact, "Requires a single communicator size")
     compact.add_argument("directory", type=Path, help="new output directory")
     compact.set_defaults(handler=_compact_catalog)
+
+    relocate = subcommands.add_parser(
+        "relocate-catalog", help="move a verified catalog between equivalent fabrics"
+    )
+    relocate.add_argument("catalog", type=Path, help="local runtime catalog JSON")
+    relocate.add_argument("source", help="source fabric bundle or - for stdin")
+    relocate.add_argument("target", help="target fabric bundle or - for stdin")
+    relocate.add_argument("directory", type=Path, help="new output directory")
+    _batch_relocation_arguments(relocate)
+    _fabric_replacement_argument(relocate)
+    relocate.set_defaults(handler=_relocate_catalog)
 
     selection = subcommands.add_parser(
         "select-runtime", help="explain which verified catalog program matches a call"

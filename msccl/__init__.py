@@ -34,6 +34,7 @@ from .catalog import (
     RuntimeCatalog,
     load_runtime_catalog,
 )
+from .catalog_migration import RuntimeCatalogMigration, migrate_fabric_catalog
 from .check import PlanStats, validate
 from .collectives import StockCollective, broadcast_as_custom_plan, stock_request
 from .composition import compose_plans
@@ -305,6 +306,7 @@ __all__ = (
     "ReplanResult",
     "Request",
     "RuntimeCatalog",
+    "RuntimeCatalogMigration",
     "RuntimeMessageResult",
     "RuntimePeerTraffic",
     "RuntimeProgram",
@@ -375,6 +377,7 @@ __all__ = (
     "load_rank_buffers",
     "load_runtime_catalog",
     "materialize_pipeline",
+    "migrate_fabric_catalog",
     "migrate_fabric_plan",
     "migrate_fabric_xml",
     "numa_rank_groups",
