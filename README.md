@@ -146,6 +146,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [plan_for_fabric_variants.py](examples/plan_for_fabric_variants.py) | Plan one collective across two network variants and check its resource limits and outputs. |
 | [prepare_a_collective_catalog.py](examples/prepare_a_collective_catalog.py) | Fit two typed AllReduce calls into 100 bytes of scratch per rank, then check their call layouts and outputs. |
 | [profile_low_latency_exchange.py](examples/profile_low_latency_exchange.py) | Compare grouped and unit LL transfers at four sizes, including a two-byte tail grid, and replay the same outputs. |
+| [relocate_a_runtime_catalog.py](examples/relocate_a_runtime_catalog.py) | Move a typed AllToAll catalog and verify its dispatch boundaries, values, and source offsets. |
 | [relocate_native_reduce_scatter.py](examples/relocate_native_reduce_scatter.py) | Reuse two-channel in-place XML across a host rank change and verify all 30 values and 150 input contributors. |
 | [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link, keep the first two executable rounds, and check every delivered value and offset. |
 | [repair_peer_exchange.py](examples/repair_peer_exchange.py) | Rerank an AllGather after a peer link is lost, reuse already delivered chunks, and restore all caller buffers (exact). |

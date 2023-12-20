@@ -249,6 +249,26 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    def test_relocated_catalog_keeps_typed_dispatch_and_outputs(self):
+        result = self.run_example("relocate_a_runtime_catalog")
+        self.assertEqual(result["source_to_target"], [1, 2, 3, 0])
+        self.assertEqual(
+            result["split_instructions"], {"low-latency": 2, "fallback": 2}
+        )
+        self.assertEqual(result["checked_values_and_origins"], 160)
+        self.assertEqual(
+            [
+                (call["dtype"], call["count"], call["selected"])
+                for call in result["calls"]
+            ],
+            [
+                ("int32", 1, "fallback"),
+                ("int32", 2, "low-latency"),
+                ("int32", 4, "fallback"),
+                ("float32", 3, "fallback"),
+            ],
+        )
+
     def test_named_fabric_cost_survives_host_reranking(self):
         self.assertEqual(
             self.run_example("cost_a_named_fabric"),
