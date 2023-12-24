@@ -115,7 +115,14 @@ def _elapsed_objectives(encoding, analyses, width, chunk_bytes):
     return tuple(z3.Sum(rounds) for rounds in totals)
 
 
-def _solve_horizon(encoding, problem, analyses, size, width, horizon, max_rounds):
+def _stopped(status, max_rounds, lower, detail, incumbent):
+    plan, cost = incumbent
+    return VariantCostSynthesis(status, max_rounds, lower, plan, cost, detail)
+
+
+def _solve_horizon(
+    encoding, problem, analyses, size, width, horizon, max_rounds, incumbent
+):
     flags = tuple(encoding._goals_at(horizon))
     elapsed = _elapsed_objectives(
         encoding, analyses, width, width * size["element_bytes"]
@@ -125,16 +132,19 @@ def _solve_horizon(encoding, problem, analyses, size, width, horizon, max_rounds
     model = None
     lower = 0
     interrupted = None
+    plan, cost = incumbent
+    upper = cost.worst_duration_ns if cost is not None else None
     try:
-        model = encoding._query(flags, f"the {horizon}-round common horizon")
-        if model is None:
-            return VariantCostSynthesis(
-                "infeasible",
-                max_rounds,
-                None,
-                detail="no common schedule fits the round horizon",
-            )
-        upper = model.eval(worst).as_long()
+        if upper is None:
+            model = encoding._query(flags, f"the {horizon}-round common horizon")
+            if model is None:
+                return VariantCostSynthesis(
+                    "infeasible",
+                    max_rounds,
+                    None,
+                    detail="no common schedule fits the round horizon",
+                )
+            upper = model.eval(worst).as_long()
         while lower < upper:
             cap = (lower + upper) // 2
             result = encoding._query(
@@ -147,17 +157,16 @@ def _solve_horizon(encoding, problem, analyses, size, width, horizon, max_rounds
                 upper = model.eval(worst).as_long()
     except exact._ExactUnproved as error:
         if model is None:
-            return VariantCostSynthesis(
-                error.reason, max_rounds, lower, detail=str(error)
-            )
+            return _stopped(error.reason, max_rounds, lower, str(error), incumbent)
         interrupted = error
 
-    plan = encoding.materialize(*problem, model, horizon)
-    plan = replace(plan, rounds=tuple(step for step in plan.rounds if step))
-    try:
-        cost = _price_across(plan, analyses, **size)
-    except _CostWorkLimit as error:
-        return VariantCostSynthesis("work-limit", max_rounds, lower, detail=str(error))
+    if model is not None:
+        plan = encoding.materialize(*problem, model, horizon)
+        plan = replace(plan, rounds=tuple(step for step in plan.rounds if step))
+        try:
+            cost = _price_across(plan, analyses, **size)
+        except _CostWorkLimit as error:
+            return _stopped("work-limit", max_rounds, lower, str(error), incumbent)
     if not lower <= cost.worst_duration_ns <= upper or (
         interrupted is None and cost.worst_duration_ns != lower
     ):
@@ -184,8 +193,13 @@ def synthesize_variant_plan_by_cost(
     elements_per_chunk: int | None = None,
     element_bytes: int,
     max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+    initial_plan: Plan | None = None,
 ) -> VariantCostSynthesis:
-    """Minimize the worst total modeled duration of one common schedule."""
+    """Minimize the worst total modeled duration of one common schedule.
+
+    An optional initial plan is checked on each fabric and supplies an
+    upper bound, including when search stops before proving a minimum.
+    """
     if not isinstance(request, (Request, CustomRequest)):
         raise ValueError("variant cost synthesis requires a collective request")
     _integer(max_rounds, "max_rounds", 0)
@@ -194,6 +208,7 @@ def synthesize_variant_plan_by_cost(
         count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
     )
     width = _width(request, **size)
+    incumbent = (None, None)
     try:
         analyses = _profile_analyses(profiles, max_work_items)
         work = _Budget(max_work_items)
@@ -201,6 +216,15 @@ def synthesize_variant_plan_by_cost(
             tuple((name, analysis.profile.topology) for name, analysis in analyses)
         )
         request.check_ranks(common.ranks)
+        if initial_plan is not None:
+            if not isinstance(initial_plan, Plan) or initial_plan.request != request:
+                raise ValueError(
+                    "initial plan must implement the requested chunk layout"
+                )
+            if len(initial_plan.rounds) > max_rounds:
+                raise ValueError("initial plan exceeds the round horizon")
+            plan = replace(initial_plan, topology=common)
+            incumbent = plan, _price_across(plan, analyses, **size)
         inputs, outputs = _layout_counts(request, common.ranks, work)
         _data_bytes(inputs, outputs, width * element_bytes)
         layout = exact._output_origins(common, request)
@@ -250,10 +274,11 @@ def synthesize_variant_plan_by_cost(
             width,
             horizon,
             max_rounds,
+            incumbent,
         )
     except exact._UnreachableOutput as error:
         return VariantCostSynthesis("unreachable", max_rounds, None, detail=str(error))
     except exact._ExactUnproved as error:
-        return VariantCostSynthesis(error.reason, max_rounds, 0, detail=str(error))
+        return _stopped(error.reason, max_rounds, 0, str(error), incumbent)
     except _CostWorkLimit as error:
-        return VariantCostSynthesis("work-limit", max_rounds, 0, detail=str(error))
+        return _stopped("work-limit", max_rounds, 0, str(error), incumbent)

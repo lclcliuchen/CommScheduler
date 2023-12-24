@@ -4,7 +4,9 @@ import unittest
 from importlib.util import find_spec
 from unittest.mock import patch
 
+from msccl import exact
 from msccl.model import CapacityGroup, Link, Request, Topology, Transfer
+from msccl.planner import compile_plan
 from msccl.performance import (
     GroupPerformance,
     LinkPerformance,
@@ -76,13 +78,15 @@ class VariantCostSynthesisTest(unittest.TestCase):
             "first": _profile(topology, (0, 0, 0, 20)),
             "second": _profile(topology, (0, 0, 99, 1)),
         }
+        request = Request("broadcast", 1, 0)
         result = synthesize_variant_plan_by_cost(
-            Request("broadcast", 1, 0),
+            request,
             profiles,
             max_rounds=2,
             timeout_ms=4000,
             count=1,
             element_bytes=1,
+            initial_plan=compile_plan(topology, request),
         )
         self.assertEqual(
             (result.status, result.lower_bound_ns, result.upper_bound_ns),
@@ -101,6 +105,54 @@ class VariantCostSynthesisTest(unittest.TestCase):
         self.assertEqual(
             replay_plan(result.plan, ((41,), (), (), ())).values, ((41,),) * 4
         )
+
+    def test_timeout_retains_a_verified_initial_plan(self):
+        topology = Topology(4, (Link(0, 1), Link(0, 2), Link(1, 3), Link(2, 3)))
+        profiles = {
+            "first": _profile(topology, (0, 0, 0, 20)),
+            "second": _profile(topology, (0, 0, 99, 1)),
+        }
+        request = Request("broadcast", 1, 0)
+        initial = compile_plan(topology, request)
+        with patch.object(
+            exact._Encoding,
+            "_query",
+            side_effect=exact._ExactUnproved("timeout", "solver deadline"),
+        ):
+            result = synthesize_variant_plan_by_cost(
+                request,
+                profiles,
+                max_rounds=2,
+                timeout_ms=4000,
+                count=1,
+                element_bytes=1,
+                initial_plan=initial,
+            )
+        self.assertEqual(
+            (result.status, result.lower_bound_ns, result.upper_bound_ns),
+            ("timeout", 0, 101),
+        )
+        self.assertEqual(result.plan, initial)
+        self.assertIn("solver deadline", result.detail)
+
+    def test_refuses_initial_plans_for_another_layout_or_round_limit(self):
+        topology = Topology(2, (Link(0, 1),))
+        profiles = {"one": _profile(topology, (0,))}
+        request = Request("broadcast", 1, 0)
+        bad = compile_plan(topology, Request("broadcast", 2, 0))
+        options = dict(count=1, element_bytes=1, timeout_ms=1000)
+        with self.assertRaisesRegex(ValueError, "requested chunk layout"):
+            synthesize_variant_plan_by_cost(
+                request, profiles, max_rounds=3, initial_plan=bad, **options
+            )
+        with self.assertRaisesRegex(ValueError, "round horizon"):
+            synthesize_variant_plan_by_cost(
+                request,
+                profiles,
+                max_rounds=0,
+                initial_plan=compile_plan(topology, request),
+                **options,
+            )
 
     def test_uses_the_maximum_of_total_times_instead_of_summing_per_round_maxima(self):
         topology = Topology(3, (Link(0, 1), Link(1, 2)))
