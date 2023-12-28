@@ -199,6 +199,38 @@ in-place LL128 program between two host orders and check all 30 output
 scalars and 150 contributors with an independent sum. Native execution
 and device timing require verification on the destination communicator.
 
+### Relocate a full runtime catalog
+
+Use `relocate-catalog` to move every verified XML entry to the new rank order
+of an equivalent fabric. The command checks the source digests and each
+entry's directed peers, then validates the remapped programs and their
+eligible message sizes. Each destination entry carries its priority,
+datatype list, byte window, input-write permission, and remapped custom
+contract. The command writes a new directory and publishes `catalog.json`
+after its XML assets. Publication requires a single communicator size
+matching the two fabric bundles.
+
+```sh
+python examples/relocate_a_runtime_catalog.py --directory catalog-example
+msccl relocate-catalog catalog-example/before/catalog.json catalog-example/source-fabric.json \
+  catalog-example/target-fabric.json new-deployment --split-crossings
+msccl select-runtime new-deployment/catalog.json alltoall --ranks 4 --count 2 --dtype int32
+msccl select-runtime new-deployment/catalog.json alltoall --ranks 4 --count 2 --dtype float32
+```
+
+The example selects the LL128 program for a 32-byte `int32` call and the
+Simple program for the same number of bytes with `float32` inputs. The
+report includes both rank maps, each asset digest, and the number of
+original instructions split to preserve peer order.
+
+In Python, pass the manifest and the two fabric objects to
+`migrate_fabric_catalog` and call `result.write(directory)` to publish it.
+Use `result.remap_query(source_query)` to convert the custom request and
+any supplied peer filter to the destination order before selection.
+`result.programs[entry_id]` packs source inputs and restores the checked
+values and contributor positions from a CPU replay. Use the actual
+destination communicator to verify native registration and launch.
+
 ### Export a low-latency XML program
 
 ```sh
