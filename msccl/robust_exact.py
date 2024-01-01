@@ -3,7 +3,7 @@
 """Bounded minimax schedule synthesis for competing fabric timing profiles."""
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import chain
 
@@ -16,9 +16,10 @@ from .performance import (
     _CostWorkLimit,
     _data_bytes,
     _layout_counts,
+    _UnalignedCount,
     _width,
 )
-from .performance_exact import _pay
+from .performance_exact import CostProof, _chunk_options, _pay
 from .robust import VariantPlanCost, _intersect, _price_across, _profile_analyses
 
 
@@ -29,6 +30,21 @@ class VariantCostSynthesis:
     lower_bound_ns: int | None
     plan: Plan | None = None
     cost: VariantPlanCost | None = None
+    detail: str | None = None
+
+    @property
+    def upper_bound_ns(self) -> int | None:
+        return self.cost.worst_duration_ns if self.cost is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class VariantLayoutSynthesis:
+    status: str
+    max_rounds: int
+    lower_bound_ns: int | None
+    plan: Plan | None
+    cost: VariantPlanCost | None
+    proofs: tuple[CostProof, ...]
     detail: str | None = None
 
     @property
@@ -183,50 +199,21 @@ def _solve_horizon(
     )
 
 
-def synthesize_variant_plan_by_cost(
-    request: Request | CustomRequest,
-    profiles: Mapping[str, PerformanceProfile],
-    *,
-    max_rounds: int,
-    timeout_ms: int,
-    count: int | None = None,
-    elements_per_chunk: int | None = None,
-    element_bytes: int,
-    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
-    initial_plan: Plan | None = None,
-) -> VariantCostSynthesis:
-    """Minimize the worst total modeled duration of one common schedule.
-
-    An optional initial plan is checked on each fabric and supplies an
-    upper bound, including when search stops before proving a minimum.
-    """
-    if not isinstance(request, (Request, CustomRequest)):
-        raise ValueError("variant cost synthesis requires a collective request")
-    _integer(max_rounds, "max_rounds", 0)
-    deadline = exact._exact_deadline(timeout_ms)
-    size = dict(
-        count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
-    )
+def _solve_layout(request, common, analyses, work, deadline, max_rounds, size, initial):
     width = _width(request, **size)
     incumbent = (None, None)
     try:
-        analyses = _profile_analyses(profiles, max_work_items)
-        work = _Budget(max_work_items)
-        common = _intersect(
-            tuple((name, analysis.profile.topology) for name, analysis in analyses)
-        )
-        request.check_ranks(common.ranks)
-        if initial_plan is not None:
-            if not isinstance(initial_plan, Plan) or initial_plan.request != request:
+        if initial is not None:
+            if not isinstance(initial, Plan) or initial.request != request:
                 raise ValueError(
                     "initial plan must implement the requested chunk layout"
                 )
-            if len(initial_plan.rounds) > max_rounds:
+            if len(initial.rounds) > max_rounds:
                 raise ValueError("initial plan exceeds the round horizon")
-            plan = replace(initial_plan, topology=common)
+            plan = replace(initial, topology=common)
             incumbent = plan, _price_across(plan, analyses, **size)
         inputs, outputs = _layout_counts(request, common.ranks, work)
-        _data_bytes(inputs, outputs, width * element_bytes)
+        _data_bytes(inputs, outputs, width * size["element_bytes"])
         layout = exact._output_origins(common, request)
         goals = exact._remote_goals(layout)
         if not goals:
@@ -282,3 +269,128 @@ def synthesize_variant_plan_by_cost(
         return _stopped(error.reason, max_rounds, 0, str(error), incumbent)
     except _CostWorkLimit as error:
         return _stopped("work-limit", max_rounds, 0, str(error), incumbent)
+
+
+def _common_profiles(request, profiles, max_work_items):
+    analyses = _profile_analyses(profiles, max_work_items)
+    common = _intersect(
+        tuple((name, analysis.profile.topology) for name, analysis in analyses)
+    )
+    request.check_ranks(common.ranks)
+    return common, analyses
+
+
+def synthesize_variant_plan_by_cost(
+    request: Request | CustomRequest,
+    profiles: Mapping[str, PerformanceProfile],
+    *,
+    max_rounds: int,
+    timeout_ms: int,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    element_bytes: int,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+    initial_plan: Plan | None = None,
+) -> VariantCostSynthesis:
+    """Minimize the worst total modeled duration of one common schedule.
+
+    An optional initial plan is checked on each fabric and supplies an
+    upper bound, including when search stops before proving a minimum.
+    """
+    if not isinstance(request, (Request, CustomRequest)):
+        raise ValueError("variant cost synthesis requires a collective request")
+    _integer(max_rounds, "max_rounds", 0)
+    deadline = exact._exact_deadline(timeout_ms)
+    size = dict(
+        count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
+    )
+    _width(request, **size)
+    try:
+        common, analyses = _common_profiles(request, profiles, max_work_items)
+    except _CostWorkLimit as error:
+        return _stopped("work-limit", max_rounds, 0, str(error), (None, None))
+    return _solve_layout(
+        request,
+        common,
+        analyses,
+        _Budget(max_work_items),
+        deadline,
+        max_rounds,
+        size,
+        initial_plan,
+    )
+
+
+def synthesize_variant_layouts_by_cost(
+    request: Request | CustomRequest,
+    profiles: Mapping[str, PerformanceProfile],
+    *,
+    max_rounds: int,
+    timeout_ms: int,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    element_bytes: int,
+    chunk_counts: Iterable[int] | None = None,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+) -> VariantLayoutSynthesis:
+    """Compare aligned layouts of the same collective under one search budget.
+
+    Each layout contributes its lower bound even when its search stops early.
+    A finite common optimum is reported only when a priced witness meets the
+    lowest bound among all layouts still eligible to win. Ties choose the
+    smaller chunk count.
+    """
+    if not isinstance(request, (Request, CustomRequest)):
+        raise ValueError("variant layout synthesis requires a collective request")
+    _integer(max_rounds, "max_rounds", 0)
+    deadline = exact._exact_deadline(timeout_ms)
+    work = _Budget(max_work_items)
+    size = dict(
+        count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
+    )
+    try:
+        options = _chunk_options(request, chunk_counts, work)
+        common, analyses = _common_profiles(request, profiles, max_work_items)
+    except _CostWorkLimit as error:
+        return VariantLayoutSynthesis(
+            "incomplete", max_rounds, 0, None, None, (), str(error)
+        )
+
+    proofs = []
+    plan = cost = None
+    for chunks in options:
+        layout = request if chunks is None else replace(request, chunks=chunks)
+        try:
+            result = _solve_layout(
+                layout, common, analyses, work, deadline, max_rounds, size, None
+            )
+        except _UnalignedCount as error:
+            proofs.append(CostProof(chunks, "unaligned", detail=str(error)))
+            continue
+        proofs.append(
+            CostProof(
+                chunks,
+                result.status,
+                result.lower_bound_ns,
+                result.upper_bound_ns,
+                result.detail,
+            )
+        )
+        if result.cost is not None and (
+            cost is None or result.upper_bound_ns < cost.worst_duration_ns
+        ):
+            plan, cost = result.plan, result.cost
+
+    lower = min(
+        (proof.lower_bound_ns for proof in proofs if proof.lower_bound_ns is not None),
+        default=None,
+    )
+    if cost is not None and lower == cost.worst_duration_ns:
+        status = "optimal"
+    elif lower is not None:
+        status = "incomplete"
+    elif all(proof.status == "unaligned" for proof in proofs):
+        status = "unaligned"
+    else:
+        status = "infeasible"
+    return VariantLayoutSynthesis(status, max_rounds, lower, plan, cost, tuple(proofs))

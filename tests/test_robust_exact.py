@@ -5,16 +5,27 @@ from importlib.util import find_spec
 from unittest.mock import patch
 
 from msccl import exact
-from msccl.model import CapacityGroup, Link, Request, Topology, Transfer
-from msccl.planner import compile_plan
+from msccl.model import (
+    CapacityGroup,
+    CustomRequest,
+    Link,
+    Request,
+    Slot,
+    Topology,
+    Transfer,
+)
 from msccl.performance import (
     GroupPerformance,
     LinkPerformance,
     PerformanceProfile,
     ReductionPerformance,
 )
+from msccl.planner import compile_plan
 from msccl.replay import replay_plan
-from msccl.robust_exact import synthesize_variant_plan_by_cost
+from msccl.robust_exact import (
+    synthesize_variant_layouts_by_cost,
+    synthesize_variant_plan_by_cost,
+)
 
 
 def _profile(topology, starts, *, overhead=0, groups=(), reduction=None):
@@ -69,9 +80,104 @@ class VariantCostSynthesisLimitsTest(unittest.TestCase):
         for result in (unreachable, limited, exhausted):
             self.assertIsNone(result.plan)
 
+    def test_layouts_keep_unaligned_sizes_and_stable_ties(self):
+        profiles = {"offline": _profile(Topology(1, ()), ())}
+        options = dict(max_rounds=0, timeout_ms=1000, count=6, element_bytes=2)
+        result = synthesize_variant_layouts_by_cost(
+            Request("allgather", 2), profiles, chunk_counts=(7, 3, 2, 2), **options
+        )
+        self.assertEqual((result.status, result.upper_bound_ns), ("optimal", 0))
+        self.assertEqual(result.plan.request.chunks, 2)
+        self.assertEqual(
+            [(proof.chunks, proof.status) for proof in result.proofs],
+            [(2, "optimal"), (3, "optimal"), (7, "unaligned")],
+        )
+        unaligned = synthesize_variant_layouts_by_cost(
+            Request("allgather", 2), profiles, chunk_counts=(4, 5), **options
+        )
+        self.assertEqual(unaligned.status, "unaligned")
+        self.assertIsNone(unaligned.lower_bound_ns)
+        self.assertIsNone(unaligned.plan)
+
+    def test_custom_request_keeps_its_declared_chunks(self):
+        profiles = {"offline": _profile(Topology(1, ()), ())}
+        request = CustomRequest((1,), (((Slot(0, 0),),),))
+        options = dict(
+            max_rounds=0, timeout_ms=1000, elements_per_chunk=3, element_bytes=2
+        )
+        result = synthesize_variant_layouts_by_cost(request, profiles, **options)
+        self.assertEqual((result.status, result.proofs[0].chunks), ("optimal", None))
+        self.assertEqual(result.plan.request, request)
+        with self.assertRaisesRegex(ValueError, "declared chunk layout"):
+            synthesize_variant_layouts_by_cost(
+                request, profiles, chunk_counts=(1, 2), **options
+            )
+
 
 @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
 class VariantCostSynthesisTest(unittest.TestCase):
+    def test_layouts_compare_the_same_call_with_independent_pipeline_costs(self):
+        topology = Topology(3, (Link(0, 1), Link(1, 2)))
+        profiles = {
+            "nominal": _profile(topology, (0, 0)),
+            "startup": _profile(topology, (1, 0)),
+        }
+        result = synthesize_variant_layouts_by_cost(
+            Request("broadcast", 1, 0),
+            profiles,
+            max_rounds=4,
+            timeout_ms=4000,
+            count=12,
+            element_bytes=1,
+            chunk_counts=(5, 2, 3, 1),
+        )
+        self.assertEqual(
+            (result.status, result.lower_bound_ns, result.upper_bound_ns),
+            ("optimal", 19, 19),
+        )
+        # The first hop may overlap the second but takes an extra ns per chunk.
+        expected = [(chunks + 1) * (12 // chunks) + chunks for chunks in (1, 2, 3)]
+        self.assertEqual(
+            [(proof.lower_bound_ns, proof.upper_bound_ns) for proof in result.proofs],
+            [(cost, cost) for cost in expected] + [(None, None)],
+        )
+        self.assertEqual(result.plan.request.chunks, 3)
+        self.assertEqual(
+            replay_plan(result.plan, ((1, 4, -3), (), ())).values, ((1, 4, -3),) * 3
+        )
+
+    def test_unproved_layout_keeps_global_lower_bound_and_prior_witness(self):
+        profile = _profile(Topology(2, (Link(0, 1),)), (0,))
+        search = exact._bounds_for_search
+        deadlines = []
+
+        def stop_second_layout(topology, goals, layout, deadline):
+            deadlines.append(deadline)
+            if len(goals) == 2:
+                raise exact._ExactUnproved("timeout", "shared solver deadline")
+            return search(topology, goals, layout, deadline)
+
+        with patch.object(exact, "_bounds_for_search", side_effect=stop_second_layout):
+            result = synthesize_variant_layouts_by_cost(
+                Request("broadcast", 1, 0),
+                {"direct": profile},
+                max_rounds=2,
+                timeout_ms=4000,
+                count=2,
+                element_bytes=1,
+                chunk_counts=(2, 1),
+            )
+        self.assertEqual(len(deadlines), 2)
+        self.assertEqual(deadlines[0], deadlines[1])
+        self.assertEqual(
+            (result.status, result.lower_bound_ns, result.upper_bound_ns),
+            ("incomplete", 0, 2),
+        )
+        self.assertEqual(result.plan.request.chunks, 1)
+        self.assertEqual(
+            [proof.status for proof in result.proofs], ["optimal", "timeout"]
+        )
+
     def test_proves_one_schedule_minimizes_the_worst_fabric_duration(self):
         topology = Topology(4, (Link(0, 1), Link(0, 2), Link(1, 3), Link(2, 3)))
         profiles = {
