@@ -113,9 +113,64 @@ class VariantCostSynthesisLimitsTest(unittest.TestCase):
                 request, profiles, chunk_counts=(1, 2), **options
             )
 
+    def test_cancellation_stops_remaining_layouts_after_first_signal(self):
+        profiles = {"local": _profile(Topology(1, ()), ())}
+        polls = []
+
+        def cancel_once():
+            polls.append(None)
+            return len(polls) == 2
+
+        result = synthesize_variant_layouts_by_cost(
+            Request("allgather", 1),
+            profiles,
+            max_rounds=0,
+            timeout_ms=1000,
+            count=6,
+            element_bytes=1,
+            chunk_counts=(1, 2, 3, 4, 6),
+            cancel=cancel_once,
+        )
+        self.assertEqual(len(polls), 2)
+        self.assertEqual(
+            [proof.status for proof in result.proofs],
+            ["optimal", "cancelled", "cancelled", "unaligned", "cancelled"],
+        )
+        self.assertEqual(
+            (result.status, result.lower_bound_ns, result.upper_bound_ns),
+            ("optimal", 0, 0),
+        )
+        self.assertEqual(result.plan.request.chunks, 1)
+
 
 @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
 class VariantCostSynthesisTest(unittest.TestCase):
+    def test_cancellation_prices_a_model_returned_by_an_earlier_query(self):
+        topology = Topology(2, (Link(0, 1),))
+        calls = []
+        query = exact._Encoding._query
+
+        def once(encoding, facts, subject):
+            calls.append(subject)
+            return query(encoding, facts, subject)
+
+        with patch.object(exact._Encoding, "_query", new=once):
+            result = synthesize_variant_plan_by_cost(
+                Request("broadcast", 1, 0),
+                {"direct": _profile(topology, (4,))},
+                max_rounds=1,
+                timeout_ms=1000,
+                count=2,
+                element_bytes=1,
+                cancel=lambda: bool(calls),
+            )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            (result.status, result.lower_bound_ns, result.upper_bound_ns),
+            ("cancelled", 0, 6),
+        )
+        self.assertEqual(replay_plan(result.plan, ((13,), ())).values, ((13,), (13,)))
+
     def test_layouts_compare_the_same_call_with_independent_pipeline_costs(self):
         topology = Topology(3, (Link(0, 1), Link(1, 2)))
         profiles = {

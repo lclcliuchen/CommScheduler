@@ -3,7 +3,7 @@
 """Bounded minimax schedule synthesis for competing fabric timing profiles."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import chain
 
@@ -52,7 +52,7 @@ class VariantLayoutSynthesis:
         return self.cost.worst_duration_ns if self.cost is not None else None
 
 
-def _elapsed_objectives(encoding, analyses, width, chunk_bytes):
+def _elapsed_objectives(encoding, analyses, width, chunk_bytes, checkpoint):
     z3 = encoding.z3
 
     def count(flags):
@@ -74,7 +74,7 @@ def _elapsed_objectives(encoding, analyses, width, chunk_bytes):
     for step, (sends, reductions) in enumerate(
         zip(encoding.sends, encoding.reductions, strict=True)
     ):
-        encoding._remaining_ms()
+        checkpoint()
         link_loads = tuple(count(flags) for flags in sends)
         by_rank = defaultdict(list)
         for _, rank, action, operands in reductions:
@@ -92,7 +92,7 @@ def _elapsed_objectives(encoding, analyses, width, chunk_bytes):
         for scenario, ((_, analysis), groups) in enumerate(
             zip(analyses, scenario_groups, strict=True)
         ):
-            encoding._remaining_ms()
+            checkpoint()
             service = z3.Int(f"fabric_{scenario}_step_{step}_ns", ctx=encoding.context)
             encoding.solver.add(service >= 0, z3.Implies(z3.Not(busy), service == 0))
             for edge, load in zip(edges, link_loads, strict=True):
@@ -136,12 +136,30 @@ def _stopped(status, max_rounds, lower, detail, incumbent):
     return VariantCostSynthesis(status, max_rounds, lower, plan, cost, detail)
 
 
+def _search_checkpoint(deadline, cancel):
+    if cancel is not None and not callable(cancel):
+        raise TypeError("variant cost cancellation must be callable")
+    cancelled = False
+
+    def checkpoint():
+        nonlocal cancelled
+        if cancelled or (cancel is not None and cancel()):
+            cancelled = True
+            raise exact._ExactUnproved(
+                "cancelled", "variant cost synthesis was cancelled"
+            )
+        exact._budget_ms(deadline)
+
+    return checkpoint
+
+
 def _solve_horizon(
-    encoding, problem, analyses, size, width, horizon, max_rounds, incumbent
+    encoding, problem, analyses, size, width, horizon, max_rounds, incumbent, checkpoint
 ):
+    checkpoint()
     flags = tuple(encoding._goals_at(horizon))
     elapsed = _elapsed_objectives(
-        encoding, analyses, width, width * size["element_bytes"]
+        encoding, analyses, width, width * size["element_bytes"], checkpoint
     )
     worst = encoding.z3.Int("worst_fabric_ns", ctx=encoding.context)
     encoding.solver.add(*(worst >= duration for duration in elapsed))
@@ -152,6 +170,7 @@ def _solve_horizon(
     upper = cost.worst_duration_ns if cost is not None else None
     try:
         if upper is None:
+            checkpoint()
             model = encoding._query(flags, f"the {horizon}-round common horizon")
             if model is None:
                 return VariantCostSynthesis(
@@ -162,6 +181,7 @@ def _solve_horizon(
                 )
             upper = model.eval(worst).as_long()
         while lower < upper:
+            checkpoint()
             cap = (lower + upper) // 2
             result = encoding._query(
                 (*flags, worst <= cap), f"a {cap} ns worst-fabric cap"
@@ -199,7 +219,9 @@ def _solve_horizon(
     )
 
 
-def _solve_layout(request, common, analyses, work, deadline, max_rounds, size, initial):
+def _solve_layout(
+    request, common, analyses, work, deadline, max_rounds, size, initial, checkpoint
+):
     width = _width(request, **size)
     incumbent = (None, None)
     try:
@@ -212,6 +234,7 @@ def _solve_layout(request, common, analyses, work, deadline, max_rounds, size, i
                 raise ValueError("initial plan exceeds the round horizon")
             plan = replace(initial, topology=common)
             incumbent = plan, _price_across(plan, analyses, **size)
+        checkpoint()
         inputs, outputs = _layout_counts(request, common.ranks, work)
         _data_bytes(inputs, outputs, width * size["element_bytes"])
         layout = exact._output_origins(common, request)
@@ -226,6 +249,7 @@ def _solve_layout(request, common, analyses, work, deadline, max_rounds, size, i
                     raise ValueError(
                         f"variant {name!r} requires a reduction performance profile"
                     )
+        checkpoint()
         path, _, cut = exact._bounds_for_search(common, goals, layout, deadline)
         required = max(path, cut.rounds if cut is not None else 0)
         if required > max_rounds:
@@ -252,6 +276,7 @@ def _solve_layout(request, common, analyses, work, deadline, max_rounds, size, i
                 "model-limit", "variant cost model exceeds its term budget"
             )
         work.use(model_terms)
+        checkpoint()
         encoding = exact._Encoding(common, goals, payloads, deadline)
         return _solve_horizon(
             encoding,
@@ -262,6 +287,7 @@ def _solve_layout(request, common, analyses, work, deadline, max_rounds, size, i
             horizon,
             max_rounds,
             incumbent,
+            checkpoint,
         )
     except exact._UnreachableOutput as error:
         return VariantCostSynthesis("unreachable", max_rounds, None, detail=str(error))
@@ -291,16 +317,19 @@ def synthesize_variant_plan_by_cost(
     element_bytes: int,
     max_work_items: int = DEFAULT_COST_WORK_ITEMS,
     initial_plan: Plan | None = None,
+    cancel: Callable[[], bool] | None = None,
 ) -> VariantCostSynthesis:
     """Minimize the worst total modeled duration of one common schedule.
 
     An optional initial plan is checked on each fabric and supplies an
     upper bound, including when search stops before proving a minimum.
+    The cancellation callback is polled between bounded search operations.
     """
     if not isinstance(request, (Request, CustomRequest)):
         raise ValueError("variant cost synthesis requires a collective request")
     _integer(max_rounds, "max_rounds", 0)
     deadline = exact._exact_deadline(timeout_ms)
+    checkpoint = _search_checkpoint(deadline, cancel)
     size = dict(
         count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
     )
@@ -318,6 +347,7 @@ def synthesize_variant_plan_by_cost(
         max_rounds,
         size,
         initial_plan,
+        checkpoint,
     )
 
 
@@ -332,6 +362,7 @@ def synthesize_variant_layouts_by_cost(
     element_bytes: int,
     chunk_counts: Iterable[int] | None = None,
     max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+    cancel: Callable[[], bool] | None = None,
 ) -> VariantLayoutSynthesis:
     """Compare aligned layouts of the same collective under one search budget.
 
@@ -339,11 +370,13 @@ def synthesize_variant_layouts_by_cost(
     A finite common optimum is reported only when a priced witness meets the
     lowest bound among all layouts still eligible to win. Ties choose the
     smaller chunk count.
+    The cancellation callback stops work across all remaining layouts.
     """
     if not isinstance(request, (Request, CustomRequest)):
         raise ValueError("variant layout synthesis requires a collective request")
     _integer(max_rounds, "max_rounds", 0)
     deadline = exact._exact_deadline(timeout_ms)
+    checkpoint = _search_checkpoint(deadline, cancel)
     work = _Budget(max_work_items)
     size = dict(
         count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
@@ -362,7 +395,15 @@ def synthesize_variant_layouts_by_cost(
         layout = request if chunks is None else replace(request, chunks=chunks)
         try:
             result = _solve_layout(
-                layout, common, analyses, work, deadline, max_rounds, size, None
+                layout,
+                common,
+                analyses,
+                work,
+                deadline,
+                max_rounds,
+                size,
+                None,
+                checkpoint,
             )
         except _UnalignedCount as error:
             proofs.append(CostProof(chunks, "unaligned", detail=str(error)))
