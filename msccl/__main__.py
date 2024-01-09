@@ -40,6 +40,7 @@ from . import (
     cost_portfolio_document,
     distributed_alltoall_document,
     estimate_plan_cost,
+    estimate_variant_costs,
     expand_fused_reduction,
     expand_plan_instances,
     export_cost_portfolio_catalog,
@@ -87,6 +88,7 @@ from . import (
     select_fabric_devices,
     select_plan_by_cost,
     select_portfolio_plan,
+    select_variant_plan,
     stock_request,
     synthesize_cost_portfolio,
     synthesize_pipeline,
@@ -723,22 +725,22 @@ def _collective_request(args, topology):
     return read_custom_collective(_read(args.spec))
 
 
-def _read_variant_topologies(variants, *other_inputs):
+def _read_variants(variants, reader, *other_inputs):
     names = [name for name, _ in variants]
     if len(set(names)) != len(names):
         raise ValueError("variant names must be unique")
     if (*other_inputs, *(path for _, path in variants)).count("-") > 1:
         raise ValueError("only one input document can come from standard input")
-    return {name: read_topology(_read(path)) for name, path in variants}
+    return {name: reader(_read(path)) for name, path in variants}
 
 
 def _intersect_variants(args):
-    variants = _read_variant_topologies(args.variant)
+    variants = _read_variants(args.variant, read_topology)
     _write_json(args.output, topology_document(intersect_topologies(variants)))
 
 
 def _inspect_variants(args):
-    report = inspect_variant_topologies(_read_variant_topologies(args.variant))
+    report = inspect_variant_topologies(_read_variants(args.variant, read_topology))
     _write_json(
         args.output,
         {
@@ -752,7 +754,7 @@ def _inspect_variants(args):
 
 
 def _plan_variants(args):
-    variants = _read_variant_topologies(args.variant, args.spec)
+    variants = _read_variants(args.variant, read_topology, args.spec)
     request = _collective_request(args, next(iter(variants.values())))
     plan = plan_for_variants(
         variants,
@@ -765,7 +767,7 @@ def _plan_variants(args):
 
 
 def _check_variants(args):
-    variants = _read_variant_topologies(args.variant, args.schedule)
+    variants = _read_variants(args.variant, read_topology, args.schedule)
     plan = read_plan(_read(args.schedule))
     reports = validate_across_variants(plan, variants)
     _write_json(
@@ -788,7 +790,7 @@ def _bounds_document(result):
 
 
 def _bounds_variants(args):
-    variants = _read_variant_topologies(args.variant, args.spec)
+    variants = _read_variants(args.variant, read_topology, args.spec)
     request = _collective_request(args, next(iter(variants.values())))
     result = certify_variant_bounds(
         variants, request, max_work_items=args.max_work_items
@@ -880,6 +882,59 @@ def _select_plan(args):
                 {"source": source, **asdict(candidate)}
                 for source, candidate in zip(
                     args.schedules, selection.candidates, strict=True
+                )
+            ],
+        }
+    _write_json(args.output, document)
+
+
+def _variant_cost_document(estimate):
+    if estimate is None:
+        return None
+    return {
+        "worst_duration_ns": estimate.worst_duration_ns,
+        "limiting_variants": estimate.limiting_variants,
+        "by_variant": {name: asdict(cost) for name, cost in estimate.by_variant},
+    }
+
+
+def _estimate_variant_cost(args):
+    profiles = _read_variants(args.variant, read_performance_profile, args.schedule)
+    plan = read_plan(_read(args.schedule))
+    estimate = estimate_variant_costs(plan, profiles, **_cost_size(args))
+    _write_json(
+        args.output,
+        {
+            "format": "msccl.variant-cost/v1",
+            "model": "synchronous-alpha-beta",
+            **_variant_cost_document(estimate),
+        },
+    )
+
+
+def _select_variant_plan(args):
+    profiles = _read_variants(args.variant, read_performance_profile, *args.schedules)
+    plans = (read_plan(_read(path)) for path in args.schedules)
+    selected = select_variant_plan(plans, profiles, **_cost_size(args))
+    if args.format == "schedule":
+        if selected.plan is None:
+            raise ValueError(
+                "no candidate plan is compatible with every fabric and the call count"
+            )
+        document = plan_document(selected.plan)
+    else:
+        document = {
+            "format": "msccl.variant-cost-selection/v1",
+            "model": "synchronous-alpha-beta",
+            "selected_index": selected.selected_index,
+            "candidates": [
+                {
+                    "source": path,
+                    "estimate": _variant_cost_document(candidate.estimate),
+                    "incompatible": candidate.incompatible,
+                }
+                for path, candidate in zip(
+                    args.schedules, selected.candidates, strict=True
                 )
             ],
         }
@@ -1885,28 +1940,31 @@ def _analysis_arguments(parser):
     parser.add_argument("--topology", required=True, help="v2 topology JSON document")
 
 
-def _variant_arguments(parser):
+def _variant_arguments(parser, document="topology"):
     parser.add_argument(
         "--variant",
         nargs=2,
         action="append",
         required=True,
-        metavar=("NAME", "TOPOLOGY"),
-        help="named topology with the common rank order (repeat for each variant)",
+        metavar=("NAME", document.upper()),
+        help=f"named {document} with the common rank order (repeat for each variant)",
     )
     _output_argument(parser)
 
 
-def _cost_input_arguments(parser):
+def _cost_input_arguments(parser, *, variant_profiles=False):
     parser.add_argument("--element-bytes", type=int, required=True)
-    parser.add_argument(
-        "--profile", required=True, help="topology-bound performance profile JSON"
-    )
+    if variant_profiles:
+        _variant_arguments(parser, "profile")
+    else:
+        parser.add_argument(
+            "--profile", required=True, help="topology-bound performance profile JSON"
+        )
+        _output_argument(parser)
     parser.add_argument("--max-work-items", type=int, default=DEFAULT_COST_WORK_ITEMS)
-    _output_argument(parser)
 
 
-def _cost_arguments(parser):
+def _cost_arguments(parser, *, variant_profiles=False):
     volume = parser.add_mutually_exclusive_group(required=True)
     volume.add_argument(
         "--count", type=int, help="collective call count for built-in requests"
@@ -1914,7 +1972,7 @@ def _cost_arguments(parser):
     volume.add_argument(
         "--elements-per-chunk", type=int, help="scalar count per custom chunk"
     )
-    _cost_input_arguments(parser)
+    _cost_input_arguments(parser, variant_profiles=variant_profiles)
 
 
 def _cost_search_arguments(parser):
@@ -2425,6 +2483,24 @@ def _parser():
     )
     _cost_arguments(performance)
     performance.set_defaults(handler=_select_plan)
+
+    variant_estimate = subcommands.add_parser(
+        "estimate-variant-cost", help="price a fixed schedule on each named fabric"
+    )
+    variant_estimate.add_argument("schedule")
+    _cost_arguments(variant_estimate, variant_profiles=True)
+    variant_estimate.set_defaults(handler=_estimate_variant_cost)
+
+    variant_selection = subcommands.add_parser(
+        "select-variant-plan",
+        help="select the smallest worst-fabric duration from saved plans",
+    )
+    variant_selection.add_argument("schedules", nargs="+")
+    variant_selection.add_argument(
+        "--format", choices=("report", "schedule"), default="report"
+    )
+    _cost_arguments(variant_selection, variant_profiles=True)
+    variant_selection.set_defaults(handler=_select_variant_plan)
 
     solve_cost = subcommands.add_parser(
         "solve-cost", help="synthesize a minimum-duration plan for a message size"
