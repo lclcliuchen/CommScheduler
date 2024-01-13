@@ -1,8 +1,12 @@
 import json
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
+from importlib.util import find_spec
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from test_cli import command
 
@@ -13,9 +17,11 @@ from msccl import (
     Request,
     Topology,
     compile_plan,
+    exact,
     performance_profile_document,
     replay_plan,
 )
+from msccl.__main__ import main
 from msccl.io import plan_document, read_plan
 
 
@@ -128,3 +134,96 @@ class VariantCostCLITests(unittest.TestCase):
         )
         self.assertEqual(duplicate.returncode, 2)
         self.assertIn("variant names must be unique", duplicate.stderr)
+
+
+@unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
+class VariantCostSolveCLITests(unittest.TestCase):
+    def test_proves_exact_duration_across_all_aligned_layouts(self):
+        with TemporaryDirectory() as folder:
+            _, _, flags = _scenario(Path(folder))
+            args = (
+                "solve-variant-cost",
+                "--collective",
+                "broadcast",
+                "--root",
+                0,
+                "--chunks",
+                3,
+                1,
+                "--count",
+                1,
+                "--element-bytes",
+                1,
+                "--max-rounds",
+                2,
+                "--timeout-ms",
+                4000,
+                *flags,
+            )
+            solved = command(*args)
+            self.assertEqual(solved.returncode, 0, solved.stderr)
+            report = json.loads(solved.stdout)
+            self.assertEqual(report["format"], "msccl.variant-cost-synthesis/v1")
+            self.assertEqual(report["status"], "optimal")
+            self.assertEqual(
+                (report["lower_bound_ns"], report["upper_bound_ns"]), (22, 22)
+            )
+            self.assertEqual(
+                {row["chunks"]: row["status"] for row in report["proofs"]},
+                {1: "optimal", 3: "unaligned"},
+            )
+            self.assertEqual(report["cost"]["by_variant"]["second"]["duration_ns"], 3)
+            witness = command(*args, "--format", "schedule")
+            self.assertEqual(witness.returncode, 0, witness.stderr)
+            self.assertEqual(json.loads(witness.stdout), report["plan"])
+            plan = read_plan(report["plan"])
+            self.assertEqual(
+                replay_plan(plan, ((41,), (), (), ())).values, ((41,),) * 4
+            )
+
+    def test_interrupted_search_keeps_the_verified_incumbent_in_the_report(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            topology, request, flags = _scenario(root)
+            incumbent = compile_plan(topology, request)
+            seed = _write_document(root / "seed.json", plan_document(incumbent))
+            args = (
+                "solve-variant-cost",
+                "--collective",
+                "broadcast",
+                "--root",
+                0,
+                "--count",
+                1,
+                "--element-bytes",
+                1,
+                "--max-rounds",
+                2,
+                "--timeout-ms",
+                4000,
+                "--initial-plan",
+                seed,
+                *flags,
+            )
+            output = StringIO()
+            with (
+                patch.object(
+                    exact._Encoding,
+                    "_query",
+                    side_effect=exact._ExactUnproved("timeout", "solver deadline"),
+                ),
+                redirect_stdout(output),
+            ):
+                main(list(map(str, args)))
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["status"], "timeout")
+            self.assertEqual(
+                (report["lower_bound_ns"], report["upper_bound_ns"]), (0, 101)
+            )
+            self.assertEqual(report["detail"], "solver deadline")
+            self.assertEqual(read_plan(report["plan"]), incumbent)
+            self.assertEqual(report["proofs"][0]["upper_bound_ns"], 101)
+
+            multiple = command(*args, "--chunks", 1, 2)
+            self.assertEqual(multiple.returncode, 2)
+            self.assertIn("single chunk layout", multiple.stderr)

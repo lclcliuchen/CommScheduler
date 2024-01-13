@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 from . import (
     CatalogQuery,
     Collective,
+    CostProof,
     CustomRequest,
     DType,
     RankBuffers,
@@ -93,6 +94,8 @@ from . import (
     synthesize_cost_portfolio,
     synthesize_pipeline,
     synthesize_plan_by_cost,
+    synthesize_variant_layouts_by_cost,
+    synthesize_variant_plan_by_cost,
     transplant_plan,
     validate,
     validate_across_variants,
@@ -941,15 +944,10 @@ def _select_variant_plan(args):
     _write_json(args.output, document)
 
 
-def _cost_request(args):
-    if args.profile == args.spec == "-":
-        raise ValueError("only one input document can come from standard input")
-    profile = read_performance_profile(_read(args.profile))
+def _cost_layout_request(args, topology):
     chunks = args.chunks
     if args.spec is None:
-        request = _named_request(
-            args, profile.topology, chunks=chunks[0] if chunks else 1
-        )
+        request = _named_request(args, topology, chunks=chunks[0] if chunks else 1)
         if isinstance(request, CustomRequest):
             if chunks and len(chunks) > 1:
                 raise ValueError(
@@ -960,6 +958,14 @@ def _cost_request(args):
         if chunks is not None or args.root is not None or args.roots is not None:
             raise ValueError("--spec supplies the entire collective layout")
         request = read_custom_collective(_read(args.spec))
+    return request, chunks
+
+
+def _cost_request(args):
+    if args.profile == args.spec == "-":
+        raise ValueError("only one input document can come from standard input")
+    profile = read_performance_profile(_read(args.profile))
+    request, chunks = _cost_layout_request(args, profile.topology)
     return request, profile, chunks
 
 
@@ -989,6 +995,61 @@ def _solve_cost(args):
             "plan": plan_document(result.plan) if result.plan is not None else None,
             "cost": asdict(result.cost) if result.cost is not None else None,
             "proofs": [asdict(proof) for proof in result.proofs],
+        }
+    _write_json(args.output, document)
+
+
+def _solve_variant_cost(args):
+    profiles = _read_variants(
+        args.variant, read_performance_profile, args.spec, args.initial_plan
+    )
+    request, chunks = _cost_layout_request(args, next(iter(profiles.values())).topology)
+    options = {
+        "max_rounds": args.max_rounds,
+        "timeout_ms": args.timeout_ms,
+        **_cost_size(args),
+    }
+    if args.initial_plan is None:
+        result = synthesize_variant_layouts_by_cost(
+            request, profiles, chunk_counts=chunks, **options
+        )
+        proofs = result.proofs
+    else:
+        if chunks is not None and len(chunks) > 1:
+            raise ValueError("--initial-plan requires a single chunk layout")
+        result = synthesize_variant_plan_by_cost(
+            request,
+            profiles,
+            initial_plan=read_plan(_read(args.initial_plan)),
+            **options,
+        )
+        proofs = (
+            CostProof(
+                request.chunks if isinstance(request, Request) else None,
+                result.status,
+                result.lower_bound_ns,
+                result.upper_bound_ns,
+                result.detail,
+            ),
+        )
+    if args.format == "schedule":
+        if result.status != "optimal":
+            raise ValueError(
+                f"variant cost synthesis is {result.status}; use report format for proof details"
+            )
+        document = plan_document(result.plan)
+    else:
+        document = {
+            "format": "msccl.variant-cost-synthesis/v1",
+            "model": "synchronous-alpha-beta",
+            "status": result.status,
+            "max_rounds": result.max_rounds,
+            "lower_bound_ns": result.lower_bound_ns,
+            "upper_bound_ns": result.upper_bound_ns,
+            "plan": plan_document(result.plan) if result.plan is not None else None,
+            "cost": _variant_cost_document(result.cost),
+            "proofs": [asdict(proof) for proof in proofs],
+            "detail": result.detail,
         }
     _write_json(args.output, document)
 
@@ -2511,6 +2572,20 @@ def _parser():
     )
     _cost_arguments(solve_cost)
     solve_cost.set_defaults(handler=_solve_cost)
+
+    variant_solve = subcommands.add_parser(
+        "solve-variant-cost",
+        help="prove a bounded minimum worst-fabric schedule duration",
+    )
+    _cost_search_arguments(variant_solve)
+    variant_solve.add_argument(
+        "--format", choices=("report", "schedule"), default="report"
+    )
+    variant_solve.add_argument(
+        "--initial-plan", help="verified incumbent schedule for a single chunk layout"
+    )
+    _cost_arguments(variant_solve, variant_profiles=True)
+    variant_solve.set_defaults(handler=_solve_variant_cost)
 
     portfolio = subcommands.add_parser(
         "solve-portfolio", help="synthesize plans for a finite set of message sizes"

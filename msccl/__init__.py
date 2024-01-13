@@ -197,6 +197,12 @@ from .robust import (
     validate_across_variants,
     validate_variant_bounds,
 )
+from .robust_exact import (
+    VariantCostSynthesis,
+    VariantLayoutSynthesis,
+    synthesize_variant_layouts_by_cost,
+    synthesize_variant_plan_by_cost,
+)
 from .runtime_migration import (
     RuntimeRankMigration,
     migrate_fabric_xml,
@@ -338,6 +344,8 @@ __all__ = (
     "VariantBounds",
     "VariantCostCandidate",
     "VariantCostSelection",
+    "VariantCostSynthesis",
+    "VariantLayoutSynthesis",
     "VariantPlanCost",
     "VariantRouteCandidate",
     "VariantTopologyReport",
@@ -440,6 +448,8 @@ __all__ = (
     "synthesize_cost_portfolio",
     "synthesize_pipeline",
     "synthesize_plan_by_cost",
+    "synthesize_variant_layouts_by_cost",
+    "synthesize_variant_plan_by_cost",
     "transplant_plan",
     "unpack_padded_outputs",
     "validate",
