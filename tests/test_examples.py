@@ -454,6 +454,21 @@ class ExampleTests(unittest.TestCase):
             },
         )
 
+    @unittest.skipUnless(find_spec("z3"), "common route proof requires z3-solver")
+    def test_minimum_worst_fabric_route_replays_the_broadcast(self):
+        self.assertEqual(
+            self.run_example("choose_a_common_broadcast_route"),
+            {
+                "draft_worst_duration_ns": 116,
+                "proven_worst_duration_ns": 46,
+                "lower_bound_ns": 46,
+                "by_variant_ns": {"maintenance": 46, "normal": 46},
+                "last_hop_source": 3,
+                "values": [[41, -17]] * 5,
+                "checked_origins": 10,
+            },
+        )
+
     def test_broadcast_cost_selection(self):
         small, large = self.run_example("select_broadcast_route")
         self.assertEqual(

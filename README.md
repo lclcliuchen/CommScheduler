@@ -131,6 +131,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [author_ring.py](examples/author_ring.py) | Compile hand-authored transfers and sums, then replay compact XML. All three ranks get `[10, 49, 131]`. |
 | [check_an_inplace_launch.py](examples/check_an_inplace_launch.py) | Prepare rank-local AllGather buffers and verify 73,737 results and offsets across two LL grid iterations. |
 | [check_a_custom_launch.py](examples/check_a_custom_launch.py) | Check rank buffer sizes, relay scratch, and the four values delivered through a rank with empty logical buffers. |
+| [choose_a_common_broadcast_route.py](examples/choose_a_common_broadcast_route.py) | Prove a broadcast route's worst-fabric time across two profiles, then check its XML values and origins (exact). |
 | [compact_a_low_latency_ring.py](examples/compact_a_low_latency_ring.py) | Compare ordinary and compact AllGather blocks in LL and LL128, with separate input and output buffers. |
 | [compact_an_exact_ring.py](examples/compact_an_exact_ring.py) | Synthesize a six-round capacity-one ring and retain one native block per rank by separating blocked forwarding fusions (exact). |
 | [cost_a_named_fabric.py](examples/cost_a_named_fabric.py) | Preserve an AllToAll cost estimate while rebinding the profile after host reranking. |
