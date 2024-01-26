@@ -68,6 +68,7 @@ from . import (
     parse_nvidia_smi_topology,
     pipeline_document,
     plan_for_variants,
+    propose_variant_plans,
     read_cost_portfolio,
     read_distributed_alltoall,
     read_fused_reduction,
@@ -939,6 +940,42 @@ def _select_variant_plan(args):
                 for path, candidate in zip(
                     args.schedules, selected.candidates, strict=True
                 )
+            ],
+        }
+    _write_json(args.output, document)
+
+
+def _propose_variant_plans(args):
+    profiles = _read_variants(args.variant, read_performance_profile, args.spec)
+    request = _collective_request(args, next(iter(profiles.values())).topology)
+    routes = propose_variant_plans(
+        profiles,
+        request,
+        count=args.count,
+        elements_per_chunk=args.elements_per_chunk,
+        element_bytes=args.element_bytes,
+    )
+    selected = select_variant_plan(
+        (route.plan for route in routes), profiles, **_cost_size(args)
+    )
+    if args.format == "schedule":
+        if selected.plan is None:
+            raise ValueError("no generated candidate can be priced on every fabric")
+        document = plan_document(selected.plan)
+    else:
+        document = {
+            "format": "msccl.variant-route-candidates/v1",
+            "model": "synchronous-alpha-beta",
+            "selected_index": selected.selected_index,
+            "candidates": [
+                {
+                    "plan": plan_document(route.plan),
+                    "from_common_topology": route.from_common_topology,
+                    "profile_names": route.profile_names,
+                    "estimate": _variant_cost_document(priced.estimate),
+                    "incompatible": priced.incompatible,
+                }
+                for route, priced in zip(routes, selected.candidates, strict=True)
             ],
         }
     _write_json(args.output, document)
@@ -2562,6 +2599,17 @@ def _parser():
     )
     _cost_arguments(variant_selection, variant_profiles=True)
     variant_selection.set_defaults(handler=_select_variant_plan)
+
+    variant_routes = subcommands.add_parser(
+        "propose-variant-plans",
+        help="generate and price routes guided by named fabric profiles",
+    )
+    _collective_layout_arguments(variant_routes)
+    variant_routes.add_argument(
+        "--format", choices=("report", "schedule"), default="report"
+    )
+    _cost_arguments(variant_routes, variant_profiles=True)
+    variant_routes.set_defaults(handler=_propose_variant_plans)
 
     solve_cost = subcommands.add_parser(
         "solve-cost", help="synthesize a minimum-duration plan for a message size"

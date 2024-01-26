@@ -135,6 +135,37 @@ class VariantCostCLITests(unittest.TestCase):
         self.assertEqual(duplicate.returncode, 2)
         self.assertIn("variant names must be unique", duplicate.stderr)
 
+    def test_proposes_routes_with_the_profiles_that_generated_them(self):
+        with TemporaryDirectory() as folder:
+            _, _, flags = _scenario(Path(folder))
+            args = (
+                "propose-variant-plans",
+                "--collective",
+                "broadcast",
+                "--root",
+                0,
+                "--count",
+                1,
+                "--element-bytes",
+                1,
+                *flags,
+            )
+            proposed = command(*args)
+            self.assertEqual(proposed.returncode, 0, proposed.stderr)
+            document = json.loads(proposed.stdout)
+            self.assertEqual(document["format"], "msccl.variant-route-candidates/v1")
+            self.assertEqual(document["selected_index"], 1)
+            slow, fast = document["candidates"]
+            self.assertTrue(slow["from_common_topology"])
+            self.assertEqual(slow["profile_names"], ["first"])
+            self.assertEqual(slow["estimate"]["worst_duration_ns"], 101)
+            self.assertFalse(fast["from_common_topology"])
+            self.assertEqual(fast["profile_names"], ["second"])
+            self.assertEqual(fast["estimate"]["worst_duration_ns"], 22)
+            only_plan = command(*args, "--format", "schedule")
+            self.assertEqual(only_plan.returncode, 0, only_plan.stderr)
+            self.assertEqual(json.loads(only_plan.stdout), fast["plan"])
+
 
 @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
 class VariantCostSolveCLITests(unittest.TestCase):
