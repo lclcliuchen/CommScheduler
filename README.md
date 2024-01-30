@@ -51,6 +51,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 - <a name="choose-one-schedule-for-both-fabrics"></a>[Choose one schedule for both fabrics](docs/fabric-variants.md#choose-one-schedule-for-both-fabrics)
 - <a name="check-the-original-capacity-limits"></a>[Check the original capacity limits](docs/fabric-variants.md#check-the-original-capacity-limits)
 - <a name="prove-the-common-round-bound"></a>[Prove the common round bound](docs/fabric-variants.md#prove-the-common-round-bound)
+- <a name="compare-modeled-duration-across-fabrics"></a>[Compare modeled duration across fabrics](docs/fabric-variants.md#compare-modeled-duration-across-fabrics)
 
 ## Routing, proofs, and message sizes
 
