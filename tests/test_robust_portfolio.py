@@ -1,11 +1,22 @@
 # Licensed under the MIT License.
 
 import unittest
+from itertools import combinations, product
 
 from msccl.model import CapacityGroup, Link, Request, Topology
-from msccl.performance import GroupPerformance, LinkPerformance, PerformanceProfile
+from msccl.performance import (
+    GroupPerformance,
+    LinkPerformance,
+    PerformanceProfile,
+    _Budget,
+)
 from msccl.planner import compile_plan
-from msccl.robust_portfolio import quote_variant_portfolio
+from msccl.replay import replay_plan
+from msccl.robust_portfolio import (
+    _minimum_cover,
+    quote_variant_portfolio,
+    select_variant_portfolio,
+)
 
 
 def profile(topology, *, startup=0, group_startup=0, overhead=0):
@@ -107,6 +118,96 @@ class VariantPortfolioQuotesTest(unittest.TestCase):
                 {"normal": profile(topology), "slow": profile(topology, startup=3)},
                 **options,
             )
+
+
+class VariantPortfolioSelectionTest(unittest.TestCase):
+    def test_minimum_cover_matches_independent_exhaustive_subsets(self):
+        for masks in product(range(8), repeat=3):
+            for cap in (1, 2, 3):
+                eligible = [
+                    choice
+                    for count in range(1, cap + 1)
+                    for choice in combinations(range(3), count)
+                    if all(
+                        any(masks[index] & (1 << bit) for index in choice)
+                        for bit in range(3)
+                    )
+                ]
+                expected = eligible[0] if eligible else None
+                self.assertEqual(
+                    _minimum_cover(masks, 7, cap, _Budget(1000)), expected, (masks, cap)
+                )
+
+    def test_minimax_residency_with_known_active_fabrics(self):
+        shared = (Link(0, 1), Link(0, 2))
+        left_link, right_link = Link(1, 3), Link(2, 3)
+        topology = Topology(4, (*shared, left_link, right_link))
+        request = Request("broadcast", 1, 0)
+        left = compile_plan(Topology(4, (*shared, left_link)), request)
+        right = compile_plan(Topology(4, (*shared, right_link)), request)
+
+        def slowed(edge):
+            return PerformanceProfile(
+                topology,
+                tuple(
+                    LinkPerformance(
+                        link.source,
+                        link.target,
+                        99 if edge == link else 0,
+                        1_000_000_000,
+                    )
+                    for link in topology.links
+                ),
+            )
+
+        plans = {"right": right, "left-alias": left, "left": left}
+        profiles = {"b": slowed(left_link), "a": slowed(right_link)}
+        call = dict(count=1, element_bytes=1)
+        one = select_variant_portfolio(plans, profiles, max_plans=1, **call)
+        two = select_variant_portfolio(plans, profiles, max_plans=2, **call)
+        self.assertEqual(
+            (one.status, one.selected, one.worst_duration_ns),
+            ("optimal", ("left",), 101),
+        )
+        self.assertEqual(
+            (two.status, two.selected, two.worst_duration_ns),
+            ("optimal", ("left", "right"), 2),
+        )
+        self.assertEqual(
+            [(row.variant, row.candidate, row.duration_ns) for row in two.assignments],
+            [("a", "left", 2), ("b", "right", 2)],
+        )
+        for assignment in two.assignments:
+            self.assertEqual(assignment.plan.topology, topology)
+            self.assertEqual(
+                replay_plan(assignment.plan, ((12,), (), (), ())).values, ((12,),) * 4
+            )
+
+    def test_distinguishes_no_coverage_from_insufficient_residency(self):
+        shared = (Link(0, 1), Link(0, 2))
+        left = Topology(4, (*shared, Link(1, 3)))
+        right = Topology(4, (*shared, Link(2, 3)))
+        request = Request("broadcast", 1, 0)
+        plans = {
+            "left": compile_plan(left, request),
+            "right": compile_plan(right, request),
+        }
+        profiles = {"left": profile(left), "right": profile(right)}
+        call = dict(count=1, element_bytes=1)
+        blocked = select_variant_portfolio(plans, profiles, max_plans=1, **call)
+        self.assertEqual(
+            (blocked.status, blocked.uncovered_variants), ("infeasible", ())
+        )
+        self.assertIn("within max_plans", blocked.detail)
+        covered = select_variant_portfolio(plans, profiles, max_plans=2, **call)
+        self.assertEqual((covered.status, covered.worst_duration_ns), ("optimal", 2))
+        profiles["outage"] = profile(Topology(4, shared))
+        uncovered = select_variant_portfolio(plans, profiles, max_plans=2, **call)
+        self.assertEqual(
+            (uncovered.status, uncovered.uncovered_variants),
+            ("infeasible", ("outage",)),
+        )
+        self.assertEqual(uncovered.assignments, ())
 
 
 if __name__ == "__main__":

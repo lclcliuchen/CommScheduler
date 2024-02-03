@@ -2,10 +2,11 @@
 
 """Price candidate schedules for deployment on named fabric variants."""
 
+from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
-from .model import Plan
+from .model import Plan, _integer
 from .performance import (
     DEFAULT_COST_WORK_ITEMS,
     PerformanceProfile,
@@ -33,6 +34,29 @@ class VariantPortfolioCandidate:
     quotes: tuple[VariantPortfolioQuote, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class VariantPortfolioAssignment:
+    variant: str
+    candidate: str
+    duration_ns: int
+    plan: Plan
+
+
+@dataclass(frozen=True, slots=True)
+class VariantPortfolioSelection:
+    status: str
+    max_plans: int
+    candidates: tuple[VariantPortfolioCandidate, ...]
+    selected: tuple[str, ...] = ()
+    assignments: tuple[VariantPortfolioAssignment, ...] = ()
+    uncovered_variants: tuple[str, ...] = ()
+    detail: str | None = None
+
+    @property
+    def worst_duration_ns(self) -> int | None:
+        return max((entry.duration_ns for entry in self.assignments), default=None)
+
+
 def _candidate_plans(plans, ranks):
     candidates = tuple(plans.items())
     contract = None
@@ -57,18 +81,49 @@ def _candidate_plans(plans, ranks):
     return tuple(sorted(candidates))
 
 
-def _quote(name, analysis, plan, size, work):
+def _rebind(plan, topology, work):
     work.use(len(plan.rounds) + len(plan.outputs))
     work.use(sum(map(len, plan.rounds)) + sum(map(len, plan.outputs)))
+    return replace(plan, topology=topology)
+
+
+def _quote(name, analysis, plan, size, work):
     try:
-        cost = analysis.measure(
-            replace(plan, topology=analysis.profile.topology), **size
-        )
+        cost = analysis.measure(_rebind(plan, analysis.profile.topology, work), **size)
     except _CostWorkLimit:
         raise
     except (ValueError, TypeError) as error:
         return VariantPortfolioQuote(name, None, str(error))
     return VariantPortfolioQuote(name, cost.duration_ns)
+
+
+def _quote_matrix(plans, ordered, size, work):
+    if not isinstance(plans, Mapping) or not plans:
+        raise ValueError("provide a nonempty mapping of named candidate plans")
+    work.use(len(plans) * len(ordered))
+    candidates = _candidate_plans(plans, ordered[0][1].topology.ranks)
+    quotes = {name: [] for name, _ in candidates}
+    unaligned = {}
+    for name, plan in candidates:
+        try:
+            _width(plan.request, **size)
+        except _UnalignedCount as error:
+            unaligned[name] = str(error)
+    for variant, profile in ordered:
+        analysis = _Analysis(profile, work.maximum)
+        # Include profile indexing in the same budget as every estimate.
+        work.use(analysis.topology_work)
+        analysis.budget = work
+        for name, plan in candidates:
+            if name in unaligned:
+                quote = VariantPortfolioQuote(variant, None, unaligned[name])
+            else:
+                quote = _quote(variant, analysis, plan, size, work)
+            quotes[name].append(quote)
+    return tuple(
+        VariantPortfolioCandidate(name, plan, tuple(quotes[name]))
+        for name, plan in candidates
+    )
 
 
 def quote_variant_portfolio(
@@ -87,34 +142,144 @@ def quote_variant_portfolio(
     incompatible candidate retains a reason for each affected fabric. One work
     budget covers the full matrix, including plan validation and resource loads.
     """
-    if not isinstance(plans, Mapping) or not plans:
-        raise ValueError("provide a nonempty mapping of named candidate plans")
-    ordered = _ordered_profiles(profiles)
-    work = _Budget(max_work_items)
-    work.use(len(plans) * len(ordered))
-    candidates = _candidate_plans(plans, ordered[0][1].topology.ranks)
     size = dict(
         count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
     )
-    quotes = {name: [] for name, _ in candidates}
-    unaligned = {}
-    for name, plan in candidates:
-        try:
-            _width(plan.request, **size)
-        except _UnalignedCount as error:
-            unaligned[name] = str(error)
-    for variant, profile in ordered:
-        analysis = _Analysis(profile, max_work_items)
-        # Include profile indexing in the same budget as every estimate.
-        work.use(analysis.topology_work)
-        analysis.budget = work
-        for name, plan in candidates:
-            if name in unaligned:
-                quote = VariantPortfolioQuote(variant, None, unaligned[name])
-            else:
-                quote = _quote(variant, analysis, plan, size, work)
-            quotes[name].append(quote)
-    return tuple(
-        VariantPortfolioCandidate(name, plan, tuple(quotes[name]))
-        for name, plan in candidates
+    return _quote_matrix(
+        plans, _ordered_profiles(profiles), size, _Budget(max_work_items)
+    )
+
+
+def _minimum_cover(masks, full, limit, work):
+    covers = {0: ()}
+    for index, mask in enumerate(masks):
+        if mask == full:
+            return (index,)
+    if limit == 1:
+        return None
+
+    # Later candidates see the same choices from equal coverage, so only the
+    # smallest and then earliest selection for each mask can lead to an optimum.
+    seen = set()
+    for index, mask in enumerate(masks):
+        if not mask or mask in seen:
+            continue
+        seen.add(mask)
+        work.use(len(covers))
+        for covered, prior in tuple(covers.items()):
+            combined = covered | mask
+            if combined == covered or len(prior) == limit:
+                continue
+            work.use(len(prior) + 1)
+            proposal = (*prior, index)
+            existing = covers.get(combined)
+            if existing is None or (len(proposal), proposal) < (
+                len(existing),
+                existing,
+            ):
+                covers[combined] = proposal
+    return covers.get(full)
+
+
+def _cover_at(candidates, variant_count, cap, max_plans, work):
+    work.use(len(candidates) * variant_count)
+    masks = tuple(
+        sum(
+            1 << index
+            for index, quote in enumerate(row.quotes)
+            if quote.duration_ns is not None and quote.duration_ns <= cap
+        )
+        for row in candidates
+    )
+    return _minimum_cover(masks, (1 << variant_count) - 1, max_plans, work)
+
+
+def select_variant_portfolio(
+    plans: Mapping[str, Plan],
+    profiles: Mapping[str, PerformanceProfile],
+    *,
+    max_plans: int,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    element_bytes: int,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+) -> VariantPortfolioSelection:
+    """Choose a bounded set of schedules for deployments with known fabrics.
+
+    Minimize the worst assigned duration, then the number of resident plans,
+    then the ordered candidate names. Each assignment carries a plan rebound
+    to the exact fabric that was verified during pricing. The work budget
+    covers pricing and the finite coverage search.
+    """
+    _integer(max_plans, "max_plans", 1)
+    ordered = _ordered_profiles(profiles)
+    work = _Budget(max_work_items)
+    size = dict(
+        count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
+    )
+    candidates = _quote_matrix(plans, ordered, size, work)
+    work.use(len(candidates) * len(ordered))
+    prices = [
+        [
+            row.quotes[index].duration_ns
+            for row in candidates
+            if row.quotes[index].duration_ns is not None
+        ]
+        for index in range(len(ordered))
+    ]
+    uncovered = tuple(
+        name
+        for (name, _), durations in zip(ordered, prices, strict=True)
+        if not durations
+    )
+    if uncovered:
+        return VariantPortfolioSelection(
+            "infeasible",
+            max_plans,
+            candidates,
+            uncovered_variants=uncovered,
+            detail="some fabrics have no compatible candidate",
+        )
+
+    durations = sorted({duration for row in prices for duration in row})
+    lower = bisect_left(durations, max(map(min, prices)))
+    upper = len(durations) - 1
+    selected = _cover_at(candidates, len(ordered), durations[upper], max_plans, work)
+    if selected is None:
+        return VariantPortfolioSelection(
+            "infeasible",
+            max_plans,
+            candidates,
+            detail="no set within max_plans covers every fabric",
+        )
+    while lower < upper:
+        middle = (lower + upper) // 2
+        covering = _cover_at(
+            candidates, len(ordered), durations[middle], max_plans, work
+        )
+        if covering is None:
+            lower = middle + 1
+        else:
+            upper = middle
+            selected = covering
+
+    choices = tuple(candidates[index] for index in selected)
+    assignments = []
+    for index, (variant, profile) in enumerate(ordered):
+        price, name, plan = min(
+            (row.quotes[index].duration_ns, row.name, row.plan)
+            for row in choices
+            if row.quotes[index].duration_ns is not None
+        )
+        assignments.append(
+            VariantPortfolioAssignment(
+                variant, name, price, _rebind(plan, profile.topology, work)
+            )
+        )
+    return VariantPortfolioSelection(
+        "optimal",
+        max_plans,
+        candidates,
+        tuple(row.name for row in choices),
+        tuple(assignments),
     )
