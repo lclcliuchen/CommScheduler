@@ -138,6 +138,38 @@ class VariantPortfolioSelectionTest(unittest.TestCase):
                     _minimum_cover(masks, 7, cap, _Budget(1000)), expected, (masks, cap)
                 )
 
+    def test_required_candidates_bound_disjoint_fabric_covers(self):
+        choices = tuple(1 << index for index in range(48))
+        masks = (*choices, *choices[:5])
+        full = (1 << 48) - 1
+        self.assertEqual(
+            _minimum_cover(masks, full, 48, _Budget(100)), tuple(range(48))
+        )
+        self.assertIsNone(_minimum_cover(masks, full, 47, _Budget(100)))
+
+    def test_specialized_routes_scale_to_several_real_fabrics_in_one_budget(self):
+        variants = 18
+        shared = tuple(Link(0, rank) for rank in range(1, variants + 1))
+        request = Request("broadcast", 1, 0)
+        plans, profiles = {}, {}
+        for rank in range(1, variants + 1):
+            name = f"relay-{rank:02}"
+            topology = Topology(variants + 2, (*shared, Link(rank, variants + 1)))
+            plans[name] = compile_plan(topology, request)
+            profiles[name] = profile(topology, startup=rank % 3, overhead=1)
+
+        result = select_variant_portfolio(
+            plans, profiles, max_plans=variants, count=2, element_bytes=2
+        )
+        self.assertEqual((result.status, result.worst_duration_ns), ("optimal", 14))
+        self.assertEqual(result.selected, tuple(sorted(plans)))
+        data = ((29,),) + ((),) * (variants + 1)
+        for assignment in result.assignments:
+            self.assertEqual(assignment.variant, assignment.candidate)
+            self.assertEqual(
+                replay_plan(assignment.plan, data).values, ((29,),) * (variants + 2)
+            )
+
     def test_minimax_residency_with_known_active_fabrics(self):
         shared = (Link(0, 1), Link(0, 2))
         left_link, right_link = Link(1, 3), Link(2, 3)

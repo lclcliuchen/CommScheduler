@@ -1,6 +1,6 @@
 # Licensed under the MIT License.
 
-"""Price candidate schedules for deployment on named fabric variants."""
+"""Select and price schedules for deployment on named fabric variants."""
 
 from bisect import bisect_left
 from collections.abc import Mapping
@@ -151,17 +151,42 @@ def quote_variant_portfolio(
 
 
 def _minimum_cover(masks, full, limit, work):
-    covers = {0: ()}
+    work.use(len(masks))
+    by_mask = {}
+    covered = repeated = 0
     for index, mask in enumerate(masks):
         if mask == full:
             return (index,)
-    if limit == 1:
+        if mask and mask not in by_mask:
+            by_mask[mask] = index
+            repeated |= covered & mask
+            covered |= mask
+    if covered != full or limit == 1:
+        return None
+
+    # A fabric with only one available coverage set forces that candidate.
+    unique = covered ^ repeated
+    mandatory = []
+    already_covered = 0
+    for mask, index in by_mask.items():
+        if mask & unique:
+            mandatory.append(index)
+            already_covered |= mask
+    if len(mandatory) > limit:
+        return None
+    uncovered = full ^ already_covered
+    limit -= len(mandatory)
+    if not uncovered:
+        return tuple(mandatory)
+    if limit == 0:
         return None
 
     # Later candidates see the same choices from equal coverage, so only the
     # smallest and then earliest selection for each mask can lead to an optimum.
+    covers = {0: ()}
     seen = set()
-    for index, mask in enumerate(masks):
+    for mask, index in by_mask.items():
+        mask &= uncovered
         if not mask or mask in seen:
             continue
         seen.add(mask)
@@ -178,7 +203,8 @@ def _minimum_cover(masks, full, limit, work):
                 existing,
             ):
                 covers[combined] = proposal
-    return covers.get(full)
+    remainder = covers.get(uncovered)
+    return tuple(sorted((*mandatory, *remainder))) if remainder is not None else None
 
 
 def _cover_at(candidates, variant_count, cap, max_plans, work):
