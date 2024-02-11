@@ -1,6 +1,7 @@
 # Licensed under the MIT License.
 
 import unittest
+from dataclasses import replace
 from itertools import combinations, product
 
 from msccl.model import CapacityGroup, Link, Request, Topology
@@ -16,6 +17,7 @@ from msccl.robust_portfolio import (
     _minimum_cover,
     quote_variant_portfolio,
     select_variant_portfolio,
+    validate_variant_assignments,
 )
 
 
@@ -121,6 +123,45 @@ class VariantPortfolioQuotesTest(unittest.TestCase):
 
 
 class VariantPortfolioSelectionTest(unittest.TestCase):
+    def test_rechecks_assignment_operations_topology_and_recorded_duration(self):
+        topology = Topology(2, (Link(0, 1),))
+        call = dict(count=2, element_bytes=2)
+        profiles = {
+            "cold": profile(topology, startup=4),
+            "hot": profile(topology, startup=1),
+        }
+        plan = compile_plan(topology, Request("broadcast", 1, 0))
+        selected = select_variant_portfolio(
+            {"route": plan}, profiles, max_plans=1, **call
+        )
+        actual = validate_variant_assignments(selected, profiles, **call)
+        self.assertEqual(
+            [(name, cost.duration_ns) for name, cost in actual.items()],
+            [("cold", 8), ("hot", 5)],
+        )
+        self.assertEqual(actual["cold"].wire_bytes, 4)
+
+        cold, hot = selected.assignments
+        changed = {**profiles, "cold": profile(topology, startup=7)}
+        with self.assertRaisesRegex(ValueError, "'cold' assignment duration"):
+            validate_variant_assignments(selected, changed, **call)
+        changed = {
+            **profiles,
+            "cold": profile(Topology(2, (Link(0, 1), Link(1, 0))), startup=4),
+        }
+        with self.assertRaisesRegex(ValueError, "'cold' assignment differs"):
+            validate_variant_assignments(selected, changed, **call)
+        invalid = replace(
+            selected,
+            assignments=(replace(cold, plan=replace(cold.plan, rounds=())), hot),
+        )
+        with self.assertRaisesRegex(ValueError, "'cold' assignment differs"):
+            validate_variant_assignments(invalid, profiles, **call)
+        with self.assertRaisesRegex(ValueError, "each named fabric exactly once"):
+            validate_variant_assignments(
+                replace(selected, assignments=(cold,)), profiles, **call
+            )
+
     def test_minimum_cover_matches_independent_exhaustive_subsets(self):
         for masks in product(range(8), repeat=3):
             for cap in (1, 2, 3):

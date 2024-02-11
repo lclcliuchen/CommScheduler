@@ -10,6 +10,7 @@ from .model import Plan, _integer
 from .performance import (
     DEFAULT_COST_WORK_ITEMS,
     PerformanceProfile,
+    PlanCost,
     _Analysis,
     _Budget,
     _collective_key,
@@ -97,6 +98,13 @@ def _quote(name, analysis, plan, size, work):
     return VariantPortfolioQuote(name, cost.duration_ns)
 
 
+def _budgeted_analysis(profile, work):
+    analysis = _Analysis(profile, work.maximum)
+    work.use(analysis.topology_work)
+    analysis.budget = work
+    return analysis
+
+
 def _quote_matrix(plans, ordered, size, work):
     if not isinstance(plans, Mapping) or not plans:
         raise ValueError("provide a nonempty mapping of named candidate plans")
@@ -110,10 +118,7 @@ def _quote_matrix(plans, ordered, size, work):
         except _UnalignedCount as error:
             unaligned[name] = str(error)
     for variant, profile in ordered:
-        analysis = _Analysis(profile, work.maximum)
-        # Include profile indexing in the same budget as every estimate.
-        work.use(analysis.topology_work)
-        analysis.budget = work
+        analysis = _budgeted_analysis(profile, work)
         for name, plan in candidates:
             if name in unaligned:
                 quote = VariantPortfolioQuote(variant, None, unaligned[name])
@@ -309,3 +314,83 @@ def select_variant_portfolio(
         tuple(row.name for row in choices),
         tuple(assignments),
     )
+
+
+def validate_variant_assignments(
+    selection: VariantPortfolioSelection,
+    profiles: Mapping[str, PerformanceProfile],
+    *,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    element_bytes: int,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+) -> dict[str, PlanCost]:
+    """Verify the selected schedule and modeled resources for each active fabric.
+
+    Validation requires complete assignments, the same rank geometry, the
+    selected candidate's exact operations and output slots, and current rates
+    consistent with the recorded per-fabric durations.
+    """
+    if (
+        not isinstance(selection, VariantPortfolioSelection)
+        or selection.status != "optimal"
+        or selection.uncovered_variants
+    ):
+        raise ValueError("variant validation requires a complete portfolio selection")
+    _integer(selection.max_plans, "max_plans", 1)
+    ordered = _ordered_profiles(profiles)
+    work = _Budget(max_work_items)
+    work.use(
+        len(selection.candidates) + len(selection.assignments) + len(selection.selected)
+    )
+    sources = {}
+    for entry in selection.candidates:
+        if not isinstance(entry, VariantPortfolioCandidate) or entry.name in sources:
+            raise ValueError("portfolio candidate names must be unique")
+        sources[entry.name] = entry.plan
+    selected = set(selection.selected)
+    if (
+        not selected
+        or len(selected) > selection.max_plans
+        or not selected <= sources.keys()
+        or tuple(sorted(selected)) != selection.selected
+    ):
+        raise ValueError(
+            "selected candidates must respect the portfolio residency limit"
+        )
+    _candidate_plans(
+        {name: sources[name] for name in selection.selected},
+        ordered[0][1].topology.ranks,
+    )
+    assignments = selection.assignments
+    if any(not isinstance(entry, VariantPortfolioAssignment) for entry in assignments):
+        raise ValueError("portfolio requires valid assignment records")
+    if tuple(entry.variant for entry in assignments) != tuple(
+        name for name, _ in ordered
+    ):
+        raise ValueError("portfolio must assign each named fabric exactly once")
+    if {entry.candidate for entry in assignments} != selected:
+        raise ValueError("portfolio assignments must use the selected candidates")
+    size = dict(
+        count=count, elements_per_chunk=elements_per_chunk, element_bytes=element_bytes
+    )
+    results = {}
+    for entry, (name, profile) in zip(assignments, ordered, strict=True):
+        original = _rebind(sources[entry.candidate], profile.topology, work)
+        if entry.plan != original:
+            raise ValueError(
+                f"variant {name!r} assignment differs from its candidate on this fabric"
+            )
+        _integer(entry.duration_ns, "variant assignment duration", 0)
+        try:
+            cost = _budgeted_analysis(profile, work).measure(entry.plan, **size)
+        except _CostWorkLimit:
+            raise
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"variant {name!r}: {error}") from error
+        if cost.duration_ns != entry.duration_ns:
+            raise ValueError(
+                f"variant {name!r} assignment duration differs from the current estimate"
+            )
+        results[name] = cost
+    return results
