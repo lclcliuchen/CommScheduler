@@ -154,6 +154,12 @@ def write_compact_catalog(
 
 
 def _write_catalog_deployment(manifest, assets, directory):
+    return _write_xml_bundle(
+        directory, assets, "catalog.json", _manifest_bytes(manifest)
+    )
+
+
+def _write_xml_bundle(directory, assets, name, document):
     root = Path(directory)
     root.mkdir(mode=0o700)
     written = {}
@@ -167,10 +173,10 @@ def _write_catalog_deployment(manifest, assets, directory):
         return target
 
     try:
-        for name, xml in sorted(assets.items()):
-            write(name, xml)
-        ready = write("catalog.pending", _manifest_bytes(manifest))
-        final = root / "catalog.json"
+        for asset, xml in sorted(assets.items()):
+            write(asset, xml)
+        final = root / name
+        ready = write(final.with_suffix(".pending").name, document)
         final.hardlink_to(ready)
         written[final] = written[ready]
         ready.unlink()
