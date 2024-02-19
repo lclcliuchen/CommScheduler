@@ -130,6 +130,7 @@ from .model import (
     Topology,
     Transfer,
 )
+from .native_config import NativeConfig, NativeRegistration, write_native_config
 from .padding import (
     PaddedLayout,
     PaddedPlan,
@@ -290,6 +291,8 @@ __all__ = (
     "InputValue",
     "Link",
     "LinkPerformance",
+    "NativeConfig",
+    "NativeRegistration",
     "NvidiaAffinity",
     "NvidiaGpuIdentity",
     "NvidiaPeerAccess",
@@ -466,5 +469,6 @@ __all__ = (
     "verify_cost_portfolio",
     "verify_runtime_replay",
     "workload_schedule_document",
+    "write_native_config",
     "write_rank_buffers",
 )

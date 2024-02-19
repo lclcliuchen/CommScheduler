@@ -108,6 +108,7 @@ from . import (
     verify_cost_portfolio,
     verify_runtime_replay,
     workload_schedule_document,
+    write_native_config,
     write_rank_buffers,
 )
 from .bounds import DEFAULT_BOUND_WORK_ITEMS
@@ -1567,6 +1568,18 @@ def _relocate_catalog(args):
     )
 
 
+def _export_native_config(args):
+    result = write_native_config(args.catalog, args.directory)
+    _write_json(
+        "-",
+        {
+            "format": "msccl.native-config/v1",
+            "config": str(result.path),
+            "registrations": [asdict(entry) for entry in result.registrations],
+        },
+    )
+
+
 def _catalog_memory(args):
     report = args.analyze(
         load_runtime_catalog(args.catalog),
@@ -2947,6 +2960,17 @@ def _parser():
     _batch_relocation_arguments(relocate)
     _fabric_replacement_argument(relocate)
     relocate.set_defaults(handler=_relocate_catalog)
+
+    native_config = subcommands.add_parser(
+        "export-native-config", help="publish a verified stock catalog for MSCCL_CONFIG"
+    )
+    native_config.add_argument(
+        "catalog", type=Path, help="local stock runtime catalog JSON"
+    )
+    native_config.add_argument(
+        "directory", type=Path, help="new directory accessible from the communicator"
+    )
+    native_config.set_defaults(handler=_export_native_config)
 
     selection = subcommands.add_parser(
         "select-runtime", help="explain which verified catalog program matches a call"
