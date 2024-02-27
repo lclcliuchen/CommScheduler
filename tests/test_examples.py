@@ -269,6 +269,21 @@ class ExampleTests(unittest.TestCase):
             ],
         )
 
+    def test_stock_registration_publishes_within_rank_memory_limits(self):
+        self.assertEqual(
+            self.run_example("publish_stock_runtime_config"),
+            {
+                "catalog_entries_in_registration_order": ["wide", "basic"],
+                "initial_peak_bytes_by_rank": [128, 64],
+                "registered_peak_bytes_by_rank": [64, 31],
+                "calls": [
+                    {"count": 4, "entry": "basic", "verified_outputs": 8},
+                    {"count": 8, "entry": "wide", "verified_outputs": 16},
+                    {"count": 9, "entry": "basic", "verified_outputs": 18},
+                ],
+            },
+        )
+
     def test_named_fabric_cost_survives_host_reranking(self):
         self.assertEqual(
             self.run_example("cost_a_named_fabric"),
