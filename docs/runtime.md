@@ -231,6 +231,38 @@ any supplied peer filter to the destination order before selection.
 values and contributor positions from a CPU replay. Use the actual
 destination communicator to verify native registration and launch.
 
+### Publish native stock registrations
+
+`export-native-config` publishes the pinned runtime's `MSCCL_CONFIG` XML
+and its verified instruction files. It puts higher-priority catalog
+entries first and retains the aligned calls inside each half-open byte
+window. The path stored for each asset is absolute. Use the same directory
+path on every participating host and set `MSCCL_CONFIG` before creating
+the communicator. [Native loader](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc#L1219-L1284)
+
+```sh
+msccl compact-catalog examples/runtime-catalog/catalog.json compact-stock \
+  --max-scratch-bytes 64 --rank-limit 1 31
+msccl export-native-config compact-stock/catalog.json native-deployment
+unset MSCCL_XML_FILES
+export MSCCL_CONFIG="$PWD/native-deployment/msccl-config.xml"
+```
+
+The runtime allows four registrations for each communicator size. The
+topology selector uses collective, buffer mode, protocol availability,
+message bytes, and loop alignment. Direct AllToAll uses its own byte and
+element-count checks. The exporter checks that every registration fits
+the native scratch arithmetic. It rejects datatype
+filters, custom contracts, and writes to separate input buffers. For
+AllGather, the selected byte window must preserve each scalar width's
+alignment after the runtime converts the count to bytes. [Registration limit](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/include/msccl.h#L9) · [Topology selector](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/tuning.cc#L344-L381) · [Direct AllToAll](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/all_to_all.cc#L45-L89) · [AllGather byte counts](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/misc/argcheck.cc#L46-L53)
+
+Call `write_native_config(manifest, directory)` from Python to publish the
+configuration and inspect its registration order and scratch reservations.
+Run `python examples/publish_stock_runtime_config.py` to tighten two
+AllReduce windows to 64 and 31 bytes of scratch per rank and replay calls
+on both sides of their overlap. Use `--directory` to keep the artifacts.
+
 ### Export a low-latency XML program
 
 ```sh
