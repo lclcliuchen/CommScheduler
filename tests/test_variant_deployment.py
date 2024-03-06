@@ -5,6 +5,7 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 
+from msccl.message import replay_runtime_message
 from msccl.model import CustomRequest, Link, Request, Slot, Topology
 from msccl.performance import LinkPerformance, PerformanceProfile, estimate_plan_cost
 from msccl.planner import compile_plan
@@ -12,6 +13,7 @@ from msccl.replay import replay_plan
 from msccl.robust_portfolio import select_variant_portfolio
 from msccl.variant_deployment import (
     build_variant_deployment,
+    export_variant_native,
     read_variant_deployment,
     resolve_variant_deployment,
     variant_deployment_document,
@@ -126,6 +128,58 @@ class VariantDeploymentTest(unittest.TestCase):
         self.assertIsNone(deployment.count)
         self.assertEqual(resolved.duration_ns, 6)
         self.assertEqual(replay_plan(resolved.plan, ((6,), ())).values, ((), (6,)))
+
+    def test_exports_fixed_root_broadcast_as_an_exact_custom_native_call(self):
+        native = export_variant_native(
+            self.deployment,
+            "west",
+            self.profiles["west"],
+            count=3,
+            dtype="float16",
+            protocol="LL128",
+            compact=True,
+        )
+        self.assertEqual(native.query.collective, "custom")
+        self.assertEqual(native.query.count, 3)
+        self.assertEqual(
+            (native.program.stats.min_bytes, native.program.stats.max_bytes), (6, 7)
+        )
+        self.assertEqual(native.launch.elements_per_chunk, 3)
+        result = replay_runtime_message(native.program, native.query, ((15, -7, 4), ()))
+        self.assertEqual(result.values, ((15, -7, 4),) * 2)
+        self.assertEqual(
+            result.origins, (((Slot(0, 0),), (Slot(0, 1),), (Slot(0, 2),)),) * 2
+        )
+        with self.assertRaisesRegex(ValueError, "active call differs"):
+            export_variant_native(
+                self.deployment, "west", self.profiles["west"], count=3, dtype="float32"
+            )
+
+    def test_sizes_stock_allgather_by_its_native_output_extent(self):
+        topology = Topology(2, (Link(0, 1), Link(1, 0)))
+        profiles = {"ready": profile(topology, (1, 3))}
+        plans = {"ring": compile_plan(topology, Request("allgather", 2))}
+        call = dict(count=4, element_bytes=4)
+        selection = select_variant_portfolio(plans, profiles, max_plans=1, **call)
+        deployment = build_variant_deployment(selection, profiles, **call)
+        native = export_variant_native(
+            deployment, "ready", profiles["ready"], count=4, dtype="int32"
+        )
+        self.assertEqual(native.launch.entry_point, "ncclAllGather")
+        self.assertEqual(native.launch.message_bytes, 32)
+        self.assertEqual(
+            (native.program.stats.min_bytes, native.program.stats.max_bytes), (32, 33)
+        )
+        self.assertEqual(
+            [
+                (row.input_elements, row.output_elements)
+                for row in native.launch.by_rank
+            ],
+            [(4, 8), (4, 8)],
+        )
+        inputs = ((1, 2, 3, 4), (6, 8, 9, 10))
+        result = replay_runtime_message(native.program, native.query, inputs)
+        self.assertEqual(result.values, (inputs[0] + inputs[1],) * 2)
 
 
 if __name__ == "__main__":

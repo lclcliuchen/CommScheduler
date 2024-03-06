@@ -6,11 +6,14 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
+from xml.etree import ElementTree
 
-from .catalog import _DIGEST
-from .cost_portfolio import _plan_id
+from .catalog import _DIGEST, CatalogQuery
+from .collectives import broadcast_as_custom_plan
+from .cost_portfolio import _plan_id, _scalar_extent
+from .custom_launch import CustomLaunch, inspect_custom_launch
 from .io import _array, _record, plan_document, read_plan
-from .model import Plan, _integer
+from .model import Collective, CustomRequest, Plan, _integer
 from .performance import (
     DEFAULT_COST_WORK_ITEMS,
     PerformanceProfile,
@@ -27,6 +30,11 @@ from .robust_portfolio import (
     _rebind,
     validate_variant_assignments,
 )
+from .runtime_protocol import RuntimeProtocol
+from .runtime_reader import RuntimeProgram, read_msccl_xml
+from .runtime_xml import export_msccl_xml
+from .scalars import DType, _element_bytes
+from .stock_launch import StockLaunch, inspect_stock_launch
 
 VARIANT_DEPLOYMENT_FORMAT = "msccl.variant-deployment/v1"
 
@@ -54,6 +62,15 @@ class VariantDeployment:
     element_bytes: int
     plans: tuple[VariantDeploymentPlan, ...]
     routes: tuple[VariantDeploymentRoute, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VariantNativeSchedule:
+    assignment: VariantPortfolioAssignment
+    query: CatalogQuery
+    xml: str
+    program: RuntimeProgram
+    launch: CustomLaunch | StockLaunch
 
 
 def _profile_id(profile):
@@ -280,3 +297,84 @@ def resolve_variant_deployment(
             f"variant {variant!r} duration differs from the current estimate"
         )
     return VariantPortfolioAssignment(variant, source.name, cost.duration_ns, plan)
+
+
+def export_variant_native(
+    deployment: VariantDeployment,
+    variant: str,
+    profile: PerformanceProfile,
+    *,
+    count: int | None = None,
+    elements_per_chunk: int | None = None,
+    dtype: DType | str,
+    channels: int = 1,
+    protocol: RuntimeProtocol | str = RuntimeProtocol.SIMPLE,
+    compact: bool = False,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+) -> VariantNativeSchedule:
+    """Export and preflight a native XML program for one verified active call.
+
+    The XML accepts one message size. Fixed-root Broadcast is lowered to a
+    custom call with the same input and output origins. The launch report
+    verifies the selected protocol, datatype, and buffer layout on the CPU.
+    """
+    dtype = DType(dtype)
+    size = dict(
+        count=count,
+        elements_per_chunk=elements_per_chunk,
+        element_bytes=_element_bytes(dtype, None),
+    )
+    assignment = resolve_variant_deployment(
+        deployment, variant, profile, max_work_items=max_work_items, **size
+    )
+    plan = assignment.plan
+    request = plan.request
+    if (
+        not isinstance(request, CustomRequest)
+        and request.collective is Collective.BROADCAST
+    ):
+        plan = broadcast_as_custom_plan(plan)
+    ranks = plan.topology.ranks
+    custom = plan.request if isinstance(plan.request, CustomRequest) else None
+    kind = (
+        "custom"
+        if custom is not None
+        else plan.request.collective.value.replace("-", "_")
+    )
+    native_count = (
+        count
+        if custom is None
+        else _scalar_extent(custom, ranks) * _width(request, **size)
+    )
+    query = CatalogQuery(
+        kind,
+        ranks,
+        native_count,
+        size["element_bytes"],
+        request=custom,
+        topology=plan.topology,
+        protocol=protocol,
+        dtype=dtype,
+    )
+    ceiling = query.message_bytes + 1
+    root = ElementTree.fromstring(
+        export_msccl_xml(
+            plan,
+            channels=channels,
+            protocol=protocol,
+            compact=compact,
+            max_bytes=ceiling,
+        )
+    )
+    if int(root.attrib["maxBytes"]) != ceiling:
+        raise ValueError("exact deployment message exceeds the selected runtime window")
+    root.set("minBytes", str(query.message_bytes))
+    xml = ElementTree.tostring(root, encoding="unicode") + "\n"
+    program = read_msccl_xml(xml)
+    if custom is None:
+        launch = inspect_stock_launch(program, query)
+    else:
+        launch = inspect_custom_launch(
+            program, custom, count=native_count, dtype=dtype, topology=plan.topology
+        )
+    return VariantNativeSchedule(assignment, query, xml, program, launch)
