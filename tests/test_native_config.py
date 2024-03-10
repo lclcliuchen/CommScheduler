@@ -18,7 +18,7 @@ from msccl import (
 )
 from msccl.catalog import CATALOG_FORMAT
 from msccl.io import custom_collective_document
-from msccl.native_config import write_native_config
+from msccl.native_config import verify_native_config, write_native_config
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -188,3 +188,33 @@ class NativeConfigTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             write_native_config(self.path, self.output)
         self.assertEqual(result.path.read_bytes(), original)
+
+    def test_verification_checks_ordered_windows_and_the_asset_snapshot(self):
+        original = _EXAMPLES / "runtime-catalog/catalog.json"
+        published = write_native_config(original, self.output)
+        self.assertEqual(verify_native_config(original, published.path), published)
+        xml = published.path.read_bytes()
+        altered = XML.fromstring(xml)
+        altered[:] = list(reversed(altered))
+        published.path.write_bytes(XML.tostring(altered))
+        with self.assertRaisesRegex(ValueError, "native configuration differs"):
+            verify_native_config(original, published.path)
+        published.path.write_bytes(xml)
+        asset = self.output / published.registrations[0].asset
+        asset.write_bytes(asset.read_bytes().replace(b"<algo", b"<other", 1))
+        with self.assertRaisesRegex(ValueError, "differs from its catalog digest"):
+            verify_native_config(original, published.path)
+
+    def test_verification_rejects_changed_locations_and_paths_outside_the_bundle(self):
+        self.add("checked")
+        published = write_native_config(self.save(), self.output)
+        relocated = self.root / "different"
+        self.output.rename(relocated)
+        with self.assertRaisesRegex(ValueError, "native configuration differs"):
+            verify_native_config(self.path, relocated / published.path.name)
+        relocated.rename(self.output)
+        asset = self.output / published.registrations[0].asset
+        asset.unlink()
+        asset.symlink_to(self.root / "checked.xml")
+        with self.assertRaisesRegex(ValueError, "escapes its directory"):
+            verify_native_config(self.path, published.path)

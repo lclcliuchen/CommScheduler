@@ -17,7 +17,9 @@ from .catalog import (
 from .catalog_capacity import preserving_max_bytes
 from .catalog_compaction import _write_xml_bundle
 from .catalog_memory import entry_scratch
+from .io import _read_local_file
 from .runtime_protocol import RuntimeProtocol
+from .runtime_reader import MAX_XML_BYTES
 
 # microsoft/msccl ed4d30a, src/include/msccl.h and src/graph/xml.h.
 _NATIVE_ALGORITHMS_PER_COMMUNICATOR = 4
@@ -119,6 +121,40 @@ def write_native_config(path: str | Path, directory: str | Path) -> NativeConfig
     catalog priority. Windows retain exactly the catalog's aligned call
     sizes under the enabled stock protocol and matching communicator layout.
     """
+    requested = Path(directory)
+    target = requested.parent.resolve() / requested.name
+    registrations, assets, xml = _native_config_contents(path, target)
+    config = _write_xml_bundle(target, assets, "msccl-config.xml", xml)
+    return NativeConfig(config, registrations)
+
+
+def verify_native_config(path: str | Path, config: str | Path) -> NativeConfig:
+    """Confirm that a deployed descriptor and all local assets match a catalog."""
+    queried = Path(config)
+    directory = queried.parent.resolve()
+    descriptor = _deployment_file(directory, queried.name)
+    registrations, assets, xml = _native_config_contents(path, directory)
+    if _read_local_file(descriptor, MAX_XML_BYTES, "native configuration") != xml:
+        raise ValueError(
+            "native configuration differs from the catalog and deployment directory"
+        )
+    for asset, original in assets.items():
+        document = _deployment_file(directory, asset)
+        if _read_local_file(document, MAX_XML_BYTES, "native XML asset") != original:
+            raise ValueError(
+                f"native XML asset {asset!r} differs from its catalog digest"
+            )
+    return NativeConfig(descriptor, registrations)
+
+
+def _deployment_file(directory, name):
+    path = directory / name
+    if path.resolve().parent != directory:
+        raise ValueError(f"native deployment file {name!r} escapes its directory")
+    return path
+
+
+def _native_config_contents(path, target):
     documents = {}
     catalog = _load_catalog(path, documents=documents)
     if not catalog.entries:
@@ -130,8 +166,6 @@ def write_native_config(path: str | Path, directory: str | Path) -> NativeConfig
                 f"native configuration supports at most {_NATIVE_ALGORITHMS_PER_COMMUNICATOR} entries for {ranks} ranks"
             )
 
-    requested = Path(directory)
-    target = requested.parent.resolve() / requested.name
     root = XML.Element("msccl_algos")
     registrations = tuple(_registration(entry) for entry in catalog.entries)
     assets = {}
@@ -148,6 +182,4 @@ def write_native_config(path: str | Path, directory: str | Path) -> NativeConfig
         )
         assets[entry.asset] = documents[entry.id]
     XML.indent(root, space="  ")
-    xml = XML.tostring(root, encoding="utf-8") + b"\n"
-    config = _write_xml_bundle(target, assets, "msccl-config.xml", xml)
-    return NativeConfig(config, registrations)
+    return registrations, assets, XML.tostring(root, encoding="utf-8") + b"\n"
