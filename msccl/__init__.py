@@ -130,7 +130,12 @@ from .model import (
     Topology,
     Transfer,
 )
-from .native_config import NativeConfig, NativeRegistration, write_native_config
+from .native_config import (
+    NativeConfig,
+    NativeRegistration,
+    verify_native_config,
+    write_native_config,
+)
 from .padding import (
     PaddedLayout,
     PaddedPlan,
@@ -467,6 +472,7 @@ __all__ = (
     "validate_variant_bounds",
     "validate_workload",
     "verify_cost_portfolio",
+    "verify_native_config",
     "verify_runtime_replay",
     "workload_schedule_document",
     "write_native_config",

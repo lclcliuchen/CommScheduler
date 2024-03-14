@@ -106,6 +106,7 @@ from . import (
     validate_runtime_program,
     validate_workload,
     verify_cost_portfolio,
+    verify_native_config,
     verify_runtime_replay,
     workload_schedule_document,
     write_native_config,
@@ -1569,7 +1570,14 @@ def _relocate_catalog(args):
 
 
 def _export_native_config(args):
-    result = write_native_config(args.catalog, args.directory)
+    _native_config_report(write_native_config(args.catalog, args.directory))
+
+
+def _verify_native_config(args):
+    _native_config_report(verify_native_config(args.catalog, args.config))
+
+
+def _native_config_report(result):
     _write_json(
         "-",
         {
@@ -2971,6 +2979,16 @@ def _parser():
         "directory", type=Path, help="new directory accessible from the communicator"
     )
     native_config.set_defaults(handler=_export_native_config)
+
+    verify_config = subcommands.add_parser(
+        "verify-native-config",
+        help="check the published native descriptor and assets against a catalog",
+    )
+    verify_config.add_argument(
+        "catalog", type=Path, help="original verified stock catalog JSON"
+    )
+    verify_config.add_argument("config", type=Path, help="published MSCCL_CONFIG XML")
+    verify_config.set_defaults(handler=_verify_native_config)
 
     selection = subcommands.add_parser(
         "select-runtime", help="explain which verified catalog program matches a call"

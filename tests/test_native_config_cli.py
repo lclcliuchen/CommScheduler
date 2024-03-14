@@ -49,6 +49,13 @@ class NativeConfigCLITests(unittest.TestCase):
                         for slot in entry.program.stats.scratch_chunks
                     ],
                 )
+            verified = command("verify-native-config", _CATALOG, path)
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            self.assertEqual(json.loads(verified.stdout), report)
+            asset.write_bytes(b"unsealed asset")
+            failed = command("verify-native-config", _CATALOG, path)
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn("differs from its catalog digest", failed.stderr)
 
     def test_refuses_to_replace_an_existing_directory(self):
         with TemporaryDirectory() as folder:

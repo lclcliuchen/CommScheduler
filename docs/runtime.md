@@ -244,6 +244,7 @@ the communicator. [Native loader](https://github.com/microsoft/msccl/blob/ed4d30
 msccl compact-catalog examples/runtime-catalog/catalog.json compact-stock \
   --max-scratch-bytes 64 --rank-limit 1 31
 msccl export-native-config compact-stock/catalog.json native-deployment
+msccl verify-native-config compact-stock/catalog.json native-deployment/msccl-config.xml
 unset MSCCL_XML_FILES
 export MSCCL_CONFIG="$PWD/native-deployment/msccl-config.xml"
 ```
@@ -259,6 +260,8 @@ alignment after the runtime converts the count to bytes. [Registration limit](ht
 
 Call `write_native_config(manifest, directory)` from Python to publish the
 configuration and inspect its registration order and scratch reservations.
+`verify_native_config(manifest, config)` checks the published descriptor's
+ordered registrations and every asset against the original catalog.
 Run `python examples/publish_stock_runtime_config.py` to tighten two
 AllReduce windows to 64 and 31 bytes of scratch per rank and replay calls
 on both sides of their overlap. Use `--directory` to keep the artifacts.
