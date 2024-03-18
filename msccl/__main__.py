@@ -25,6 +25,7 @@ from . import (
     WorkloadReservation,
     bind_nvidia_gpu_inventory,
     broadcast_as_custom_plan,
+    build_variant_deployment,
     certify_bounds,
     certify_variant_bounds,
     compile_distributed_alltoall,
@@ -91,6 +92,7 @@ from . import (
     select_plan_by_cost,
     select_portfolio_plan,
     select_variant_plan,
+    select_variant_portfolio,
     stock_request,
     synthesize_cost_portfolio,
     synthesize_pipeline,
@@ -105,6 +107,7 @@ from . import (
     validate_pipeline,
     validate_runtime_program,
     validate_workload,
+    variant_deployment_document,
     verify_cost_portfolio,
     verify_native_config,
     verify_runtime_replay,
@@ -979,6 +982,49 @@ def _propose_variant_plans(args):
                 }
                 for route, priced in zip(routes, selected.candidates, strict=True)
             ],
+        }
+    _write_json(args.output, document)
+
+
+def _select_variant_portfolio(args):
+    names = [name for name, _ in args.candidate]
+    if len(set(names)) != len(names):
+        raise ValueError("candidate names must be unique")
+    profiles = _read_variants(
+        args.variant, read_performance_profile, *(path for _, path in args.candidate)
+    )
+    plans = {name: read_plan(_read(path)) for name, path in args.candidate}
+    size = _cost_size(args)
+    selected = select_variant_portfolio(
+        plans, profiles, max_plans=args.max_plans, **size
+    )
+    if args.format == "deployment":
+        if selected.status != "optimal":
+            raise ValueError(
+                f"variant portfolio is {selected.status}; use report format for details"
+            )
+        deployment = build_variant_deployment(selected, profiles, **size)
+        document = variant_deployment_document(deployment)
+    else:
+        document = {
+            "format": "msccl.variant-portfolio-selection/v1",
+            "status": selected.status,
+            "max_plans": selected.max_plans,
+            "selected": selected.selected,
+            "worst_duration_ns": selected.worst_duration_ns,
+            "assignments": {
+                assignment.variant: {
+                    "candidate": assignment.candidate,
+                    "duration_ns": assignment.duration_ns,
+                }
+                for assignment in selected.assignments
+            },
+            "candidates": {
+                candidate.name: [asdict(quote) for quote in candidate.quotes]
+                for candidate in selected.candidates
+            },
+            "uncovered_variants": selected.uncovered_variants,
+            "detail": selected.detail,
         }
     _write_json(args.output, document)
 
@@ -2631,6 +2677,25 @@ def _parser():
     )
     _cost_arguments(variant_routes, variant_profiles=True)
     variant_routes.set_defaults(handler=_propose_variant_plans)
+
+    variant_portfolio = subcommands.add_parser(
+        "select-variant-portfolio",
+        help="select a bounded set of plans for known active fabrics",
+    )
+    variant_portfolio.add_argument(
+        "--candidate",
+        action="append",
+        nargs=2,
+        required=True,
+        metavar=("NAME", "SCHEDULE"),
+        help="candidate schedule (repeat for each plan)",
+    )
+    variant_portfolio.add_argument("--max-plans", type=int, required=True)
+    variant_portfolio.add_argument(
+        "--format", choices=("report", "deployment"), default="report"
+    )
+    _cost_arguments(variant_portfolio, variant_profiles=True)
+    variant_portfolio.set_defaults(handler=_select_variant_portfolio)
 
     solve_cost = subcommands.add_parser(
         "solve-cost", help="synthesize a minimum-duration plan for a message size"
