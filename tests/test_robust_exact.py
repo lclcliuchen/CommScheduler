@@ -24,6 +24,7 @@ from msccl.planner import compile_plan
 from msccl.replay import replay_plan
 from msccl.robust_exact import (
     synthesize_variant_layouts_by_cost,
+    synthesize_variant_message_costs,
     synthesize_variant_plan_by_cost,
 )
 
@@ -145,6 +146,77 @@ class VariantCostSynthesisLimitsTest(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
 class VariantCostSynthesisTest(unittest.TestCase):
+    def test_shared_graph_finds_a_different_optimal_route_for_larger_messages(self):
+        topology = Topology(4, (Link(0, 1), Link(0, 2), Link(1, 3), Link(2, 3)))
+
+        def profile(start):
+            return PerformanceProfile(
+                topology,
+                (
+                    LinkPerformance(0, 1, 0, 1_000_000_000),
+                    LinkPerformance(0, 2, 0, 1_000_000_000),
+                    LinkPerformance(1, 3, 0, 250_000_000),
+                    LinkPerformance(2, 3, start, 1_000_000_000),
+                ),
+            )
+
+        request = Request("broadcast", 1, 0)
+        profiles = {"low-startup": profile(20), "high-startup": profile(25)}
+        options = dict(max_rounds=2, timeout_ms=4000, element_bytes=1)
+        constructed = []
+        create = exact._Encoding.__init__
+
+        def track(encoding, *args, **kwargs):
+            constructed.append(encoding)
+            create(encoding, *args, **kwargs)
+
+        with patch.object(exact._Encoding, "__init__", new=track):
+            points = synthesize_variant_message_costs(
+                request, profiles, message_bytes=(16, 3, 1), **options
+            )
+        self.assertEqual(len(constructed), 1)
+        for point, expected in zip(
+            points, ((1, 5, 1), (3, 15, 1), (16, 57, 2)), strict=True
+        ):
+            size, cost, relay = expected
+            self.assertEqual(point.message_bytes, size)
+            result = point.synthesis
+            self.assertEqual(
+                (result.status, result.lower_bound_ns, result.upper_bound_ns),
+                ("optimal", cost, cost),
+            )
+            self.assertIn(
+                (relay, 3),
+                [
+                    (op.source.rank, op.target.rank)
+                    for row in result.plan.rounds
+                    for op in row
+                ],
+            )
+            separated = synthesize_variant_layouts_by_cost(
+                request, profiles, count=size, **options
+            )
+            self.assertEqual(result.upper_bound_ns, separated.upper_bound_ns)
+            self.assertEqual(
+                replay_plan(result.plan, ((31,), (), (), ())).values, ((31,),) * 4
+            )
+
+    def test_message_sizes_keep_unaligned_layouts_for_collective_extent(self):
+        topology = Topology(2, (Link(0, 1), Link(1, 0)))
+        points = synthesize_variant_message_costs(
+            Request("allgather", 1),
+            {"pair": _profile(topology, (0, 0))},
+            message_bytes=(2, 6),
+            element_bytes=1,
+            max_rounds=3,
+            timeout_ms=1000,
+            chunk_counts=(2, 3),
+        )
+        self.assertEqual(points[0].synthesis.status, "unaligned")
+        self.assertEqual(points[1].synthesis.status, "optimal")
+        self.assertEqual(points[1].synthesis.plan.request.chunks, 3)
+        self.assertEqual(points[1].synthesis.upper_bound_ns, 3)
+
     def test_cancellation_prices_a_model_returned_by_an_earlier_query(self):
         topology = Topology(2, (Link(0, 1),))
         calls = []

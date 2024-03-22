@@ -4,11 +4,12 @@
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import chain
 
 from . import exact
-from .model import CustomRequest, Plan, Request, _integer
+from .cost_portfolio import _sizes
+from .model import CustomRequest, Plan, Request, Topology, _integer
 from .performance import (
     DEFAULT_COST_WORK_ITEMS,
     PerformanceProfile,
@@ -50,6 +51,34 @@ class VariantLayoutSynthesis:
     @property
     def upper_bound_ns(self) -> int | None:
         return self.cost.worst_duration_ns if self.cost is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class VariantMessageCost:
+    message_bytes: int
+    synthesis: VariantLayoutSynthesis
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedLayout:
+    origins: tuple
+    horizon: int = 0
+    timing_terms: int = 0
+    encoding: exact._Encoding | None = None
+    flags: tuple = ()
+    terminal: VariantCostSynthesis | None = None
+
+
+@dataclass(slots=True)
+class _VariantCostSession:
+    common: Topology
+    analyses: tuple
+    work: _Budget
+    deadline: int
+    max_rounds: int
+    checkpoint: Callable[[], None]
+    counts: dict = field(default_factory=dict)
+    prepared: dict = field(default_factory=dict)
 
 
 def _elapsed_objectives(encoding, analyses, width, chunk_bytes, checkpoint):
@@ -154,10 +183,10 @@ def _search_checkpoint(deadline, cancel):
 
 
 def _solve_horizon(
-    encoding, problem, analyses, size, width, horizon, max_rounds, incumbent, checkpoint
+    prepared, problem, analyses, size, width, max_rounds, incumbent, checkpoint
 ):
     checkpoint()
-    flags = tuple(encoding._goals_at(horizon))
+    encoding, flags, horizon = prepared.encoding, prepared.flags, prepared.horizon
     elapsed = _elapsed_objectives(
         encoding, analyses, width, width * size["element_bytes"], checkpoint
     )
@@ -219,10 +248,66 @@ def _solve_horizon(
     )
 
 
-def _solve_layout(
-    request, common, analyses, work, deadline, max_rounds, size, initial, checkpoint
-):
+def _compile_layout(request, session):
+    common, deadline = session.common, session.deadline
+    max_rounds, analyses = session.max_rounds, session.analyses
+    origins = exact._output_origins(common, request)
+    goals = exact._remote_goals(origins)
+    if not goals:
+        return _PreparedLayout(origins)
+    if any(len(payload) > 1 for payload in goals):
+        for name, analysis in analyses:
+            if analysis.profile.reduction is None:
+                raise ValueError(
+                    f"variant {name!r} requires a reduction performance profile"
+                )
+    session.checkpoint()
+    try:
+        path, _, cut = exact._bounds_for_search(common, goals, origins, deadline)
+    except exact._UnreachableOutput as error:
+        return _PreparedLayout(
+            origins,
+            terminal=VariantCostSynthesis(
+                "unreachable", max_rounds, None, detail=str(error)
+            ),
+        )
+    required = max(path, cut.rounds if cut is not None else 0)
+    if required > max_rounds:
+        return _PreparedLayout(
+            origins,
+            terminal=VariantCostSynthesis(
+                "infeasible",
+                max_rounds,
+                None,
+                detail=f"common constraints require at least {required} rounds",
+            ),
+        )
+    payloads, terms = exact._payloads_and_terms(common, goals, deadline=deadline)
+    horizon = min(max_rounds, exact._publication_limit(common, payloads))
+    timing_terms = horizon * sum(
+        len(analysis.links)
+        + common.ranks
+        + 1
+        + sum(len(group.links) for group in analysis.profile.topology.capacity_groups)
+        for _, analysis in analyses
+    )
+    graph_terms = horizon * terms
+    if graph_terms + timing_terms > exact._MAX_MODEL_TERMS:
+        raise exact._ExactUnproved(
+            "model-limit", "variant cost model exceeds its term budget"
+        )
+    session.work.use(graph_terms)
+    session.checkpoint()
+    encoding = exact._Encoding(common, goals, payloads, deadline)
+    return _PreparedLayout(
+        origins, horizon, timing_terms, encoding, tuple(encoding._goals_at(horizon))
+    )
+
+
+def _solve_layout(request, session, size, initial=None):
     width = _width(request, **size)
+    common, analyses, max_rounds = session.common, session.analyses, session.max_rounds
+    key = request.chunks if isinstance(request, Request) else None
     incumbent = (None, None)
     try:
         if initial is not None:
@@ -234,63 +319,37 @@ def _solve_layout(
                 raise ValueError("initial plan exceeds the round horizon")
             plan = replace(initial, topology=common)
             incumbent = plan, _price_across(plan, analyses, **size)
-        checkpoint()
-        inputs, outputs = _layout_counts(request, common.ranks, work)
+        session.checkpoint()
+        if key not in session.counts:
+            session.counts[key] = _layout_counts(request, common.ranks, session.work)
+        inputs, outputs = session.counts[key]
+        session.work.use(common.ranks)
         _data_bytes(inputs, outputs, width * size["element_bytes"])
-        layout = exact._output_origins(common, request)
-        goals = exact._remote_goals(layout)
-        if not goals:
-            plan = exact._local_plan(common, request, layout)
+        if key not in session.prepared:
+            session.prepared[key] = _compile_layout(request, session)
+        prepared = session.prepared[key]
+        if prepared.terminal is not None:
+            return prepared.terminal
+        if prepared.encoding is None:
+            plan = exact._local_plan(common, request, prepared.origins)
             cost = _price_across(plan, analyses, **size)
             return VariantCostSynthesis("optimal", max_rounds, 0, plan, cost)
-        if any(len(payload) > 1 for payload in goals):
-            for name, analysis in analyses:
-                if analysis.profile.reduction is None:
-                    raise ValueError(
-                        f"variant {name!r} requires a reduction performance profile"
-                    )
-        checkpoint()
-        path, _, cut = exact._bounds_for_search(common, goals, layout, deadline)
-        required = max(path, cut.rounds if cut is not None else 0)
-        if required > max_rounds:
-            return VariantCostSynthesis(
-                "infeasible",
+        session.work.use(prepared.timing_terms)
+        solver = prepared.encoding.solver
+        solver.push()
+        try:
+            return _solve_horizon(
+                prepared,
+                (common, request, prepared.origins),
+                analyses,
+                size,
+                width,
                 max_rounds,
-                None,
-                detail=f"common constraints require at least {required} rounds",
+                incumbent,
+                session.checkpoint,
             )
-        payloads, terms = exact._payloads_and_terms(common, goals, deadline=deadline)
-        horizon = min(max_rounds, exact._publication_limit(common, payloads))
-        timing_terms = sum(
-            len(analysis.links)
-            + common.ranks
-            + 1
-            + sum(
-                len(group.links) for group in analysis.profile.topology.capacity_groups
-            )
-            for _, analysis in analyses
-        )
-        model_terms = horizon * (terms + timing_terms)
-        if model_terms > exact._MAX_MODEL_TERMS:
-            raise exact._ExactUnproved(
-                "model-limit", "variant cost model exceeds its term budget"
-            )
-        work.use(model_terms)
-        checkpoint()
-        encoding = exact._Encoding(common, goals, payloads, deadline)
-        return _solve_horizon(
-            encoding,
-            (common, request, layout),
-            analyses,
-            size,
-            width,
-            horizon,
-            max_rounds,
-            incumbent,
-            checkpoint,
-        )
-    except exact._UnreachableOutput as error:
-        return VariantCostSynthesis("unreachable", max_rounds, None, detail=str(error))
+        finally:
+            solver.pop()
     except exact._ExactUnproved as error:
         return _stopped(error.reason, max_rounds, 0, str(error), incumbent)
     except _CostWorkLimit as error:
@@ -338,17 +397,10 @@ def synthesize_variant_plan_by_cost(
         common, analyses = _common_profiles(request, profiles, max_work_items)
     except _CostWorkLimit as error:
         return _stopped("work-limit", max_rounds, 0, str(error), (None, None))
-    return _solve_layout(
-        request,
-        common,
-        analyses,
-        _Budget(max_work_items),
-        deadline,
-        max_rounds,
-        size,
-        initial_plan,
-        checkpoint,
+    session = _VariantCostSession(
+        common, analyses, _Budget(max_work_items), deadline, max_rounds, checkpoint
     )
+    return _solve_layout(request, session, size, initial_plan)
 
 
 def synthesize_variant_layouts_by_cost(
@@ -389,22 +441,19 @@ def synthesize_variant_layouts_by_cost(
             "incomplete", max_rounds, 0, None, None, (), str(error)
         )
 
+    session = _VariantCostSession(
+        common, analyses, work, deadline, max_rounds, checkpoint
+    )
+    return _solve_layouts(request, session, options, size)
+
+
+def _solve_layouts(request, session, options, size):
     proofs = []
     plan = cost = None
     for chunks in options:
         layout = request if chunks is None else replace(request, chunks=chunks)
         try:
-            result = _solve_layout(
-                layout,
-                common,
-                analyses,
-                work,
-                deadline,
-                max_rounds,
-                size,
-                None,
-                checkpoint,
-            )
+            result = _solve_layout(layout, session, size)
         except _UnalignedCount as error:
             proofs.append(CostProof(chunks, "unaligned", detail=str(error)))
             continue
@@ -434,4 +483,44 @@ def synthesize_variant_layouts_by_cost(
         status = "unaligned"
     else:
         status = "infeasible"
-    return VariantLayoutSynthesis(status, max_rounds, lower, plan, cost, tuple(proofs))
+    return VariantLayoutSynthesis(
+        status, session.max_rounds, lower, plan, cost, tuple(proofs)
+    )
+
+
+def synthesize_variant_message_costs(
+    request: Request | CustomRequest,
+    profiles: Mapping[str, PerformanceProfile],
+    *,
+    message_bytes: Iterable[int],
+    element_bytes: int,
+    max_rounds: int,
+    timeout_ms: int,
+    chunk_counts: Iterable[int] | None = None,
+    max_work_items: int = DEFAULT_COST_WORK_ITEMS,
+    cancel: Callable[[], bool] | None = None,
+) -> tuple[VariantMessageCost, ...]:
+    """Prove worst-fabric cost across a finite set of exact message sizes.
+
+    Sizes measure the largest per-rank input or output buffer. Capacity and
+    origin constraints for each chunk layout are reused across sizes, with
+    size-dependent timing constraints scoped to each search. Every size shares
+    the deadline and each profile's verification budget.
+    """
+    if not isinstance(request, (Request, CustomRequest)):
+        raise ValueError("variant size synthesis requires a collective request")
+    _integer(max_rounds, "max_rounds", 0)
+    deadline = exact._exact_deadline(timeout_ms)
+    checkpoint = _search_checkpoint(deadline, cancel)
+    work = _Budget(max_work_items)
+    options = _chunk_options(request, chunk_counts, work)
+    common, analyses = _common_profiles(request, profiles, max_work_items)
+    sizes = _sizes(message_bytes, element_bytes, request, common.ranks)
+    work.use(len(sizes) * len(options))
+    session = _VariantCostSession(
+        common, analyses, work, deadline, max_rounds, checkpoint
+    )
+    return tuple(
+        VariantMessageCost(message, _solve_layouts(request, session, options, size))
+        for message, size in sizes.items()
+    )
