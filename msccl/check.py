@@ -3,7 +3,7 @@
 """An independent round interpreter and collective provenance oracle."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from math import isfinite
 
 from .model import Collective, CustomRequest, Plan, Slot, Transfer
@@ -20,7 +20,24 @@ class PlanStats:
     capacity_group_peaks: tuple[tuple[str, int], ...] = ()
 
 
-def _execute(plan, state, combine):
+@dataclass(slots=True)
+class _Usage:
+    capacity: int
+    transfers: int = 0
+    peak: int = 0
+    first_peak_round: int | None = None
+    saturated_rounds: int = 0
+
+    def record(self, index, load):
+        self.transfers += load
+        if load > self.peak:
+            self.peak = load
+            self.first_peak_round = index
+        if load == self.capacity:
+            self.saturated_rounds += 1
+
+
+def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
     capacity = {
         (link.source, link.target): link.capacity for link in plan.topology.links
@@ -83,6 +100,8 @@ def _execute(plan, state, combine):
         peak_link_load = max(peak_link_load, max(usage.values(), default=0))
         for name, load in group_usage.items():
             group_peaks[name] = max(group_peaks[name], load)
+        if record_round is not None:
+            record_round(index, usage, group_usage)
 
     try:
         outputs = tuple(
@@ -133,13 +152,15 @@ def _combine_origins(origins):
     return combined
 
 
-def _verified_origins(plan):
+def _verified_origins(plan, *, record_round=None):
     initial = {}
     for rank in range(plan.topology.ranks):
         for index in range(plan.request.input_count(plan.topology.ranks, rank)):
             slot = Slot(rank, index)
             initial[slot] = Counter((slot,))
-    outputs, stats = _execute(plan, initial, _combine_origins)
+    outputs, stats = _execute(
+        plan, initial, _combine_origins, record_round=record_round
+    )
     for rank, row in enumerate(outputs):
         for output, origins in enumerate(row):
             if origins != _expected(plan, rank, output):
@@ -153,6 +174,32 @@ def validate(plan: Plan) -> PlanStats:
     """Check memory hazards, directed links, link slots, and collective outputs."""
     _, stats = _verified_origins(plan)
     return stats
+
+
+def validate_with_capacity(plan: Plan) -> tuple[PlanStats, dict]:
+    """Validate once and summarize directed link and shared group loads."""
+    links = {
+        (link.source, link.target): _Usage(link.capacity)
+        for link in plan.topology.links
+    }
+    groups = {
+        group.name: _Usage(group.capacity) for group in plan.topology.capacity_groups
+    }
+
+    def record(index, usage, group_usage):
+        for edge, load in usage.items():
+            links[edge].record(index, load)
+        for name, load in group_usage.items():
+            groups[name].record(index, load)
+
+    _, stats = _verified_origins(plan, record_round=record)
+    return stats, {
+        "links": [
+            {"source": source, "target": target, **asdict(detail)}
+            for (source, target), detail in sorted(links.items())
+        ],
+        "groups": {name: asdict(groups[name]) for name in sorted(groups)},
+    }
 
 
 def _finite_number(value):

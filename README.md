@@ -9,6 +9,7 @@ python -m pip install .
 msccl topology ring --ranks 3 --capacity 1 -o topology.json
 msccl plan allreduce --topology topology.json --chunks 2 -o schedule.json
 msccl check schedule.json
+msccl check schedule.json --capacity-report
 printf '%s\n' '[[1, 10], [2, 20], [3, 30]]' > inputs.json
 msccl replay schedule.json --inputs inputs.json
 msccl export schedule.json --format csv -o trace.csv
@@ -16,6 +17,8 @@ msccl export schedule.json --format dot -o links.dot
 ```
 
 The CPU reference report gives `[[6, 60], [6, 60], [6, 60]]` in `values` and lists each output's original input offsets in `origins`. `check` reports round counts, transfers, local reductions, peak link load, and storage slots per rank. Output defaults to standard output. Use `python -m msccl` to run directly from a source checkout.
+
+The optional [capacity report](docs/collectives.md#inspect-link-capacity) shows which links and shared resources fill their slots and when they first reach peak load.
 
 Export a supported plan and compare every scalar and original input offset with the CPU reference.
 

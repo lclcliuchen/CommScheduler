@@ -2,6 +2,24 @@
 
 Use a built-in layout, declare custom contributors, or specify each named transfer and sum. Run these commands from the repository root.
 
+## Inspect link capacity
+
+```sh
+msccl plan allgather --chunks 2 --topology examples/ring-shared-topology.json -o gathered.json
+msccl check gathered.json --capacity-report
+```
+
+The extra `capacity` object lists directed links in source and target order
+and groups by name. Each entry counts transfers, the peak load in a single
+round, the first zero-based round at that peak and the number of rounds that
+used every slot. Unused resources have zero counts and a null first peak.
+One transfer can use several shared groups, so sum link totals to recover the
+plan's transfer count. Measure hardware timing separately.
+
+Python callers can use `stats, capacity = msccl.validate_with_capacity(plan)`.
+The interpreter accumulates counts during validation without storing a
+link-by-round matrix.
+
 ## Collectives and chunk order
 
 | Collective | Inputs per rank | Outputs per rank |

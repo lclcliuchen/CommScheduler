@@ -35,7 +35,7 @@ from .catalog import (
     load_runtime_catalog,
 )
 from .catalog_migration import RuntimeCatalogMigration, migrate_fabric_catalog
-from .check import PlanStats, validate
+from .check import PlanStats, validate, validate_with_capacity
 from .collectives import StockCollective, broadcast_as_custom_plan, stock_request
 from .composition import compose_plans
 from .cost_portfolio import (
@@ -505,6 +505,7 @@ __all__ = (
     "validate_runtime_program",
     "validate_variant_assignments",
     "validate_variant_bounds",
+    "validate_with_capacity",
     "validate_workload",
     "variant_deployment_document",
     "verify_cost_portfolio",

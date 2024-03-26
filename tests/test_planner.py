@@ -15,6 +15,7 @@ from msccl import (
     compile_plan,
     replay_plan,
     validate,
+    validate_with_capacity,
 )
 from msccl.io import (
     custom_collective_document,
@@ -190,6 +191,9 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(
             validate(plan).capacity_group_peaks, (("bridge", 1), ("egress", 2))
         )
+        _, detail = validate_with_capacity(plan)
+        self.assertEqual(detail["groups"]["bridge"]["saturated_rounds"], 2)
+        self.assertEqual(detail["groups"]["egress"]["saturated_rounds"], 1)
         self.assertEqual(plan, read_plan(json.loads(json.dumps(plan_document(plan)))))
         reversed_groups = tuple(
             replace(group, links=tuple(reversed(group.links)))
@@ -217,6 +221,14 @@ class PlannerTests(unittest.TestCase):
             validate(plan).capacity_group_peaks, (("fabric", 1), ("return", 0))
         )
         self.assertEqual(replay_plan(plan, [[1, 2], [], []]).values, ((1, 2),) * 3)
+
+        stats, usage = validate_with_capacity(plan)
+        self.assertEqual(stats, validate(plan))
+        self.assertEqual(usage["groups"]["fabric"]["saturated_rounds"], 4)
+        self.assertEqual(usage["groups"]["fabric"]["first_peak_round"], 0)
+        self.assertEqual(usage["groups"]["return"]["transfers"], 0)
+        self.assertIsNone(usage["groups"]["return"]["first_peak_round"])
+        self.assertEqual([link["transfers"] for link in usage["links"]], [2, 2, 0])
 
     def test_json_roundtrip_is_independent_of_link_input_order(self):
         topology = Topology.preset("complete", 4, capacity=2)

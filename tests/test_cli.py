@@ -59,6 +59,19 @@ class CLITests(unittest.TestCase):
         schedule = self.assert_success(
             command("plan", "gather", "--root", 1, "--topology", "-", stdin=topology)
         )
+        detail = json.loads(
+            self.assert_success(
+                command("check", "-", "--capacity-report", stdin=schedule)
+            )
+        )
+        usage = detail.pop("capacity")
+        self.assertEqual(
+            detail,
+            json.loads(self.assert_success(command("check", "-", stdin=schedule))),
+        )
+        self.assertEqual(usage["groups"], {})
+        self.assertEqual(usage["links"][0]["saturated_rounds"], 1)
+        self.assertEqual(usage["links"][1]["transfers"], 0)
         artifact = self.assert_success(command("export-padded", "-", stdin=schedule))
         with TemporaryDirectory() as temporary:
             padded = Path(temporary) / "padded.json"

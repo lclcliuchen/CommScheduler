@@ -106,6 +106,7 @@ from . import (
     validate_hierarchical_reduction,
     validate_pipeline,
     validate_runtime_program,
+    validate_with_capacity,
     validate_workload,
     variant_deployment_document,
     verify_cost_portfolio,
@@ -1220,7 +1221,11 @@ def _export_portfolio_catalog(args):
 
 def _check(args):
     plan = read_plan(_read(args.schedule))
-    report = asdict(validate(plan))
+    if args.capacity_report:
+        stats, detail = validate_with_capacity(plan)
+        report = {**asdict(stats), "capacity": detail}
+    else:
+        report = asdict(validate(plan))
     group_peaks = report.pop("capacity_group_peaks")
     if group_peaks:
         report["capacity_group_peaks"] = dict(group_peaks)
@@ -2802,6 +2807,11 @@ def _parser():
         "check", help="validate a schedule and report its resource usage"
     )
     check.add_argument("schedule")
+    check.add_argument(
+        "--capacity-report",
+        action="store_true",
+        help="include per-link and shared-group totals, peaks and saturated rounds",
+    )
     check.set_defaults(handler=_check)
     _output_argument(check)
 
