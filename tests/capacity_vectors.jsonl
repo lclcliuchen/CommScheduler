@@ -1,0 +1,1 @@
+{"id":"single-rank-allreduce-without-transfers","ranks":1,"collective":"allreduce","chunks":2,"links":[],"groups":[]}
