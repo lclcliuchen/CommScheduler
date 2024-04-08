@@ -1,2 +1,3 @@
 {"id":"single-rank-allreduce-without-transfers","ranks":1,"collective":"allreduce","chunks":2,"links":[],"groups":[]}
 {"id":"broadcast-on-unidirectional-cycle-with-unit-slots","ranks":4,"collective":"broadcast","chunks":1,"links":[[0,1,1,1],[1,2,1,1],[2,3,1,1],[3,0,1,1]],"groups":[],"root":0}
+{"id":"allreduce-on-unidirectional-cycle-with-unit-slots","ranks":4,"collective":"allreduce","chunks":1,"links":[[0,1,1,1],[1,2,1,1],[2,3,1,1],[3,0,1,1]],"groups":[]}
