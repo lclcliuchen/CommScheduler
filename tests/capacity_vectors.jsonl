@@ -27,3 +27,4 @@
 {"id":"broadcast-on-unidirectional-cycle-with-single-fabric-slot","ranks":4,"collective":"broadcast","chunks":1,"links":[[0,1,2,1],[1,2,2,1],[2,3,2,1],[3,0,2,1]],"groups":[["fabric",1,[[0,1],[1,2],[2,3],[3,0]]]],"root":1}
 {"id":"allreduce-on-unidirectional-cycle-with-single-fabric-slot","ranks":4,"collective":"allreduce","chunks":1,"links":[[0,1,2,1],[1,2,2,1],[2,3,2,1],[3,0,2,1]],"groups":[["fabric",1,[[0,1],[1,2],[2,3],[3,0]]]]}
 {"id":"allgather-on-unidirectional-cycle-with-single-fabric-slot","ranks":4,"collective":"allgather","chunks":1,"links":[[0,1,2,1],[1,2,2,1],[2,3,2,1],[3,0,2,1]],"groups":[["fabric",1,[[0,1],[1,2],[2,3],[3,0]]]]}
+{"id":"reduce-scatter-on-unidirectional-cycle-with-single-fabric-slot","ranks":4,"collective":"reduce-scatter","chunks":1,"links":[[0,1,2,1],[1,2,2,1],[2,3,2,1],[3,0,2,1]],"groups":[["fabric",1,[[0,1],[1,2],[2,3],[3,0]]]]}
