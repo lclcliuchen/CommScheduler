@@ -46,3 +46,4 @@
 {"id":"alltoall-on-uneven-chain-with-shared-uplink","ranks":5,"collective":"alltoall","chunks":3,"links":[[0,1,2,1],[1,0,2,1],[1,2,2,1],[2,1,2,1],[2,3,2,1],[3,2,2,1],[3,4,2,1],[4,3,2,1]],"groups":[["uplink",1,[[0,1],[1,0],[1,2]]]]}
 {"id":"broadcast-on-uneven-chain-with-asymmetric-return","ranks":5,"collective":"broadcast","chunks":2,"links":[[0,1,3,1],[1,0,1,1],[1,2,3,1],[2,1,1,1],[2,3,3,1],[3,2,1,1],[3,4,3,1],[4,3,1,1]],"groups":[],"root":3}
 {"id":"allreduce-on-uneven-chain-with-asymmetric-return","ranks":5,"collective":"allreduce","chunks":2,"links":[[0,1,3,1],[1,0,1,1],[1,2,3,1],[2,1,1,1],[2,3,3,1],[3,2,1,1],[3,4,3,1],[4,3,1,1]],"groups":[]}
+{"id":"allgather-on-uneven-chain-with-asymmetric-return","ranks":5,"collective":"allgather","chunks":2,"links":[[0,1,3,1],[1,0,1,1],[1,2,3,1],[2,1,1,1],[2,3,3,1],[3,2,1,1],[3,4,3,1],[4,3,1,1]],"groups":[]}
