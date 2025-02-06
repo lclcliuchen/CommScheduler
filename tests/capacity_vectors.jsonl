@@ -75,3 +75,4 @@
 {"id":"reduce-scatter-on-hub-spoke-with-shared-uplink","ranks":5,"collective":"reduce-scatter","chunks":3,"links":[[0,1,2,1],[0,2,2,1],[0,3,2,1],[0,4,2,1],[1,0,2,1],[2,0,2,1],[3,0,2,1],[4,0,2,1]],"groups":[["uplink",1,[[0,1],[0,2],[0,3],[0,4],[1,0]]]]}
 {"id":"alltoall-on-hub-spoke-with-shared-uplink","ranks":5,"collective":"alltoall","chunks":3,"links":[[0,1,2,1],[0,2,2,1],[0,3,2,1],[0,4,2,1],[1,0,2,1],[2,0,2,1],[3,0,2,1],[4,0,2,1]],"groups":[["uplink",1,[[0,1],[0,2],[0,3],[0,4],[1,0]]]]}
 {"id":"broadcast-on-hub-spoke-with-asymmetric-return","ranks":5,"collective":"broadcast","chunks":2,"links":[[0,1,3,1],[0,2,3,1],[0,3,3,1],[0,4,3,1],[1,0,1,1],[2,0,1,1],[3,0,1,1],[4,0,1,1]],"groups":[],"root":3}
+{"id":"allreduce-on-hub-spoke-with-asymmetric-return","ranks":5,"collective":"allreduce","chunks":2,"links":[[0,1,3,1],[0,2,3,1],[0,3,3,1],[0,4,3,1],[1,0,1,1],[2,0,1,1],[3,0,1,1],[4,0,1,1]],"groups":[]}
