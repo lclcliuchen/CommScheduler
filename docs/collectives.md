@@ -106,3 +106,19 @@ The optional exact scheduler finds the minimum round count for the supplied oper
 Rounds and `after` constraints shape the offline plan. XML lowering preserves data dependencies and ordered peer traffic. Cross-rank synchronization for custom barriers or control-only dependencies requires a runtime interface outside this exporter.
 
 The Python API provides `TensorSpec`, `InputValue`, `Send`, `Sum`, and `ScheduleProgram`. Use `read_program(document)` to read decoded JSON, `program_document(program)` to serialize it, and `compile_program(topology, program)` to obtain a checked `Plan`.
+
+## Check fabric capacity and output layout
+
+Run `PYTHONPATH=tests python -m unittest test_capacity_vectors` from the
+checkout with the package installed. Each line of
+`tests/capacity_vectors.jsonl` describes one complete request, including
+directed links in source, target, capacity, cost order. A failing subtest
+reports the case ID. Use that ID to locate the entire input on one line.
+
+The suite covers a single rank and eight connected fabrics, each with six
+resource configurations and five collective operations. Distinct integer
+inputs identify source ranks and chunk positions. The test builds expected
+outputs from those inputs and separately counts transfers per round from the
+compiled operations. A transfer consumes one slot on its link and one on
+each covering group. The checks include idle links, the first round at peak
+load and the number of rounds at capacity.
