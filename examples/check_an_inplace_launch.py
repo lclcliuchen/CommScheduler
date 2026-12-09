@@ -5,15 +5,15 @@
 import json
 from struct import Struct
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_stock_launch,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
 )
 
@@ -24,14 +24,14 @@ def main():
     query = CatalogQuery(
         "allgather", ranks, count, element_bytes, inplace=True, dtype="int32"
     )
-    document = export_msccl_xml(
+    document = export_commscheduler_xml(
         plan,
         protocol="LL",
         inplace=True,
         compact=True,
         max_bytes=query.message_bytes + 1,
     )
-    program = read_msccl_xml(document)
+    program = read_commscheduler_xml(document)
     launch = inspect_stock_launch(program, query)
     shard = Struct(f"<{count}i")
     inputs, origins = [], []

@@ -10,7 +10,7 @@ from xml.etree import ElementTree as XML
 from test_runtime_protocol import _entry
 from test_runtime_reader import _block, _document, _simple, _step
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Plan,
     Reduce,
@@ -21,12 +21,12 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     validate_runtime_program,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 def _exchange(protocol, send_counts, receive_counts, *, lower=0, upper=128 * 1024**2):
@@ -82,10 +82,10 @@ class RuntimeBatchTests(unittest.TestCase):
             Topology.preset("line", 2, capacity=3), Request("alltoall", 3)
         )
         protocol = RuntimeProtocol.LL
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan, protocol=protocol, batch=True, max_bytes=1 << 20
         )
-        program = read_msccl_xml(document)
+        program = read_commscheduler_xml(document)
         self.assertEqual(program._batch_profiles, (1, 2, 3))
         self.assertEqual(
             [
@@ -137,39 +137,39 @@ class RuntimeBatchTests(unittest.TestCase):
         protocol = RuntimeProtocol.LL128
         advertised = 32 * (576000 // 2) + 1
         narrow = _exchange(protocol, (2,) * 8, (2,) * 8, upper=advertised)
-        program = read_msccl_xml(narrow)
+        program = read_commscheduler_xml(narrow)
         self.assertEqual(program._batch_profiles, (2,))
         validate_runtime_program(program)
         with self.assertRaisesRegex(ValueError, "batch limit 1:.*FIFO cycle"):
-            read_msccl_xml(_exchange(protocol, (2,) * 8, (2,) * 8))
+            read_commscheduler_xml(_exchange(protocol, (2,) * 8, (2,) * 8))
 
     def test_asymmetric_xml_batches_match_only_when_physical_sizes_pair(self):
         protocol = RuntimeProtocol.LL
         min_single = 4 * (32768 // 2 + 1)
         narrow = _exchange(protocol, (2,), (1, 1), lower=min_single)
-        program = read_msccl_xml(narrow)
+        program = read_commscheduler_xml(narrow)
         self.assertEqual(program._batch_profiles, (1,))
         validate_runtime_program(program)
         with self.assertRaisesRegex(
             ValueError, "batch limit 2:.*primitive counts do not pair"
         ):
-            read_msccl_xml(_exchange(protocol, (2,), (1, 1)))
+            read_commscheduler_xml(_exchange(protocol, (2,), (1, 1)))
         with self.assertRaisesRegex(ValueError, "has no aligned message"):
-            read_msccl_xml(_exchange(protocol, (2,), (2,), lower=5, upper=6))
+            read_commscheduler_xml(_exchange(protocol, (2,), (2,), lower=5, upper=6))
         with (
-            patch("msccl.runtime_reader._MAX_BATCH_PROFILE_EVENTS", 16),
+            patch("commscheduler.runtime_reader._MAX_BATCH_PROFILE_EVENTS", 16),
             self.assertRaisesRegex(ValueError, "CPU profile event limit"),
         ):
-            read_msccl_xml(_exchange(protocol, (2,), (2,)))
+            read_commscheduler_xml(_exchange(protocol, (2,), (2,)))
 
     def test_inplace_batch_preserves_alias_through_multiple_grids_and_rejects_overlap(
         self,
     ):
         plan = _batched_reduce()
-        batched = export_msccl_xml(
+        batched = export_commscheduler_xml(
             plan, protocol="LL", inplace=True, batch=True, max_bytes=1 << 20
         )
-        program = read_msccl_xml(batched)
+        program = read_commscheduler_xml(batched)
         self.assertEqual(program._batch_profiles, (1, 2, 3))
         width = 8199
         count = 3 * width
@@ -192,10 +192,10 @@ class RuntimeBatchTests(unittest.TestCase):
         copy.set("srcoff", "1")
         copy.set("cnt", "2")
         with self.assertRaisesRegex(ValueError, "overlapping input and output ranges"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
     def test_cli_export_and_runtime_replay_report_batching(self):
-        command = [sys.executable, "-m", "msccl"]
+        command = [sys.executable, "-m", "commscheduler"]
         root = Path(__file__).resolve().parents[1]
         plan = _batched_reduce()
         with tempfile.TemporaryDirectory() as folder:
@@ -206,7 +206,7 @@ class RuntimeBatchTests(unittest.TestCase):
                     "export",
                     "-",
                     "--format",
-                    "msccl-xml",
+                    "commscheduler-xml",
                     "--protocol",
                     "LL",
                     "--inplace",

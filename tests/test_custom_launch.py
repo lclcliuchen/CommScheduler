@@ -6,18 +6,18 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_runtime_reader import _block, _document, _simple, _step
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Request,
     Slot,
     Topology,
     broadcast_as_custom_plan,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_custom_launch,
-    read_msccl_xml,
+    read_commscheduler_xml,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 def _broadcast():
@@ -29,7 +29,7 @@ def _broadcast():
 class CustomLaunchTests(unittest.TestCase):
     def test_pointer_backing_and_payload_are_distinct_for_rooted_buffers(self):
         plan = _broadcast()
-        program = read_msccl_xml(export_msccl_xml(plan, max_bytes=65))
+        program = read_commscheduler_xml(export_commscheduler_xml(plan, max_bytes=65))
         for dtype, size in (("int32", 4), ("float16", 2)):
             with self.subTest(dtype=dtype):
                 launch = inspect_custom_launch(
@@ -63,7 +63,7 @@ class CustomLaunchTests(unittest.TestCase):
         _step(_block(root[1], recv=0), "r", target=("o", 0), count=2)
         request = CustomRequest((2, 0), (((Slot(0, 0),), (Slot(0, 1),)),) * 2)
         report = inspect_custom_launch(
-            read_msccl_xml(_document(root)), request, count=6, dtype="int32"
+            read_commscheduler_xml(_document(root)), request, count=6, dtype="int32"
         )
         self.assertEqual(tuple(rank.scratch_bytes for rank in report.by_rank), (12, 36))
         self.assertEqual(
@@ -75,12 +75,12 @@ class CustomLaunchTests(unittest.TestCase):
             ValueError, "rank 1 exceeds the native scratch byte range"
         ):
             inspect_custom_launch(
-                read_msccl_xml(_document(root)), request, count=6, dtype="int32"
+                read_commscheduler_xml(_document(root)), request, count=6, dtype="int32"
             )
 
     def test_rejects_a_mismatched_provenance_layout_and_invalid_call_size(self):
         plan = _broadcast()
-        program = read_msccl_xml(export_msccl_xml(plan, max_bytes=65))
+        program = read_commscheduler_xml(export_commscheduler_xml(plan, max_bytes=65))
         for count, pattern in (
             (5, "divide evenly"),
             (18, "outside the runtime XML byte window"),
@@ -103,7 +103,7 @@ class CustomLaunchTests(unittest.TestCase):
         stock = compile_plan(Topology.preset("line", 2), Request("allgather", 2))
         with self.assertRaisesRegex(ValueError, "requires custom runtime XML"):
             inspect_custom_launch(
-                read_msccl_xml(export_msccl_xml(stock)),
+                read_commscheduler_xml(export_commscheduler_xml(stock)),
                 plan.request,
                 count=4,
                 dtype="int32",
@@ -112,14 +112,14 @@ class CustomLaunchTests(unittest.TestCase):
         _step(_block(local[0]), "cpy", source=("i", 0), target=("o", 0))
         with self.assertRaisesRegex(ValueError, "at least two ranks"):
             inspect_custom_launch(
-                read_msccl_xml(_document(local)), plan.request, count=4, dtype="int32"
+                read_commscheduler_xml(_document(local)), plan.request, count=4, dtype="int32"
             )
 
     def test_cli_reports_device_byte_lengths_without_launching(self):
         plan = _broadcast()
         with TemporaryDirectory() as folder:
             file = Path(folder) / "custom.xml"
-            file.write_text(export_msccl_xml(plan), encoding="utf-8")
+            file.write_text(export_commscheduler_xml(plan), encoding="utf-8")
             result = command(
                 "check-custom-launch",
                 "-",

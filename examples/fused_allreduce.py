@@ -5,16 +5,16 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     Request,
     compile_fused_reduction,
     export_fused_reduction_xml,
     read_hierarchy,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_program,
     validate_fused_reduction,
 )
-from msccl.io import read_topology
+from commscheduler.io import read_topology
 
 
 def main():
@@ -33,7 +33,7 @@ def main():
         max_fabric_transfers=2,
     )
     stats = validate_fused_reduction(trace)
-    runtime = read_msccl_xml(export_fused_reduction_xml(trace))
+    runtime = read_commscheduler_xml(export_fused_reduction_xml(trace))
     result = replay_runtime_program(runtime, ((5,), (3,), (10,), (11,)))
     print(
         json.dumps(

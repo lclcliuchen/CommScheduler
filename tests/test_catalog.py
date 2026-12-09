@@ -8,31 +8,31 @@ from xml.etree import ElementTree as XML
 
 from test_runtime_reader import _block, _simple, _step
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Link,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     replay_runtime_program,
 )
-from msccl.catalog import (
+from commscheduler.catalog import (
     CATALOG_FORMAT,
     CatalogEntry,
     CatalogQuery,
     RuntimeCatalog,
     load_runtime_catalog,
 )
-from msccl.io import custom_collective_document
+from commscheduler.io import custom_collective_document
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 
 
 def _export(kind="allreduce", ranks=2, chunks=1):
     plan = compile_plan(Topology.preset("complete", ranks), Request(kind, chunks))
-    return export_msccl_xml(plan, max_bytes=128).encode()
+    return export_commscheduler_xml(plan, max_bytes=128).encode()
 
 
 def _entry(identifier, xml=None, **fields):
@@ -184,7 +184,7 @@ class CatalogTests(unittest.TestCase):
         keep = CustomRequest((1, 1), (((Slot(0, 0),),), ((Slot(1, 0),),)))
         swap = CustomRequest((1, 1), (((Slot(1, 0),),), ((Slot(0, 0),),)))
         assets = tuple(
-            export_msccl_xml(compile_plan(topology, request)).encode()
+            export_commscheduler_xml(compile_plan(topology, request)).encode()
             for request in (keep, swap)
         )
         with TemporaryDirectory() as temporary:

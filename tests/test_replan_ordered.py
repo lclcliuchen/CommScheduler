@@ -5,7 +5,7 @@ from importlib.util import find_spec
 from itertools import combinations, count
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -16,15 +16,15 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replan_collective,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.exact import _ExactUnproved
-from msccl.replan import ReplanFailure
+from commscheduler.exact import _ExactUnproved
+from commscheduler.replan import ReplanFailure
 
 
 def _allreduce_failure():
@@ -169,7 +169,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
                 )
                 reference, actual = (
                     replay_runtime_program(
-                        read_msccl_xml(export_msccl_xml(plan)), inputs
+                        read_commscheduler_xml(export_commscheduler_xml(plan)), inputs
                     )
                     for plan in (prior, optimized.plan)
                 )
@@ -229,7 +229,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
         expected = ((0.0,), (1.0,), ())
         self.assertEqual(replay_plan(optimized.plan, inputs).values, expected)
         result = replay_runtime_program(
-            read_msccl_xml(export_msccl_xml(optimized.plan)), inputs, request=request
+            read_commscheduler_xml(export_commscheduler_xml(optimized.plan)), inputs, request=request
         )
         self.assertEqual(result.values, expected)
 
@@ -274,7 +274,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
         self.assertEqual(_expressions(result.plan)[0], _expressions(prior)[0])
         inputs = [[6, 17], [22, 35]]
         replay = replay_runtime_program(
-            read_msccl_xml(export_msccl_xml(result.plan)), inputs
+            read_commscheduler_xml(export_commscheduler_xml(result.plan)), inputs
         )
         self.assertEqual(replay.values, ((28,), (52,)))
         self.assertEqual(
@@ -285,7 +285,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
         prior, target = _allreduce_failure()
         with (
             patch(
-                "msccl.replan_ordered._OrderedEncoding.witness",
+                "commscheduler.replan_ordered._OrderedEncoding.witness",
                 side_effect=_ExactUnproved("solver-unknown", "unproved"),
             ),
             self.assertRaises(ReplanFailure) as error,
@@ -293,7 +293,7 @@ class OrderedReductionReplanTests(unittest.TestCase):
             replan_collective(prior, target, exact_suffix=True)
         self.assertEqual(error.exception.reason, "exact-solver-unknown")
         with (
-            patch("msccl.replan_ordered._MAX_MODEL_TERMS", 20),
+            patch("commscheduler.replan_ordered._MAX_MODEL_TERMS", 20),
             self.assertRaises(ReplanFailure) as error,
         ):
             replan_collective(prior, target, exact_suffix=True)

@@ -4,11 +4,11 @@ import unittest
 from dataclasses import replace
 from itertools import product
 
-from msccl.model import CapacityGroup, Link, Request, Topology
-from msccl.performance import GroupPerformance, LinkPerformance, PerformanceProfile
-from msccl.planner import compile_plan
-from msccl.replay import replay_plan
-from msccl.robust import (
+from commscheduler.model import CapacityGroup, Link, Request, Topology
+from commscheduler.performance import GroupPerformance, LinkPerformance, PerformanceProfile
+from commscheduler.planner import compile_plan
+from commscheduler.replay import replay_plan
+from commscheduler.robust import (
     CapacityGroupSource,
     LinkLimit,
     MissingLink,

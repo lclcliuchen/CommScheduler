@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_fabric_topology import _heterogeneous_fabric
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     GroupPerformance,
     Link,
@@ -22,14 +22,14 @@ from msccl import (
     read_performance_profile,
     transplant_plan,
 )
-from msccl.fabric_io import composed_fabric_document, read_fabric_layout
-from msccl.fabric_performance import (
+from commscheduler.fabric_io import composed_fabric_document, read_fabric_layout
+from commscheduler.fabric_performance import (
     fabric_performance_profile_document,
     project_fabric_performance_profile,
     read_fabric_performance_profile,
 )
-from msccl.fabric_topology import compose_fabric, select_fabric_devices
-from msccl.io import plan_document
+from commscheduler.fabric_topology import compose_fabric, select_fabric_devices
+from commscheduler.io import plan_document
 
 
 def named_performance_case():

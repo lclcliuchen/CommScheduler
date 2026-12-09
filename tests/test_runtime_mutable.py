@@ -8,7 +8,7 @@ from pathlib import Path
 from test_runtime_protocol import _entry
 from test_runtime_reader import _block, _document, _simple, _step
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     RuntimeCatalog,
@@ -16,9 +16,9 @@ from msccl import (
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_runtime_catalog,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     replay_runtime_program,
     validate_runtime_program,
@@ -61,8 +61,8 @@ class RuntimeMutableTests(unittest.TestCase):
                 with self.assertRaisesRegex(
                     ValueError, "may not write its input buffer"
                 ):
-                    read_msccl_xml(xml)
-                program = read_msccl_xml(xml, allow_input_writes=True)
+                    read_commscheduler_xml(xml)
+                program = read_commscheduler_xml(xml, allow_input_writes=True)
                 stats = validate_runtime_program(program)
                 self.assertTrue(stats.mutates_inputs)
                 self.assertFalse(stats.inplace)
@@ -100,7 +100,7 @@ class RuntimeMutableTests(unittest.TestCase):
         root = _legacy_reduce_scatter()
         tail = root[0][0]
         _step(tail, "re", source=("i", 2), target=("i", 1))
-        bad = read_msccl_xml(_document(root), allow_input_writes=True)
+        bad = read_commscheduler_xml(_document(root), allow_input_writes=True)
         with self.assertRaisesRegex(ValueError, "preserve the original input column"):
             validate_runtime_program(bad)
 
@@ -109,7 +109,7 @@ class RuntimeMutableTests(unittest.TestCase):
         tail = root[0][0]
         _step(tail, "cpy", source=("i", 1), target=("s", 0))
         _step(tail, "re", source=("s", 0), target=("i", 1))
-        stale = read_msccl_xml(_document(root), allow_input_writes=True)
+        stale = read_commscheduler_xml(_document(root), allow_input_writes=True)
         with self.assertRaisesRegex(
             ValueError, "reduces an original input more than once"
         ):
@@ -124,7 +124,7 @@ class RuntimeMutableTests(unittest.TestCase):
         first[0].set("hasdep", "0")
         _step(first, "re", source=("s", 0), target=("i", 0), publish=1)
         root[0][3][0].set("deps", "1")
-        program = read_msccl_xml(_document(root), allow_input_writes=True)
+        program = read_commscheduler_xml(_document(root), allow_input_writes=True)
         result = replay_runtime_program(program, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
         self.assertEqual(result.values, ((12,), (15,), (18,)))
         self.assertEqual(result.origins[0], ((Slot(0, 0), Slot(1, 0), Slot(2, 0)),))
@@ -142,13 +142,13 @@ class RuntimeMutableTests(unittest.TestCase):
                 self.subTest(opcode=opcode),
                 self.assertRaisesRegex(ValueError, pattern),
             ):
-                read_msccl_xml(_document(root), allow_input_writes=True)
+                read_commscheduler_xml(_document(root), allow_input_writes=True)
 
         root = _legacy_reduce_scatter()
         writer = root[0][3][0]
         writer.set("depid", "-1")
         writer.set("deps", "-1")
-        race = read_msccl_xml(_document(root), allow_input_writes=True)
+        race = read_commscheduler_xml(_document(root), allow_input_writes=True)
         with self.assertRaisesRegex(ValueError, "without ordering"):
             validate_runtime_program(race)
 
@@ -158,7 +158,7 @@ class RuntimeMutableTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "dependency or bounded peer FIFO cycle"
         ):
-            read_msccl_xml(_document(root), allow_input_writes=True)
+            read_commscheduler_xml(_document(root), allow_input_writes=True)
 
     def test_catalog_requires_manifest_and_message_opt_ins(self):
         xml = _document(_legacy_reduce_scatter())
@@ -168,7 +168,7 @@ class RuntimeMutableTests(unittest.TestCase):
         plan = compile_plan(
             Topology.preset("complete", 3), Request("reduce-scatter", 1)
         )
-        pure = _entry(export_msccl_xml(plan), "preserves-input")
+        pure = _entry(export_commscheduler_xml(plan), "preserves-input")
         catalog = RuntimeCatalog((legacy, pure))
         denied = CatalogQuery("reduce-scatter", 3, 1, 4)
         allowed = CatalogQuery("reduce-scatter", 3, 1, 4, allow_input_writes=True)
@@ -191,7 +191,7 @@ class RuntimeMutableTests(unittest.TestCase):
             path.write_text(
                 json.dumps(
                     {
-                        "format": "msccl.runtime-catalog/v2",
+                        "format": "commscheduler.runtime-catalog/v2",
                         "entries": [
                             {
                                 "id": legacy.id,
@@ -209,7 +209,7 @@ class RuntimeMutableTests(unittest.TestCase):
 
     def test_cli_reports_input_mutation_and_replays_only_after_permission(self):
         root = Path(__file__).resolve().parents[1]
-        cli = [sys.executable, "-m", "msccl"]
+        cli = [sys.executable, "-m", "commscheduler"]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "legacy.xml"
             path.write_text(_document(_legacy_reduce_scatter()))

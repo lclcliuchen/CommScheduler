@@ -1,5 +1,5 @@
 {
-  "format": "msccl.fabric-performance/v2",
+  "format": "commscheduler.fabric-performance/v2",
   "links": [
     {"source": ["left-host", "GPU2"], "target": ["left-host", "GPU0"], "startup_ns": 85, "bytes_per_second": 10000000000},
     {"source": ["left-host", "GPU0"], "target": ["left-host", "GPU2"], "startup_ns": 90, "bytes_per_second": 12000000000},

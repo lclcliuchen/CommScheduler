@@ -5,14 +5,14 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     Request,
     Transfer,
     compile_hierarchical_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     numa_rank_groups,
     parse_nvidia_smi_topology,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -36,8 +36,8 @@ def main():
     source = tuple(
         tuple(100 * rank + offset for offset in range(4)) for rank in range(ranks)
     )
-    runtime = read_msccl_xml(
-        export_msccl_xml(plan, channels=2, inplace=True, reuse_scratch=True)
+    runtime = read_commscheduler_xml(
+        export_commscheduler_xml(plan, channels=2, inplace=True, reuse_scratch=True)
     )
     checked = verify_runtime_replay(
         plan, runtime, source, dtype="int32", elements_per_chunk=2

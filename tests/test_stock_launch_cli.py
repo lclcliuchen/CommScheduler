@@ -7,7 +7,7 @@ from test_cli import command
 from test_runtime_mutable import _legacy_reduce_scatter
 from test_runtime_reader import _document
 
-from msccl import Request, Topology, compile_plan, export_msccl_xml
+from commscheduler import Request, Topology, compile_plan, export_commscheduler_xml
 
 
 class StockLaunchCLITests(unittest.TestCase):
@@ -40,7 +40,7 @@ class StockLaunchCLITests(unittest.TestCase):
 
     def test_inplace_rank_pointers_and_failed_alignment_leave_report_intact(self):
         plan = compile_plan(Topology.preset("ring", 3), Request("allgather", 2))
-        xml = export_msccl_xml(plan, protocol="LL128", inplace=True, compact=True)
+        xml = export_commscheduler_xml(plan, protocol="LL128", inplace=True, compact=True)
         with TemporaryDirectory() as folder:
             report = Path(folder) / "call.json"
             flags = (
@@ -62,7 +62,7 @@ class StockLaunchCLITests(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
             previous = report.read_bytes()
             body = json.loads(previous)
-            self.assertEqual(body["format"], "msccl.stock-launch/v1")
+            self.assertEqual(body["format"], "commscheduler.stock-launch/v1")
             self.assertEqual(body["entry_point"], "ncclAllGather")
             self.assertEqual(body["message_bytes"], 48)
             self.assertEqual(

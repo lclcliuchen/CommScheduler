@@ -5,12 +5,12 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     compile_joint_workload,
-    export_msccl_xml,
+    export_commscheduler_xml,
     pad_custom_plan,
     read_joint_workload,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_padded_message,
     validate_workload,
 )
@@ -22,7 +22,7 @@ def main():
     schedule = compile_joint_workload(topology, jobs, max_rounds=2)
     stats = validate_workload(schedule)
     padded = pad_custom_plan(schedule.plan)
-    runtime = read_msccl_xml(export_msccl_xml(padded.plan))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(padded.plan))
     result = replay_padded_message(padded.layout, runtime, ((31,), (73,), (), ()))
     print(
         json.dumps(

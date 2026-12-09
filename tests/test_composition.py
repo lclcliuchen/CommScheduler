@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from test_runtime_xml import _replay
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -15,12 +15,12 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     replay_plan,
     validate,
 )
-from msccl.composition import compose_plans
-from msccl.io import plan_document, read_plan
+from commscheduler.composition import compose_plans
+from commscheduler.io import plan_document, read_plan
 
 
 class CompositionTests(unittest.TestCase):
@@ -67,7 +67,7 @@ class CompositionTests(unittest.TestCase):
         )
         plan = compose_plans(stages, request=Request("allreduce", 6))
         inputs = [[37 * rank + index for index in range(6)] for rank in range(3)]
-        outputs, contributors = _replay(export_msccl_xml(plan, channels=2), inputs)
+        outputs, contributors = _replay(export_commscheduler_xml(plan, channels=2), inputs)
         expected = (tuple(map(sum, zip(*inputs))),) * 3
         self.assertEqual(outputs, expected)
         self.assertEqual(replay_plan(plan, inputs).values, expected)

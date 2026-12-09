@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_fabric_io import named_layout_document
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     RankGroup,
@@ -15,8 +15,8 @@ from msccl import (
     parse_nvidia_smi_topology,
     replay_plan,
 )
-from msccl.fabric_io import load_fabric_layout, read_fabric_layout
-from msccl.fabric_topology import RankLocation
+from commscheduler.fabric_io import load_fabric_layout, read_fabric_layout
+from commscheduler.fabric_topology import RankLocation
 
 _CAPTURE = b"""    GPU2 GPU0 NIC0 CPU Affinity NUMA Affinity
 GPU2 X NV2 PIX 0-31 0

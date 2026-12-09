@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     Link,
     LinkPerformance,
     PerformanceProfile,
@@ -21,8 +21,8 @@ from msccl import (
     performance_profile_document,
     replay_plan,
 )
-from msccl.__main__ import main
-from msccl.io import plan_document, read_plan
+from commscheduler.__main__ import main
+from commscheduler.io import plan_document, read_plan
 
 
 def _write_document(path, document):
@@ -73,7 +73,7 @@ class VariantCostCLITests(unittest.TestCase):
             cost = command("estimate-variant-cost", candidate, *flags, *size)
             self.assertEqual(cost.returncode, 0, cost.stderr)
             estimates = json.loads(cost.stdout)
-            self.assertEqual(estimates["format"], "msccl.variant-cost/v1")
+            self.assertEqual(estimates["format"], "commscheduler.variant-cost/v1")
             self.assertEqual(estimates["worst_duration_ns"], 22)
             self.assertEqual(estimates["limiting_variants"], ["first"])
             self.assertEqual(estimates["by_variant"]["second"]["duration_ns"], 3)
@@ -153,7 +153,7 @@ class VariantCostCLITests(unittest.TestCase):
             proposed = command(*args)
             self.assertEqual(proposed.returncode, 0, proposed.stderr)
             document = json.loads(proposed.stdout)
-            self.assertEqual(document["format"], "msccl.variant-route-candidates/v1")
+            self.assertEqual(document["format"], "commscheduler.variant-route-candidates/v1")
             self.assertEqual(document["selected_index"], 1)
             slow, fast = document["candidates"]
             self.assertTrue(slow["from_common_topology"])
@@ -194,7 +194,7 @@ class VariantCostSolveCLITests(unittest.TestCase):
             solved = command(*args)
             self.assertEqual(solved.returncode, 0, solved.stderr)
             report = json.loads(solved.stdout)
-            self.assertEqual(report["format"], "msccl.variant-cost-synthesis/v1")
+            self.assertEqual(report["format"], "commscheduler.variant-cost-synthesis/v1")
             self.assertEqual(report["status"], "optimal")
             self.assertEqual(
                 (report["lower_bound_ns"], report["upper_bound_ns"]), (22, 22)

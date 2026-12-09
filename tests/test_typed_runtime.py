@@ -5,26 +5,26 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     DType,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     pad_custom_plan,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     stock_request,
     verify_runtime_replay,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 def runtime_program(collective, *, protocol="Simple"):
     plan = compile_plan(Topology.preset("line", 2), Request(collective, 1))
-    return read_msccl_xml(export_msccl_xml(plan, protocol=protocol))
+    return read_commscheduler_xml(export_commscheduler_xml(plan, protocol=protocol))
 
 
 class TypedRuntimeTests(unittest.TestCase):
@@ -34,11 +34,11 @@ class TypedRuntimeTests(unittest.TestCase):
             source = Path(folder) / "plan.json"
             xml = Path(folder) / "program.xml"
             source.write_text(json.dumps(plan_document(plan)))
-            xml.write_text(export_msccl_xml(plan))
+            xml.write_text(export_commscheduler_xml(plan))
             args = [
                 sys.executable,
                 "-m",
-                "msccl",
+                "commscheduler",
                 "replay",
                 str(source),
                 "--xml",
@@ -67,7 +67,7 @@ class TypedRuntimeTests(unittest.TestCase):
     def test_reference_and_runtime_infer_one_byte_width_for_a_datatype(self):
         topology = Topology.preset("line", 2)
         plan = compile_plan(topology, Request("allreduce", 1))
-        runtime = read_msccl_xml(export_msccl_xml(plan, protocol="LL128"))
+        runtime = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL128"))
         inputs = ((2048, 2050), (1, 1))
         comparison = verify_runtime_replay(
             plan, runtime, inputs, elements_per_chunk=2, dtype="float16"
@@ -96,7 +96,7 @@ class TypedRuntimeTests(unittest.TestCase):
                 runtime = (
                     padded.plan
                     if ranks == 1
-                    else read_msccl_xml(export_msccl_xml(padded.plan))
+                    else read_commscheduler_xml(export_commscheduler_xml(padded.plan))
                 )
                 inputs = tuple((1 + (2 * rank + 1) * 2.0**-8,) for rank in range(ranks))
                 expected = ((),) * (ranks - 1) + ((1.0, 1.0 + 2.0**-6)[:ranks],)

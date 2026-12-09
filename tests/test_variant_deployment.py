@@ -5,13 +5,13 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 
-from msccl.message import replay_runtime_message
-from msccl.model import CustomRequest, Link, Request, Slot, Topology
-from msccl.performance import LinkPerformance, PerformanceProfile, estimate_plan_cost
-from msccl.planner import compile_plan
-from msccl.replay import replay_plan
-from msccl.robust_portfolio import select_variant_portfolio
-from msccl.variant_deployment import (
+from commscheduler.message import replay_runtime_message
+from commscheduler.model import CustomRequest, Link, Request, Slot, Topology
+from commscheduler.performance import LinkPerformance, PerformanceProfile, estimate_plan_cost
+from commscheduler.planner import compile_plan
+from commscheduler.replay import replay_plan
+from commscheduler.robust_portfolio import select_variant_portfolio
+from commscheduler.variant_deployment import (
     build_variant_deployment,
     export_variant_native,
     read_variant_deployment,

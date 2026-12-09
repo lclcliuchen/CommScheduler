@@ -7,10 +7,10 @@ Map ranks to host groups, bound fabric transfers, and check the witness for each
 Declare a disjoint partition of the ranks and a leader in each group. The planner reduces within each group, uses directed paths to combine the group contributions, and distributes the summed chunks to their destinations. It accounts for link limits and shared capacities throughout the schedule. The resulting plan works with `check`, `replay`, and `export`.
 
 ```sh
-msccl topology line --ranks 4 -o topology.json
-msccl plan-hierarchical allreduce --topology topology.json \
+commscheduler topology line --ranks 4 -o topology.json
+commscheduler plan-hierarchical allreduce --topology topology.json \
   --hierarchy examples/hierarchy-two-groups.json -o hierarchical.json
-printf '%s\n' '[[5], [3], [10], [11]]' | msccl replay hierarchical.json --inputs -
+printf '%s\n' '[[5], [3], [10], [11]]' | commscheduler replay hierarchical.json --inputs -
 ```
 
 Each rank gets `[29]`. Use `reduce-scatter` with the same rank groups to give each rank its corresponding summed chunks. In Python, use `read_hierarchy(document)` and `compile_hierarchical_plan(topology, request, groups)`.
@@ -23,19 +23,19 @@ the full topology for a pair whose hierarchy route is unavailable. Use
 `--fallback error` to require the hierarchy for every pair.
 
 ```sh
-msccl plan-hierarchical alltoall --chunks 2 \
+commscheduler plan-hierarchical alltoall --chunks 2 \
   --topology examples/hierarchy-directed-topology.json \
   --hierarchy examples/hierarchy-two-groups.json --fallback error -o exchange.json
-msccl check exchange.json
+commscheduler check exchange.json
 ```
 
 ### Optimize a hierarchical reduction
 
 ```sh
-msccl plan-hierarchical allreduce --routing exact --max-rounds 6 \
+commscheduler plan-hierarchical allreduce --routing exact --max-rounds 6 \
   --topology examples/hierarchy-shared-rails-topology.json \
   --hierarchy examples/hierarchy-two-groups.json -o hierarchical.json
-msccl check-hierarchical hierarchical.json --hierarchy examples/hierarchy-two-groups.json
+commscheduler check-hierarchical hierarchical.json --hierarchy examples/hierarchy-two-groups.json
 ```
 
 The exact mode chooses local reducers and directed gateway routes for each chunk of AllReduce or ReduceScatter. A fabric transmission can carry a complete host sum or a combination of complete host sums. A partial host sum stays inside its host. Transfers and local reductions publish at round boundaries, with all directed link and shared group limits enforced together. The solver proves the minimum number of rounds within the requested horizon and then minimizes fabric transfers for that round count.
@@ -45,38 +45,38 @@ The shared-rail example takes six rounds with fixed leaders. Exact search finds 
 ### Fuse peer receives with local sums
 
 ```sh
-msccl plan-fused allreduce --max-steps 2 \
+commscheduler plan-fused allreduce --max-steps 2 \
   --topology examples/hierarchy-shared-rails-topology.json -o fused.json
-msccl check-fused fused.json
-msccl export-fused fused.json -o fused.xml
-msccl export-fused fused.json --format schedule -o portable.json
+commscheduler check-fused fused.json
+commscheduler export-fused fused.json -o fused.xml
+commscheduler export-fused fused.json --format schedule -o portable.json
 ```
 
-The fused planner searches AllReduce or ReduceScatter with one current accumulator per rank and chunk. Each step can receive at most one peer contribution per rank and chunk. Both operands come from the start of that step, and a receive publishes their sum in a fresh slot. The solver proves the minimum step count within the supplied bound. Directed link and shared capacity limits apply to every step. A directed topology can support a general collective plan while admitting no plan under the single-accumulator rules. Use `msccl plan` for general routing in that case.
+The fused planner searches AllReduce or ReduceScatter with one current accumulator per rank and chunk. Each step can receive at most one peer contribution per rank and chunk. Both operands come from the start of that step, and a receive publishes their sum in a fresh slot. The solver proves the minimum step count within the supplied bound. Directed link and shared capacity limits apply to every step. A directed topology can support a general collective plan while admitting no plan under the single-accumulator rules. Use `commscheduler plan` for general routing in that case.
 
 The shared-rail AllReduce requires two fused steps for one chunk. The portable schedule expands each fused step into separate transfer and reduction rounds. The Simple XML export emits each peer send and its `rrc` receive-reduce-copy operation directly. The receiver reads its previous accumulator and writes a different buffer address, including on links where both peers send in the same step. The runtime reader checks peer order, buffer dependencies, and output origins. The step count describes the model. Use `compile_fused_reduction`, `validate_fused_reduction`, and `export_fused_reduction_xml` from Python.
 
 ### Budget transfer rounds across fused steps
 
 ```sh
-msccl plan-fused allreduce --chunks 2 --max-steps 2 --max-wire-rounds 4 \
+commscheduler plan-fused allreduce --chunks 2 --max-steps 2 --max-wire-rounds 4 \
   --topology examples/hierarchy-shared-rails-topology.json -o packed.json
-msccl check-fused packed.json
-msccl export-fused packed.json --format schedule -o packed-schedule.json
+commscheduler check-fused packed.json
+commscheduler export-fused packed.json --format schedule -o packed-schedule.json
 ```
 
 With `--max-wire-rounds`, the planner can place transfers in several capacity-limited rounds within one dependency step. Those transfers all read the step-start accumulators. The search first minimizes dependency steps within the requested bounds and then minimizes total wire rounds. The shared-rail example uses two dependency steps and four wire rounds. Its default one-wire-round-per-step schedule uses four dependency steps. `check-fused` reports both counts. In Python, pass `max_wire_rounds` to `compile_fused_reduction`.
 
-Every transfer has a wire-round index, with zero as the trace document's default. The verifier applies each directed link and shared capacity group in every wire round, including groups that overlap. The portable schedule emits the wire rounds in order followed by the local reductions for that step. The Simple XML keeps peer ordering and data dependencies for the same values. The wire-round count describes capacity in the portable plan. [Pinned upstream step and round model](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/SYNTHESIS.md#steps-and-rounds)
+Every transfer has a wire-round index, with zero as the trace document's default. The verifier applies each directed link and shared capacity group in every wire round, including groups that overlap. The portable schedule emits the wire rounds in order followed by the local reductions for that step. The Simple XML keeps peer ordering and data dependencies for the same values. The wire-round count describes capacity in the portable plan. Reference step and round model
 
 ### Limit fabric traffic in a fused reduction
 
 ```sh
-msccl plan-fused allreduce --max-steps 3 --max-fabric-transfers 2 \
+commscheduler plan-fused allreduce --max-steps 3 --max-fabric-transfers 2 \
   --topology examples/hierarchy-shared-rails-topology.json \
   --hierarchy examples/hierarchy-two-groups.json -o hosted.json
-msccl check-fused hosted.json
-msccl export-fused hosted.json -o hosted.xml
+commscheduler check-fused hosted.json
+commscheduler export-fused hosted.json -o hosted.xml
 ```
 
 The host partition covers every rank. A directed handoff between hosts carries the complete contribution of each host it represents. The planner can choose any gateway that the topology permits. Once a gateway holds a complete result, it can copy that chunk to another rank. The receiving rank publishes the received result in a fresh slot. The XML uses `rrc` to combine disjoint inputs and `r` for a complete result copy. The trace retains the partition and its fabric transfer cap for verification after export.
@@ -104,25 +104,25 @@ and checks all four values and their original contributors with CPU replay.
 ### Compose AllToAll across hosts
 
 ```sh
-msccl plan-distributed-alltoall --topology examples/distributed-two-rail-topology.json \
+commscheduler plan-distributed-alltoall --topology examples/distributed-two-rail-topology.json \
   --hierarchy examples/hierarchy-two-groups.json --format witness -o exchange.json
-msccl check-distributed exchange.json
+commscheduler check-distributed exchange.json
 ```
 
 The distributed planner first builds a local AllToAll for each host. Supply `--local-template` to reuse a verified AllToAll schedule across equally sized hosts, with local rank IDs mapped in ascending physical-rank order. The planner keeps each used template route and its earliest send rounds. For inter-host traffic it evaluates actual egress and ingress gateways, schedules a directed fabric transfer, and distributes the payload within the receiving host. Several gateway links can carry different lanes. Link limits and shared capacity groups apply to the combined schedule, including groups that cover both local and fabric links.
 
 `--mode pipelined` places each dependency as soon as its route and shared resources permit. `--mode staged` uses the same routes and orders local transfers and egress before fabric sends, then ingress. The two-rail example schedules 16 transfers in six pipelined rounds or seven staged rounds. `--allow-relay` permits a directed path through intermediate hosts for a pair without a direct host route. The default schedule output works with `check`, `replay`, and XML export. Witness output additionally records each off-diagonal lane's rank path and transmission rounds. `check-distributed` reconstructs the paths from the plan, checks every capacity and output origin, and verifies the phase boundaries for staged schedules.
 
-Use `compile_distributed_alltoall(topology, groups, chunks=1)` and `validate_distributed_alltoall(result)` in Python. `--max-work-items` bounds the work of each synthesis mode. [Pinned upstream direct distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/greedy_alltoall.py) · [Pinned upstream relay distributor](https://github.com/microsoft/msccl-tools/blob/8805365846b3769ebf3174286d89a4dd22f4fb9e/msccl/distributors/alltoall_subproblem.py)
+Use `compile_distributed_alltoall(topology, groups, chunks=1)` and `validate_distributed_alltoall(result)` in Python. `--max-work-items` bounds the work of each synthesis mode. Reference direct distributor · Reference relay distributor
 
 #### Prove the minimum for the available gateway routes
 
 ```sh
 python -m pip install '.[exact]'
-msccl plan-distributed-alltoall --topology examples/distributed-two-rail-topology.json \
+commscheduler plan-distributed-alltoall --topology examples/distributed-two-rail-topology.json \
   --hierarchy examples/hierarchy-two-groups.json --mode exact --max-rounds 6 \
   --format witness -o exact-exchange.json
-msccl check-distributed exact-exchange.json
+commscheduler check-distributed exact-exchange.json
 ```
 
 The two-rail example completes in five rounds with 16 transfers. The exact mode chooses one candidate route per lane and schedules each hop under directed and shared capacities. Its search covers the reusable local paths with their earliest send rounds, the candidate paths through each eligible gateway link, and the relay fallback if enabled. The minimum applies to this finite route set. The objective is round count. Different solver versions may choose different routes with the same minimum.

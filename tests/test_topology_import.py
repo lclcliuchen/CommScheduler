@@ -6,10 +6,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import Link, Request, Topology, compile_plan, replay_plan, validate
-from msccl.__main__ import main
-from msccl.io import read_topology, topology_document
-from msccl.topology_import import NvidiaAffinity, parse_nvidia_smi_topology
+from commscheduler import Link, Request, Topology, compile_plan, replay_plan, validate
+from commscheduler.__main__ import main
+from commscheduler.io import read_topology, topology_document
+from commscheduler.topology_import import NvidiaAffinity, parse_nvidia_smi_topology
 
 _MIXED_CAPTURE = """
           NIC0 GPU4 DD0 GPU1 GPU9 CPU Affinity NUMA Affinity GPU NUMA ID

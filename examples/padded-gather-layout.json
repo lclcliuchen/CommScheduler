@@ -1,8 +1,8 @@
 {
-  "format": "msccl.padding/v2",
+  "format": "commscheduler.padding/v2",
   "buffer_chunks": 3,
   "logical_request": {
-    "format": "msccl.collective/v2",
+    "format": "commscheduler.collective/v2",
     "input_counts": [1, 1, 1],
     "output_sources": [[], [], [[[0, 0]], [[1, 0]], [[2, 0]]]]
   }

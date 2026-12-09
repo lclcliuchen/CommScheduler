@@ -2,7 +2,7 @@ import math
 import struct
 import unittest
 
-from msccl import (
+from commscheduler import (
     DType,
     Plan,
     Reduce,
@@ -13,7 +13,7 @@ from msccl import (
     compile_plan,
     replay_plan,
 )
-from msccl.authoring import DType as AuthoredDType
+from commscheduler.authoring import DType as AuthoredDType
 
 
 def local_plan():

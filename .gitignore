@@ -1,6 +1,6 @@
-# MSCCL specific
-*.msccl.json
-*.msccl.xml
+# CommScheduler specific
+*.commscheduler.json
+*.commscheduler.xml
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

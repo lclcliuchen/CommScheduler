@@ -7,7 +7,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     Request,

@@ -1,15 +1,15 @@
 import unittest
 from xml.etree import ElementTree as XML
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Link,
     RuntimeProtocol,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -21,7 +21,7 @@ class NativeIdleRankTests(unittest.TestCase):
         inputs = ((17,), (), (41,), ())
         for protocol in RuntimeProtocol:
             with self.subTest(protocol=protocol):
-                xml = export_msccl_xml(plan, protocol=protocol)
+                xml = export_commscheduler_xml(plan, protocol=protocol)
                 for gpu in XML.fromstring(xml)[1:3]:
                     self.assertEqual(len(gpu), 1)
                     self.assertEqual(
@@ -29,7 +29,7 @@ class NativeIdleRankTests(unittest.TestCase):
                         {"id": "0", "send": "-1", "recv": "-1", "chan": "0"},
                     )
                     self.assertEqual(len(gpu[0]), 0)
-                program = read_msccl_xml(xml)
+                program = read_commscheduler_xml(xml)
                 self.assertEqual(program.stats.threadblocks, (1, 1, 1, 1))
                 self.assertEqual(program.stats.instructions, (1, 0, 0, 1))
                 result = verify_runtime_replay(

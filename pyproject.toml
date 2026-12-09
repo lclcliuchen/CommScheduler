@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "msccl-planner"
+name = "commscheduler-planner"
 version = "2.0.0"
 description = "Topology-aware offline collective schedule compiler and verifier"
 readme = "README.md"
@@ -16,13 +16,13 @@ dependencies = []
 exact = ["z3-solver>=4.13"]
 
 [project.scripts]
-msccl = "msccl.__main__:main"
+commscheduler = "commscheduler.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["msccl", "msccl.*"]
+include = ["commscheduler", "commscheduler.*"]
 
 [tool.coverage.run]
-source = ["msccl"]
+source = ["commscheduler"]
 patch = ["subprocess"]
 parallel = true
 

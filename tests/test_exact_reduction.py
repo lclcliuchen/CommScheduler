@@ -2,7 +2,7 @@ import unittest
 from importlib.util import find_spec
 from itertools import combinations, product
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -15,7 +15,7 @@ from msccl import (
     replay_plan,
     validate,
 )
-from msccl.io import plan_document, read_plan
+from commscheduler.io import plan_document, read_plan
 
 
 def _local_results(before, goals):

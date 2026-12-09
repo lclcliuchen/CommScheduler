@@ -8,7 +8,7 @@ from itertools import pairwise, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     Link,
     RankGroup,
     Request,
@@ -18,16 +18,16 @@ from msccl import (
     compile_distributed_alltoall,
     compile_plan,
     distributed_alltoall_document,
-    export_msccl_xml,
+    export_commscheduler_xml,
     read_distributed_alltoall,
     read_hierarchy,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
     validate_distributed_alltoall,
 )
-from msccl.io import plan_document, read_plan, read_topology
+from commscheduler.io import plan_document, read_plan, read_topology
 
 _REPO = Path(__file__).resolve().parents[1]
 _TOPOLOGY = "examples/distributed-two-rail-topology.json"
@@ -83,7 +83,7 @@ class DistributedTests(unittest.TestCase):
             replay_plan(result.plan, _inputs(4, 2)).values, _expected(4, 2)
         )
         replay = replay_runtime_program(
-            read_msccl_xml(export_msccl_xml(result.plan)), _inputs(4, 2)
+            read_commscheduler_xml(export_commscheduler_xml(result.plan)), _inputs(4, 2)
         )
         self.assertEqual(replay.values, _expected(4, 2))
         self.assertEqual(
@@ -248,7 +248,7 @@ class DistributedTests(unittest.TestCase):
     def test_cli_schedule_and_verified_witness_exports(self):
         def run(command, *args, stdin=None):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", command, *args],
+                [sys.executable, "-m", "commscheduler", command, *args],
                 cwd=_REPO,
                 input=stdin,
                 capture_output=True,

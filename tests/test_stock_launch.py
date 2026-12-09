@@ -5,22 +5,22 @@ from xml.etree import ElementTree as XML
 from test_runtime_mutable import _legacy_reduce_scatter
 from test_runtime_reader import _document
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     Topology,
     broadcast_as_custom_plan,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_stock_launch,
-    read_msccl_xml,
+    read_commscheduler_xml,
 )
 
 
 def _program(collective, ranks=3, chunks=2, **xml_options):
     graph = Topology.preset("ring", ranks)
     plan = compile_plan(graph, Request(collective, chunks))
-    return read_msccl_xml(export_msccl_xml(plan, **xml_options))
+    return read_commscheduler_xml(export_commscheduler_xml(plan, **xml_options))
 
 
 class StockLaunchTests(unittest.TestCase):
@@ -113,7 +113,7 @@ class StockLaunchTests(unittest.TestCase):
         )
 
     def test_explicit_mutable_input_reports_rank_local_offsets(self):
-        program = read_msccl_xml(
+        program = read_commscheduler_xml(
             _document(_legacy_reduce_scatter()), allow_input_writes=True
         )
         query = CatalogQuery("reduce_scatter", 3, 5, 4)
@@ -155,10 +155,10 @@ class StockLaunchTests(unittest.TestCase):
 
     def test_reserved_alltoall_name_requires_the_native_specialized_path(self):
         graph = Topology.preset("ring", 2)
-        original = export_msccl_xml(compile_plan(graph, Request("alltoall", 1)))
+        original = export_commscheduler_xml(compile_plan(graph, Request("alltoall", 1)))
         root = XML.fromstring(original)
         root.set("name", "2D")
-        program = read_msccl_xml(_document(root))
+        program = read_commscheduler_xml(_document(root))
         with self.assertRaisesRegex(
             ValueError, "2D AllToAll selects a different execution path"
         ):
@@ -189,6 +189,6 @@ class StockLaunchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "require at least two ranks"):
             inspect_stock_launch(_program("allreduce", ranks=1), query)
         plan = compile_plan(Topology.preset("ring", 2), Request("broadcast", 1, root=0))
-        custom = read_msccl_xml(export_msccl_xml(broadcast_as_custom_plan(plan)))
+        custom = read_commscheduler_xml(export_commscheduler_xml(broadcast_as_custom_plan(plan)))
         with self.assertRaisesRegex(ValueError, "requires a stock collective"):
             inspect_stock_launch(custom, query)

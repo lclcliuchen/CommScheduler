@@ -1,6 +1,6 @@
 # Support
 
-Use [this repository's issues](https://github.com/lclcliuchen/msccl-tools/issues)
+Use [this repository's issues](https://github.com/lclcliuchen/commscheduler-tools/issues)
 for planner, verifier, or simulator bugs. Include the command, Python version,
 and a small topology or schedule that demonstrates the result.
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -31,8 +31,8 @@ from msccl import (
     validate_workload,
     workload_schedule_document,
 )
-from msccl.exact import _ExactUnproved
-from msccl.io import plan_document
+from commscheduler.exact import _ExactUnproved
+from commscheduler.io import plan_document
 
 EXAMPLE = (
     Path(__file__).resolve().parents[1] / "examples/workload-alternate-relays.json"
@@ -176,7 +176,7 @@ class JointWorkloadTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "check-workload",
                     str(path),
                     "--reprove-timeout-ms",
@@ -213,7 +213,7 @@ class JointWorkloadTests(unittest.TestCase):
     def test_cli_reproves_routes_and_checks_the_witness_format(self):
         def run(*args, check=True):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", *args],
+                [sys.executable, "-m", "commscheduler", *args],
                 check=check,
                 text=True,
                 capture_output=True,
@@ -297,7 +297,7 @@ class JointWorkloadTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "plan-workload",
                     str(RESERVED_EXAMPLE),
                     "--routing",
@@ -320,7 +320,7 @@ class JointWorkloadTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "check-workload",
                     str(witness),
                     "--reprove-timeout-ms",
@@ -416,7 +416,7 @@ class JointWorkloadTests(unittest.TestCase):
         topology, jobs = diamond()
         with (
             patch(
-                "msccl.workload_joint.exact._Encoding.witness",
+                "commscheduler.workload_joint.exact._Encoding.witness",
                 side_effect=_ExactUnproved("timeout", "expired"),
             ),
             self.assertRaises(WorkloadPlanningError) as failure,

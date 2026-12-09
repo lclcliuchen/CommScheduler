@@ -3,20 +3,20 @@ import unittest
 from importlib.util import find_spec
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.collectives import StockCollective, stock_request
-from msccl.io import (
+from commscheduler.collectives import StockCollective, stock_request
+from commscheduler.io import (
     custom_collective_document,
     plan_document,
     read_custom_collective,
@@ -222,7 +222,7 @@ class StockCollectiveLayoutTests(unittest.TestCase):
                 request = stock_request(kind, 3, 2, **options)
                 plan = compile_plan(topology, request)
                 replay = replay_runtime_program(
-                    read_msccl_xml(export_msccl_xml(plan)),
+                    read_commscheduler_xml(export_commscheduler_xml(plan)),
                     _inputs(request),
                     request=request,
                 )
@@ -238,7 +238,7 @@ class StockCollectiveLayoutTests(unittest.TestCase):
                 self.subTest(request=request),
                 self.assertRaisesRegex(ValueError, "common chunk count"),
             ):
-                export_msccl_xml(compile_plan(topology, request))
+                export_commscheduler_xml(compile_plan(topology, request))
 
 
 @unittest.skipUnless(find_spec("z3"), "z3-solver is an optional dependency")
@@ -286,7 +286,7 @@ class StockCollectiveExactTests(unittest.TestCase):
         )
         self.assertEqual(validate(plan).capacity_group_peaks, (("root-port", 1),))
         replay = replay_runtime_program(
-            read_msccl_xml(export_msccl_xml(plan)),
+            read_commscheduler_xml(export_commscheduler_xml(plan)),
             _inputs(request),
             request=request,
         )

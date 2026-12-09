@@ -5,18 +5,18 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     Request,
     compile_pipeline,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     materialize_pipeline,
     pad_custom_plan,
-    read_msccl_xml,
+    read_commscheduler_xml,
     synthesize_pipeline,
     verify_runtime_replay,
 )
-from msccl.io import read_topology
+from commscheduler.io import read_topology
 
 
 def main():
@@ -30,7 +30,7 @@ def main():
     fixed_batch = materialize_pipeline(fixed, 3)
     joint_batch = materialize_pipeline(joint, 3)
     padded = pad_custom_plan(joint_batch.plan)
-    runtime = read_msccl_xml(export_msccl_xml(padded.plan))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(padded.plan))
     values = ((7, 11, 13), (), (), ())
     result = verify_runtime_replay(
         joint_batch.plan, runtime, values, layout=padded.layout

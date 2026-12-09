@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_gpu_inventory import _UUID_A, _UUID_B, _UUID_C
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     RankGroup,
@@ -15,12 +15,12 @@ from msccl import (
     Request,
     Slot,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     migrate_fabric_plan,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
-from msccl.fabric_io import (
+from commscheduler.fabric_io import (
     composed_fabric_document,
     read_composed_fabric,
     read_fabric_layout,
@@ -51,7 +51,7 @@ def _reference(directory, name, capture, indices):
 
 def _layout(reference):
     return {
-        "format": "msccl.fabric-layout/v2",
+        "format": "commscheduler.fabric-layout/v2",
         "hosts": [{"name": "node", "leader": _UUID_A, "capture": reference}],
     }
 
@@ -88,7 +88,7 @@ class FabricInventoryTests(unittest.TestCase):
         )
         checked = verify_runtime_replay(
             migration.plan,
-            read_msccl_xml(export_msccl_xml(migration.plan)),
+            read_commscheduler_xml(export_commscheduler_xml(migration.plan)),
             migration.pack_inputs(values, elements_per_chunk=2),
             dtype="int32",
             elements_per_chunk=2,

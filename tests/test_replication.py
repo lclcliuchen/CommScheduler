@@ -3,7 +3,7 @@ from itertools import chain
 
 from test_runtime_xml import _replay
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -13,12 +13,12 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     replay_plan,
     validate,
 )
-from msccl.io import plan_document, read_plan
-from msccl.replication import expand_plan_instances
+from commscheduler.io import plan_document, read_plan
+from commscheduler.replication import expand_plan_instances
 
 
 def _layout_rows(rows, width, interleaved):
@@ -130,7 +130,7 @@ class ReplicationTests(unittest.TestCase):
                         ]
                         for rank in range(2)
                     ]
-                    actual, _ = _replay(export_msccl_xml(plan, channels=2), inputs)
+                    actual, _ = _replay(export_commscheduler_xml(plan, channels=2), inputs)
                     self.assertEqual(actual, _reference(kind, inputs, 4, None))
                     self.assertEqual(actual, replay_plan(plan, inputs).values)
 

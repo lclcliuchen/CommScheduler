@@ -4,13 +4,13 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     DType,
     Request,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -18,7 +18,7 @@ from msccl import (
 def main():
     topology = Topology.preset("line", 2)
     plan = compile_plan(topology, Request("allreduce", 1))
-    runtime = read_msccl_xml(export_msccl_xml(plan, protocol="LL128"))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL128"))
     inputs = ((2**24, 2**24 + 2), (1, 1))
     results = {}
     for dtype in (DType.FLOAT32, DType.FLOAT64):

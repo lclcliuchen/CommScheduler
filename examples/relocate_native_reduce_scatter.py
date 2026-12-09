@@ -5,15 +5,15 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     Slot,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     migrate_fabric_xml,
     read_fabric_layout,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
 )
 
@@ -26,7 +26,7 @@ def main():
         dict(layout, hosts=layout["hosts"][::-1]), capture_directory=captures
     )
     plan = compile_plan(source.topology, Request("reduce-scatter", 2))
-    saved_xml = export_msccl_xml(plan, protocol="LL128", channels=2, inplace=True)
+    saved_xml = export_commscheduler_xml(plan, protocol="LL128", channels=2, inplace=True)
 
     migration = migrate_fabric_xml(saved_xml, source, target)
     ranks, width = source.topology.ranks, 3
@@ -37,7 +37,7 @@ def main():
     )
     inputs = migration.pack_inputs(source_inputs, elements_per_chunk=width)
     query = CatalogQuery("reduce-scatter", ranks, count, 4, inplace=True, dtype="int32")
-    replay = replay_runtime_message(read_msccl_xml(migration.xml), query, inputs)
+    replay = replay_runtime_message(read_commscheduler_xml(migration.xml), query, inputs)
     restored = migration.restore_replay(replay)
     expected_origins = tuple(
         tuple(

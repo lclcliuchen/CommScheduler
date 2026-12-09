@@ -7,16 +7,16 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_fabric_topology import _heterogeneous_fabric
 
-from msccl.fabric_io import (
+from commscheduler.fabric_io import (
     FABRIC_LAYOUT_FORMAT,
     composed_fabric_document,
     read_composed_fabric,
     read_fabric_layout,
 )
-from msccl.fabric_topology import compose_fabric, replicate_fabric
-from msccl.hierarchy import read_hierarchy
-from msccl.io import read_topology, topology_document
-from msccl.model import Topology
+from commscheduler.fabric_topology import compose_fabric, replicate_fabric
+from commscheduler.hierarchy import read_hierarchy
+from commscheduler.io import read_topology, topology_document
+from commscheduler.model import Topology
 
 
 def named_layout_document():

@@ -4,12 +4,12 @@ Check runtime instructions, compare them against a source Plan, or select a comp
 
 ## Inspect and replay runtime XML
 
-Use `schedule.xml` from the [three-rank AllReduce export](runtime.md#export-an-msccl-runtime-program). Supply one numeric value per chunk for standalone XML replay.
+Use `schedule.xml` from the [three-rank AllReduce export](runtime.md#export-an-commscheduler-runtime-program). Supply one numeric value per chunk for standalone XML replay.
 
 ```sh
-msccl check-xml schedule.xml
+commscheduler check-xml schedule.xml
 printf '%s\n' '[[1, 10], [2, 20], [3, 30]]' > inputs.json
-msccl replay-xml schedule.xml --inputs inputs.json -o runtime-results.json
+commscheduler replay-xml schedule.xml --inputs inputs.json -o runtime-results.json
 ```
 
 The XML reader accepts allgather, alltoall, allreduce, and reduce-scatter.
@@ -23,18 +23,18 @@ limits.
 
 CPU reports retain the algorithm name from the XML attribute, up to its
 255-byte limit. The pinned native runtime clips the display name to 63
-bytes. [XML attribute storage](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/include/xml.h#L16-L33) · [Native display-name handling](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/graph/topo.cc#L761-L775)
+bytes. XML attribute storage · Native display-name handling
 
 Some legacy out-of-place ReduceScatter programs accumulate partial sums in
 the input buffer before copying the result into a separate output. To inspect
 or replay one, pass `--allow-input-writes` or call
-`read_msccl_xml(xml, allow_input_writes=True)`. The checker requires a
+`read_commscheduler_xml(xml, allow_input_writes=True)`. The checker requires a
 single-chunk accumulation to preserve the original input slot's prior
 contributors and the ReduceScatter column. Local threadblock order or a
 publishing wait must order conflicting input accesses. `check-xml` reports
 `mutates_inputs` for these programs. The native program can overwrite
 its caller's input buffer. CPU replay updates private storage and returns the
-collective outputs and their original input slots. [Pinned interpreter buffer offsets](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h#L142-L197)
+collective outputs and their original input slots. Pinned interpreter buffer offsets
 
 The same opt-in accepts a custom input accumulator when the custom
 contract authorizes it. The accumulating slot retains all its current
@@ -53,16 +53,16 @@ threadblock dependencies, checks initialized and ordered buffer accesses,
 and verifies the original input slots contributing to each output. The CPU
 instruction interpreter executes one iteration with one finite scalar per
 input chunk and returns the value and contributing slots per rank and offset.
-The Python entry points are `read_msccl_xml`, `validate_runtime_program`,
-and `replay_runtime_program`. [Pinned runtime interpreter](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/device/msccl_interpreter.h)
+The Python entry points are `read_commscheduler_xml`, `validate_runtime_program`,
+and `replay_runtime_program`. Pinned runtime interpreter
 
 ### Compare source and runtime execution
 
 ```sh
-msccl export schedule.json --format msccl-xml -o schedule.xml
-msccl replay schedule.json --inputs inputs.json --xml schedule.xml
+commscheduler export schedule.json --format commscheduler-xml -o schedule.xml
+commscheduler replay schedule.json --inputs inputs.json --xml schedule.xml
 printf '%s\n' '[[2], [3], [5]]' | \
-  msccl replay gather.json --inputs - --padded gather-runtime.json
+  commscheduler replay gather.json --inputs - --padded gather-runtime.json
 ```
 
 `replay` runs the Plan's CPU reference interpreter and reports its numeric values, original input offsets, and round statistics. With `--xml` or `--padded`, it also replays the runtime instructions and requires every output scalar and its exact contributors to match the Plan. A mismatch identifies the first differing rank and scalar offset. Use `--elements-per-chunk` for aligned multi-element vectors and `--element-bytes` to set runtime message sizing.
@@ -72,7 +72,7 @@ Both executions use finite Python arithmetic in their own operand order. The com
 ### Set an explicit numeric width
 
 ```sh
-msccl replay schedule.json --inputs inputs.json --xml schedule.xml --dtype float16
+commscheduler replay schedule.json --inputs inputs.json --xml schedule.xml --dtype float16
 ```
 
 `--dtype` applies to both the CPU reference and instruction replay. Floating-point inputs and each addition round to the chosen format, with ties to even. Floating-point results that exceed the format's finite range raise an error. Integer input values must fit the selected signed or unsigned width, and arithmetic wraps at that width. The runtime message layout uses the datatype's byte width. An explicit `--element-bytes` must agree with it. The Python replay functions accept the same `dtype` keyword using the `DType` enum from authored schedules.
@@ -80,17 +80,17 @@ msccl replay schedule.json --inputs inputs.json --xml schedule.xml --dtype float
 ### Read per-rank binary buffers
 
 ```sh
-msccl replay schedule.json --binary-inputs input-buffers/buffers.json --xml schedule.xml
+commscheduler replay schedule.json --binary-inputs input-buffers/buffers.json --xml schedule.xml
 ```
 
-The `msccl.rank-buffers/v2` manifest declares `dtype`, `byte_order` (`little` or `big`), and `elements_per_chunk`. Its `ranks` array follows communicator rank order. Each entry gives a relative `.bin` asset, the scalar count in `elements`, and the file's `sha256` digest. A zero-element rank uses an empty file. Replay checks the byte count, digest, and whole-chunk alignment before interpreting the data. It infers the datatype and chunk width from the manifest. Python exposes `RankBuffers`, `load_rank_buffers`, and `write_rank_buffers` for exchanging these files.
+The `commscheduler.rank-buffers/v2` manifest declares `dtype`, `byte_order` (`little` or `big`), and `elements_per_chunk`. Its `ranks` array follows communicator rank order. Each entry gives a relative `.bin` asset, the scalar count in `elements`, and the file's `sha256` digest. A zero-element rank uses an empty file. Replay checks the byte count, digest, and whole-chunk alignment before interpreting the data. It infers the datatype and chunk width from the manifest. Python exposes `RankBuffers`, `load_rank_buffers`, and `write_rank_buffers` for exchanging these files.
 
 Add `--binary-output result-buffers` to publish typed output files in a new directory. The JSON report still gives the values and original input offsets. The generated manifest records the same datatype and chunk width. The output uses the input's byte order when available and defaults to little endian for JSON input. Set `--output-byte-order` to choose explicitly.
 
 ### Select a verified runtime program
 
 ```sh
-msccl select-runtime examples/runtime-catalog/catalog.json allreduce \
+commscheduler select-runtime examples/runtime-catalog/catalog.json allreduce \
   --ranks 2 --count 9 --element-bytes 4
 ```
 
@@ -109,7 +109,7 @@ program, also provide the request with `--spec`. In Python,
 `load_runtime_catalog(path).select(CatalogQuery(...))` returns a verified
 entry, and `.inspect(query)` provides diagnostics for every entry. [Runtime call geometry](runtime.md#check-the-memory-layout-for-a-stock-call)
 The AllToAll name `2D` invokes a separate native implementation and is reserved
-outside the catalog's verified XML programs. [Pinned AllToAll dispatcher](https://github.com/microsoft/msccl/blob/ed4d30a87e955bdf76116242574908eb85dad32a/src/collectives/all_to_all.cc#L45-L106)
+outside the catalog's verified XML programs. Pinned AllToAll dispatcher
 For legacy input accumulators, opt in at the catalog entry with
 `"allow_input_writes": true` and at selection or message replay with
 `--allow-input-writes` (Python `CatalogQuery(allow_input_writes=True, ...)`).
@@ -134,7 +134,7 @@ program directly with `--xml`.
 
 ```sh
 printf '%s\n' '[[1,2,3,4,5,6,7,8],[8,7,6,5,4,3,2,1]]' | \
-  msccl replay-message allreduce --catalog examples/runtime-catalog/catalog.json \
+  commscheduler replay-message allreduce --catalog examples/runtime-catalog/catalog.json \
     --ranks 2 --count 8 --element-bytes 4 --inputs -
 ```
 

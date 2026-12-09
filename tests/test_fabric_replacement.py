@@ -4,19 +4,19 @@ from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     FabricPlanMigration,
     RankLocation,
     Slot,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_fabric_layout,
     migrate_fabric_plan,
-    read_msccl_xml,
+    read_commscheduler_xml,
     repair_fabric_plan,
     verify_runtime_replay,
 )
-from msccl.io import read_plan
+from commscheduler.io import read_plan
 
 ROOT = RankLocation("left", "GPU-root")
 LOCAL = RankLocation("left", "GPU-local")
@@ -82,12 +82,12 @@ class FabricReplacementTests(unittest.TestCase):
         packed = migration.pack_inputs((values, (), (), ()), elements_per_chunk=2)
         self.assertEqual(packed, ((), (), (), values))
         with self.assertRaisesRegex(ValueError, "fixed root"):
-            export_msccl_xml(repaired.plan)
+            export_commscheduler_xml(repaired.plan)
         explicit = replace(
             repaired.plan,
             request=CustomRequest((0, 0, 0, 2), (((Slot(3, 0),), (Slot(3, 1),)),) * 4),
         )
-        program = read_msccl_xml(export_msccl_xml(explicit))
+        program = read_commscheduler_xml(export_commscheduler_xml(explicit))
         replayed = verify_runtime_replay(
             explicit, program, packed, dtype="int32", elements_per_chunk=2
         )

@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_fabric_replacement import RETIRED, SPARE, spare_fixture
 
-from msccl import composed_fabric_document
-from msccl.io import plan_document
+from commscheduler import composed_fabric_document
+from commscheduler.io import plan_document
 
 _BINDING = ("--replace-device", RETIRED.host, RETIRED.device, SPARE.host, SPARE.device)
 

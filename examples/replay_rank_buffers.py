@@ -6,14 +6,14 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     RankBuffers,
     Request,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_rank_buffers,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
     write_rank_buffers,
 )
@@ -21,7 +21,7 @@ from msccl import (
 
 def main():
     plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
-    runtime = read_msccl_xml(export_msccl_xml(plan, protocol="LL128"))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL128"))
     with TemporaryDirectory() as folder:
         root = Path(folder)
         input_manifest = write_rank_buffers(

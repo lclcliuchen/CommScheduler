@@ -3,23 +3,23 @@ import unittest
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
-import msccl
-from msccl import (
+import commscheduler
+from commscheduler import (
     CustomRequest,
     Request,
     Slot,
     Topology,
     compile_plan,
     compile_program,
-    export_msccl_xml,
+    export_commscheduler_xml,
     read_program,
     replay_plan,
 )
-from msccl.check import _expected
-from msccl.io import read_topology
-from msccl.runtime_reader import (
+from commscheduler.check import _expected
+from commscheduler.io import read_topology
+from commscheduler.runtime_reader import (
     MAX_XML_BYTES,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_program,
     validate_runtime_program,
 )
@@ -89,7 +89,7 @@ def _step(
 
 class RuntimeReaderTests(unittest.TestCase):
     def test_public_xml_replay_uses_the_checked_execution_entry_point(self):
-        self.assertIs(msccl.replay_runtime_program, replay_runtime_program)
+        self.assertIs(commscheduler.replay_runtime_program, replay_runtime_program)
 
     def test_empty_local_threadblocks_keep_native_ids_and_have_no_replay_steps(self):
         root = _simple("custom", 1, [(1, 1, 0), (0, 1, 0)])
@@ -103,7 +103,7 @@ class RuntimeReaderTests(unittest.TestCase):
         spare = _block(root[1])
 
         request = CustomRequest((1, 0), (((Slot(0, 0),),),) * 2)
-        program = read_msccl_xml(_document(root))
+        program = read_commscheduler_xml(_document(root))
         stats = validate_runtime_program(program, request=request)
         self.assertEqual(stats.threadblocks, (3, 2))
         self.assertEqual(stats.instructions, (2, 1))
@@ -114,20 +114,20 @@ class RuntimeReaderTests(unittest.TestCase):
 
         send.set("depid", "0")
         with self.assertRaisesRegex(ValueError, "publishing step"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
         send.set("depid", "1")
         spare.set("recv", "0")
         with self.assertRaisesRegex(
             ValueError, "empty runtime XML threadblock cannot declare a peer"
         ):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
     def test_accepts_native_distributed_names_beyond_the_display_limit(self):
         plan = compile_plan(Topology.preset("line", 2), Request("alltoall", 1))
-        root = XML.fromstring(export_msccl_xml(plan))
+        root = XML.fromstring(export_commscheduler_xml(plan))
         name = "Alltoall(n=4)-DistributedHubAndSpoke(local=two-device,copies=2,bw=2)-steps=2"
         root.set("name", name)
-        program = read_msccl_xml(_document(root))
+        program = read_commscheduler_xml(_document(root))
         self.assertEqual(validate_runtime_program(program).name, name)
         self.assertEqual(
             replay_runtime_program(program, [[1, 2], [3, 4]]).values, ((1, 3), (2, 4))
@@ -135,16 +135,16 @@ class RuntimeReaderTests(unittest.TestCase):
 
     def test_name_attribute_limit_counts_utf8_bytes(self):
         plan = compile_plan(Topology.preset("line", 2), Request("allgather", 1))
-        root = XML.fromstring(export_msccl_xml(plan))
+        root = XML.fromstring(export_commscheduler_xml(plan))
         maximum = "é" * 127 + "x"
         root.set("name", maximum)
-        self.assertEqual(read_msccl_xml(_document(root)).stats.name, maximum)
+        self.assertEqual(read_commscheduler_xml(_document(root)).stats.name, maximum)
         root.set("name", maximum + "x")
         with self.assertRaisesRegex(ValueError, "255 printable UTF-8 bytes"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
     def assert_matches_plan(self, plan, inputs, **export_options):
-        program = read_msccl_xml(export_msccl_xml(plan, **export_options))
+        program = read_commscheduler_xml(export_commscheduler_xml(plan, **export_options))
         request = plan.request if isinstance(plan.request, CustomRequest) else None
         stats = validate_runtime_program(program, request=request)
         self.assertEqual(stats.ranks, plan.topology.ranks)
@@ -172,7 +172,7 @@ class RuntimeReaderTests(unittest.TestCase):
         self.assertEqual(default.traffic, ((0, 0, 1, 4), (0, 1, 2, 4), (0, 2, 0, 4)))
         self.assertEqual(compact.traffic, default.traffic)
 
-        alias = XML.fromstring(export_msccl_xml(plan, compact=True))
+        alias = XML.fromstring(export_commscheduler_xml(plan, compact=True))
         alias.set("inplace", "1")
         alias.attrib.pop("outofplace")
         for gpu in alias:
@@ -180,7 +180,7 @@ class RuntimeReaderTests(unittest.TestCase):
         for step in alias.findall(".//step"):
             if step.get("type") in ("r", "rcs", "rrcs"):
                 step.set("dstbuf", "i")
-        result = replay_runtime_program(read_msccl_xml(_document(alias)), inputs)
+        result = replay_runtime_program(read_commscheduler_xml(_document(alias)), inputs)
         self.assertEqual(result.values, ((10, 49, 131),) * 3)
         self.assertEqual(result.origins[0][1], (Slot(0, 1), Slot(1, 1), Slot(2, 1)))
 
@@ -195,12 +195,12 @@ class RuntimeReaderTests(unittest.TestCase):
             _step(block, "s", source=("i", peer))
             _step(block, "rrc", source=("i", rank), target=("o", 0))
         result = replay_runtime_program(
-            read_msccl_xml(_document(gathered)), ((7,), (-4,))
+            read_commscheduler_xml(_document(gathered)), ((7,), (-4,))
         )
         self.assertEqual(result.values, ((7, -4), (7, -4)))
         self.assertEqual(result.origins[1], ((Slot(0, 0),), (Slot(1, 0),)))
         result = replay_runtime_program(
-            read_msccl_xml(_document(scattered)), ((7, 11), (-4, 19))
+            read_commscheduler_xml(_document(scattered)), ((7, 11), (-4, 19))
         )
         self.assertEqual(result.values, ((3,), (30,)))
         self.assertEqual(result.origins[1], ((Slot(0, 1), Slot(1, 1)),))
@@ -229,10 +229,10 @@ class RuntimeReaderTests(unittest.TestCase):
         request = CustomRequest((1,) * 4, ((), (), (), (expected,)))
         inputs = ((1,), (2,), (3,), (4,))
         plan = compile_plan(Topology.preset("complete", 4), request)
-        xml = export_msccl_xml(plan)
+        xml = export_commscheduler_xml(plan)
         self.assertGreaterEqual(xml.count('type="nop"'), 2)
         self.assert_matches_plan(plan, inputs)
-        program = read_msccl_xml(xml)
+        program = read_commscheduler_xml(xml)
         with self.assertRaisesRegex(ValueError, "requires a CustomRequest"):
             validate_runtime_program(program)
         with self.assertRaisesRegex(ValueError, "does not match.*buffer layout"):
@@ -245,9 +245,9 @@ class RuntimeReaderTests(unittest.TestCase):
             replay_runtime_program(program, inputs, request=different)
 
     def test_xml_syntax_and_resource_limits_are_strict(self):
-        baseline = export_msccl_xml(_ring(), compact=True)
+        baseline = export_commscheduler_xml(_ring(), compact=True)
         prefixed = ("<?xml version='1.0' encoding='UTF-8'?>" + baseline).encode()
-        self.assertEqual(read_msccl_xml(prefixed).stats.ranks, 3)
+        self.assertEqual(read_commscheduler_xml(prefixed).stats.ranks, 3)
         cases = (
             ("<!DOCTYPE algo>" + baseline, "directives"),
             ("<?xml-stylesheet?>" + baseline, "declaration"),
@@ -285,21 +285,21 @@ class RuntimeReaderTests(unittest.TestCase):
                 self.subTest(diagnostic=diagnostic),
                 self.assertRaisesRegex(ValueError, diagnostic),
             ):
-                read_msccl_xml(document)
+                read_commscheduler_xml(document)
 
     def test_rejects_fifo_count_mismatch_multiple_owners_and_credit_cycle(self):
         plan = compile_plan(
             Topology.preset("ring", 2, capacity=2), Request("allgather", 2)
         )
-        root = XML.fromstring(export_msccl_xml(plan))
+        root = XML.fromstring(export_commscheduler_xml(plan))
         root.find(".//step[@type='r']").set("cnt", "1")
         with self.assertRaisesRegex(ValueError, "FIFO instruction counts do not pair"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
-        root = XML.fromstring(export_msccl_xml(plan))
+        root = XML.fromstring(export_commscheduler_xml(plan))
         _step(_block(root[0], send=1), "s", source=("i", 0))
         with self.assertRaisesRegex(ValueError, "ambiguous peer FIFO ownership"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
         root = _simple("alltoall", 6, [(6, 6, 0)] * 2)
         for rank, peer in ((0, 1), (1, 0)):
@@ -309,26 +309,26 @@ class RuntimeReaderTests(unittest.TestCase):
             for index in range(3):
                 _step(block, "r", target=("o", 3 * peer + index))
         with self.assertRaisesRegex(ValueError, "bounded peer FIFO cycle"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
     def test_rejects_bad_dependencies_uninitialized_reads_and_buffer_races(self):
         root = _simple("allreduce", 1, [(1, 1, 1)])
         _step(_block(root[0]), "cpy", ("s", 0), ("o", 0))
         with self.assertRaisesRegex(ValueError, "uninitialized buffer"):
-            validate_runtime_program(read_msccl_xml(_document(root)))
+            validate_runtime_program(read_commscheduler_xml(_document(root)))
         first = root.find(".//step")
         first.set("srcbuf", "i")
         _step(_block(root[0]), "cpy", ("i", 0), ("o", 0))
         with self.assertRaisesRegex(ValueError, "ordering its prior accesses"):
-            validate_runtime_program(read_msccl_xml(_document(root)))
+            validate_runtime_program(read_commscheduler_xml(_document(root)))
         second = root[0][1][0]
         second.set("depid", "0")
         second.set("deps", "0")
         with self.assertRaisesRegex(ValueError, "publishing step"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
         first.set("hasdep", "1")
         self.assertEqual(
-            replay_runtime_program(read_msccl_xml(_document(root)), ((6,),)).values,
+            replay_runtime_program(read_commscheduler_xml(_document(root)), ((6,),)).values,
             ((6,),),
         )
 
@@ -339,18 +339,18 @@ class RuntimeReaderTests(unittest.TestCase):
         producer = _step(_block(root[0]), "cpy", ("i", 0), ("s", 0), publish=1)
         consumer = _step(_block(root[0]), "cpy", ("s", 0), ("o", 0))
         with self.assertRaisesRegex(ValueError, "without ordering its writer"):
-            validate_runtime_program(read_msccl_xml(_document(root)))
+            validate_runtime_program(read_commscheduler_xml(_document(root)))
         consumer.set("depid", "0")
         with self.assertRaisesRegex(ValueError, "needs both a block and a step"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
         consumer.set("deps", "0")
         self.assertEqual(
-            replay_runtime_program(read_msccl_xml(_document(root)), ((23,),)).values,
+            replay_runtime_program(read_commscheduler_xml(_document(root)), ((23,),)).values,
             ((23,),),
         )
         producer.set("dstbuf", "i")
         with self.assertRaisesRegex(ValueError, "may not write its input"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
     def test_reader_rejects_ambiguous_reduction_fusion_and_unapplied_nops(self):
         root = _simple("allreduce", 4, [(4, 4, 2)])
@@ -360,25 +360,25 @@ class RuntimeReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "adjacent reductions have ambiguous counts"
         ):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
         root = _simple("allreduce", 1, [(1, 1, 0)])
         _step(_block(root[0]), "cpy", ("i", 0), ("o", 0), publish=1)
         _step(_block(root[0]), "nop", count=0, wait=(0, 0))
         with self.assertRaisesRegex(ValueError, "unapplied nop dependency"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
-        compact = XML.fromstring(export_msccl_xml(_ring(), compact=True))
+        compact = XML.fromstring(export_commscheduler_xml(_ring(), compact=True))
         compact.find(".//step[@type='rrcs']").set("cnt", "2")
         with self.assertRaisesRegex(ValueError, "fused .* require a single chunk"):
-            read_msccl_xml(_document(compact))
+            read_commscheduler_xml(_document(compact))
 
     def test_symbolic_provenance_rejects_equal_numeric_values_from_wrong_slots(self):
         root = _simple("allreduce", 2, [(2, 2, 2)])
         block = _block(root[0])
         _step(block, "cpy", ("i", 1), ("o", 0))
         _step(block, "cpy", ("i", 0), ("o", 1))
-        program = read_msccl_xml(_document(root))
+        program = read_commscheduler_xml(_document(root))
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
             replay_runtime_program(program, ((5, 5),))
 
@@ -387,10 +387,10 @@ class RuntimeReaderTests(unittest.TestCase):
         _step(block, "cpy", ("i", 0), ("s", 0))
         _step(block, "re", ("s", 0), ("o", 0))
         with self.assertRaisesRegex(ValueError, "original input more than once"):
-            validate_runtime_program(read_msccl_xml(_document(root)))
+            validate_runtime_program(read_commscheduler_xml(_document(root)))
 
     def test_numeric_inputs_are_checked_before_execution(self):
-        program = read_msccl_xml(export_msccl_xml(_ring()))
+        program = read_commscheduler_xml(export_commscheduler_xml(_ring()))
         for inputs, diagnostic in (
             (None, "requires numeric inputs"),
             ((), "one numeric input array"),

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     Request,
@@ -15,8 +15,8 @@ from msccl import (
     replay_plan,
     restrict_nvidia_peer_access,
 )
-from msccl.io import read_topology
-from msccl.topology_import import parse_nvidia_smi_topology
+from commscheduler.io import read_topology
+from commscheduler.topology_import import parse_nvidia_smi_topology
 
 _TOPOLOGY = Path(__file__).resolve().parents[1] / "examples/numa-dual-socket.txt"
 _PEERS = """

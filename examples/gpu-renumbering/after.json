@@ -1,5 +1,5 @@
 {
-  "format": "msccl.fabric-layout/v2",
+  "format": "commscheduler.fabric-layout/v2",
   "hosts": [
     {
       "name": "trainer",

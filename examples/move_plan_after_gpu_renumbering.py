@@ -5,14 +5,14 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     Request,
     Slot,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_fabric_layout,
     migrate_fabric_plan,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -30,7 +30,7 @@ def main():
         tuple(rank * 100 + index for index in range(ranks * width))
         for rank in range(ranks)
     )
-    program = read_msccl_xml(export_msccl_xml(migration.plan))
+    program = read_commscheduler_xml(export_commscheduler_xml(migration.plan))
     replay = verify_runtime_replay(
         migration.plan,
         program,

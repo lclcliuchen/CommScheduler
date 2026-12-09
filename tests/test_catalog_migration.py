@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     CustomRequest,
     FabricHost,
@@ -17,15 +17,15 @@ from msccl import (
     Topology,
     compile_plan,
     compose_fabric,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_runtime_catalog,
     replay_runtime_message,
     select_fabric_devices,
 )
-from msccl.catalog import CATALOG_FORMAT
-from msccl.catalog_capacity import message_spans
-from msccl.catalog_migration import migrate_fabric_catalog
-from msccl.io import custom_collective_document
+from commscheduler.catalog import CATALOG_FORMAT
+from commscheduler.catalog_capacity import message_spans
+from commscheduler.catalog_migration import migrate_fabric_catalog
+from commscheduler.io import custom_collective_document
 
 
 def _line_fabrics():
@@ -74,7 +74,7 @@ class CatalogMigrationTests(unittest.TestCase):
     def test_moves_batched_assets_and_preserves_typed_selection(self):
         source, target = _line_fabrics()
         plan = compile_plan(source.topology, Request("alltoall", 1))
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan, max_bytes=128, protocol="LL128", batch=True
         ).encode()
         original = self.add(
@@ -196,14 +196,14 @@ class CatalogMigrationTests(unittest.TestCase):
         source, target = _line_fabrics()
         self.add(
             "accepted",
-            export_msccl_xml(
+            export_commscheduler_xml(
                 compile_plan(source.topology, Request("allgather", 1)), batch=False
             ).encode(),
             priority=1,
         )
         bad = self.add(
             "missing-links",
-            export_msccl_xml(
+            export_commscheduler_xml(
                 compile_plan(Topology.preset("complete", 4), Request("alltoall", 1)),
                 batch=False,
             ).encode(),
@@ -223,7 +223,7 @@ class CatalogMigrationTests(unittest.TestCase):
         source, target = _line_fabrics()
         self.add(
             "exchange",
-            export_msccl_xml(
+            export_commscheduler_xml(
                 compile_plan(source.topology, Request("allgather", 1)), batch=False
             ).encode(),
         )

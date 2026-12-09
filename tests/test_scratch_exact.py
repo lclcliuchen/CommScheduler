@@ -4,15 +4,15 @@ from importlib.util import find_spec
 from itertools import combinations, product
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     Request,
     ScratchAllocationError,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
 )
-from msccl.exact import _exact_deadline, _ExactUnproved
-from msccl.scratch import _exact_offsets, _greedy_offsets, _Lifetime, _verify_placement
+from commscheduler.exact import _exact_deadline, _ExactUnproved
+from commscheduler.scratch import _exact_offsets, _greedy_offsets, _Lifetime, _verify_placement
 
 
 def _lifetimes(widths, predecessors):
@@ -48,8 +48,8 @@ class ExactScratchBoundaryTests(unittest.TestCase):
         regions = _lifetimes((3, 2), (set(), {0}))
         with patch.dict(sys.modules, {"z3": None}):
             self.assertEqual(
-                export_msccl_xml(plan, exact_scratch=True, max_scratch_slots=0),
-                export_msccl_xml(plan),
+                export_commscheduler_xml(plan, exact_scratch=True, max_scratch_slots=0),
+                export_commscheduler_xml(plan),
             )
             self.assertEqual(
                 _exact_offsets(regions, 3, _exact_deadline(2000)), ((0, 0), 3)
@@ -59,7 +59,7 @@ class ExactScratchBoundaryTests(unittest.TestCase):
         regions = _lifetimes((3, 1, 2), (set(), {0}, {0}))
         with patch.dict(sys.modules, {"z3": None}):
             with self.assertRaisesRegex(
-                ScratchAllocationError, "install msccl-planner"
+                ScratchAllocationError, "install commscheduler-planner"
             ) as error:
                 _exact_offsets(regions, 3, _exact_deadline(2000))
             self.assertEqual(error.exception.reason, "dependency")
@@ -75,7 +75,7 @@ class ExactScratchBoundaryTests(unittest.TestCase):
             _exact_offsets(regions, 3, 0)
         self.assertEqual(error.exception.reason, "timeout")
         with (
-            patch("msccl.scratch._MAX_MODEL_TERMS", 2),
+            patch("commscheduler.scratch._MAX_MODEL_TERMS", 2),
             self.assertRaisesRegex(ScratchAllocationError, "model size limit") as error,
         ):
             _exact_offsets(regions, 3, _exact_deadline(2000))
@@ -99,7 +99,7 @@ class ExactScratchBoundaryTests(unittest.TestCase):
                 self.subTest(kwargs=kwargs),
                 self.assertRaisesRegex(ValueError, diagnostic),
             ):
-                export_msccl_xml(plan, **kwargs)
+                export_commscheduler_xml(plan, **kwargs)
 
 
 class UniformScratchTests(unittest.TestCase):
@@ -189,7 +189,7 @@ class ExactScratchSolverTests(unittest.TestCase):
         regions = _lifetimes((3, 1, 2), (set(), {0}, {0}))
         with (
             patch(
-                "msccl.scratch._ScratchEncoding.witness",
+                "commscheduler.scratch._ScratchEncoding.witness",
                 side_effect=_ExactUnproved("solver-unknown", "injected interruption"),
             ),
             self.assertRaisesRegex(

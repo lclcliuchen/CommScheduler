@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from test_distributed import _HOSTS, _REPO, _TOPOLOGY, _expected, _fixture, _inputs
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     RankGroup,
     Request,
@@ -20,9 +20,9 @@ from msccl import (
     compile_distributed_alltoall,
     compile_plan,
     distributed_alltoall_document,
-    export_msccl_xml,
+    export_commscheduler_xml,
     read_distributed_alltoall,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
@@ -101,7 +101,7 @@ class DistributedExactOptionsTests(unittest.TestCase):
 
     def test_work_and_time_budgets_are_distinct_from_unsatisfiability(self):
         topology, hosts = _fixture()
-        with patch("msccl.distributed_exact._Encoding") as encoding:
+        with patch("commscheduler.distributed_exact._Encoding") as encoding:
             with self.assertRaisesRegex(
                 ValueError, "work item budget.*minimum remains unproved"
             ) as work:
@@ -111,7 +111,7 @@ class DistributedExactOptionsTests(unittest.TestCase):
             encoding.assert_not_called()
         self.assertEqual(work.exception.reason, "work-limit")
         with (
-            patch("msccl.distributed._exact_deadline", return_value=0),
+            patch("commscheduler.distributed._exact_deadline", return_value=0),
             self.assertRaisesRegex(ValueError, "timed out") as timeout,
         ):
             compile_distributed_alltoall(topology, hosts, mode="exact", max_rounds=8)
@@ -158,7 +158,7 @@ class DistributedExactTests(unittest.TestCase):
                 witness = distributed_alltoall_document(exact)
                 self.assertEqual(read_distributed_alltoall(witness), exact)
                 result = replay_runtime_program(
-                    read_msccl_xml(export_msccl_xml(exact.plan)), inputs
+                    read_commscheduler_xml(export_commscheduler_xml(exact.plan)), inputs
                 )
                 self.assertEqual((result.values, result.origins), (expected, origins))
 
@@ -208,7 +208,7 @@ class DistributedExactTests(unittest.TestCase):
         command = [
             sys.executable,
             "-m",
-            "msccl",
+            "commscheduler",
             "plan-distributed-alltoall",
             "--topology",
             _TOPOLOGY,
@@ -240,7 +240,7 @@ class DistributedExactTests(unittest.TestCase):
             self.assertIn("unsatisfiable for the candidate routes", failure.stderr)
             self.assertEqual(file.read_bytes(), retained)
             verified = subprocess.run(
-                [sys.executable, "-m", "msccl", "check-distributed", file],
+                [sys.executable, "-m", "commscheduler", "check-distributed", file],
                 cwd=_REPO,
                 capture_output=True,
                 text=True,

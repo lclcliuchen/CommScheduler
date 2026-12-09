@@ -5,18 +5,18 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     FabricPlanMigration,
     RankLocation,
     Slot,
     broadcast_as_custom_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_fabric_layout,
-    read_msccl_xml,
+    read_commscheduler_xml,
     repair_fabric_plan,
     verify_runtime_replay,
 )
-from msccl.io import read_plan
+from commscheduler.io import read_plan
 
 _FIXTURE = Path(__file__).resolve().with_name("fabric-spare")
 
@@ -44,7 +44,7 @@ def main():
     explicit = broadcast_as_custom_plan(result.plan)
     values = (11, -4, 37, -26)
     packed = migration.pack_inputs((values, (), (), ()), elements_per_chunk=2)
-    program = read_msccl_xml(export_msccl_xml(explicit))
+    program = read_commscheduler_xml(export_commscheduler_xml(explicit))
     replayed = verify_runtime_replay(
         explicit, program, packed, dtype="int32", elements_per_chunk=2
     )

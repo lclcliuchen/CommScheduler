@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 from test_fused_reduction import replay_fused_xml
 from test_hierarchical_exact import GROUPS, TOPOLOGY, shared_rails
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     FusedReductionError,
     FusedReductionTrace,
@@ -29,7 +29,7 @@ from msccl import (
     export_fused_reduction_xml,
     fused_reduction_document,
     read_fused_reduction,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_message,
     validate_fused_reduction,
@@ -147,7 +147,7 @@ class HostedFusedTraceTests(unittest.TestCase):
         self.assertEqual(len(root.findall(".//step[@type='rrc']")), 6)
         self.assertEqual(len(root.findall(".//step[@type='r']")), 2)
         values = ((2, 7), (3, 11), (5, 13), (7, 17))
-        program = read_msccl_xml(xml)
+        program = read_commscheduler_xml(xml)
         replay = replay_runtime_message(
             program, CatalogQuery("allreduce", 4, 2, 4), values
         )
@@ -214,7 +214,7 @@ class HostedFusedSynthesisTests(unittest.TestCase):
     def test_cli_checks_host_and_fabric_metadata_before_export(self):
         def run(*arguments, check=True):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", *arguments],
+                [sys.executable, "-m", "commscheduler", *arguments],
                 check=check,
                 capture_output=True,
                 text=True,

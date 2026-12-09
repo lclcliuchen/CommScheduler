@@ -10,7 +10,7 @@ from xml.etree import ElementTree as XML
 
 from test_runtime_reader import _block, _document, _simple, _step
 
-from msccl import (
+from commscheduler import (
     CatalogEntry,
     CatalogQuery,
     Request,
@@ -19,14 +19,14 @@ from msccl import (
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     replay_runtime_program,
     validate_runtime_program,
 )
-from msccl.io import plan_document
-from msccl.runtime_reader import _execute_chunks
+from commscheduler.io import plan_document
+from commscheduler.runtime_reader import _execute_chunks
 
 
 def _send_first_exchange(protocol, chunks):
@@ -67,7 +67,7 @@ def _entry(program, id, priority=0, **options):
 class RuntimeProtocolTests(unittest.TestCase):
     def test_low_latency_export_values_and_all_contributor_slots(self):
         plan = _program()
-        plain = read_msccl_xml(export_msccl_xml(plan, channels=2, reuse_scratch=True))
+        plain = read_commscheduler_xml(export_commscheduler_xml(plan, channels=2, reuse_scratch=True))
         self.assertEqual(plain.stats.protocol, RuntimeProtocol.SIMPLE)
         inputs = [[rank * 100 + index for index in range(15)] for rank in range(3)]
         expected = (tuple(300 + 3 * offset for offset in range(15)),) * 3
@@ -81,10 +81,10 @@ class RuntimeProtocolTests(unittest.TestCase):
             (RuntimeProtocol.LL128, 576000),
         ):
             with self.subTest(protocol=protocol):
-                document = export_msccl_xml(
+                document = export_commscheduler_xml(
                     plan, protocol=protocol, channels=2, reuse_scratch=True
                 )
-                low = read_msccl_xml(document)
+                low = read_commscheduler_xml(document)
                 self.assertIs(low.stats.protocol, protocol)
                 self.assertEqual(low.stats.max_bytes, 3 * data + 1)
                 self.assertEqual(low.stats.protocol.data_bytes_per_step, data)
@@ -114,7 +114,7 @@ class RuntimeProtocolTests(unittest.TestCase):
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
                 xml = _send_first_exchange(protocol, 8)
-                program = read_msccl_xml(xml)
+                program = read_commscheduler_xml(xml)
                 inputs = [list(range(16)), list(range(100, 116))]
                 result = replay_runtime_program(program, inputs)
                 expected = (
@@ -123,9 +123,9 @@ class RuntimeProtocolTests(unittest.TestCase):
                 )
                 self.assertEqual(result.values, expected)
                 with self.assertRaisesRegex(ValueError, "bounded peer FIFO cycle"):
-                    read_msccl_xml(_send_first_exchange(protocol, 9))
+                    read_commscheduler_xml(_send_first_exchange(protocol, 9))
                 with self.assertRaisesRegex(ValueError, "bounded peer FIFO cycle"):
-                    read_msccl_xml(xml.replace(f'proto="{protocol}"', 'proto="Simple"'))
+                    read_commscheduler_xml(xml.replace(f'proto="{protocol}"', 'proto="Simple"'))
 
     def test_protocol_profile_has_half_open_window_and_whole_scalar_alignment(self):
         plan = _program("alltoall")
@@ -133,18 +133,18 @@ class RuntimeProtocolTests(unittest.TestCase):
         chunks = ranks * plan.request.chunks
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
-                compact_window = export_msccl_xml(plan, protocol=protocol, max_bytes=81)
-                self.assertEqual(read_msccl_xml(compact_window).stats.max_bytes, 81)
+                compact_window = export_commscheduler_xml(plan, protocol=protocol, max_bytes=81)
+                self.assertEqual(read_commscheduler_xml(compact_window).stats.max_bytes, 81)
                 size = chunks * protocol.data_bytes_per_step * 65_536
-                baseline = export_msccl_xml(
+                baseline = export_commscheduler_xml(
                     plan, protocol=protocol, max_bytes=size + 100
                 )
-                self.assertEqual(read_msccl_xml(baseline).stats.max_bytes, size + 1)
+                self.assertEqual(read_commscheduler_xml(baseline).stats.max_bytes, size + 1)
                 wide_xml = baseline.replace(
                     f'maxBytes="{size + 1}"',
                     f'maxBytes="{size + 100}"',
                 )
-                program = read_msccl_xml(wide_xml)
+                program = read_commscheduler_xml(wide_xml)
                 self.assertEqual(program.stats.supported_max_bytes, size + 1)
                 entry = _entry(
                     baseline, f"low-{protocol.value.lower()}", min_bytes=size
@@ -160,7 +160,7 @@ class RuntimeProtocolTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "grid iteration limit"):
                     replay_runtime_message(program, beyond, [])
 
-                plain = export_msccl_xml(plan, max_bytes=size + 100)
+                plain = export_commscheduler_xml(plan, max_bytes=size + 100)
                 simple = _entry(plain, "simple", min_bytes=size + 1)
                 low = _entry(wide_xml, "low")
                 catalog = RuntimeCatalog((simple, low))
@@ -188,9 +188,9 @@ class RuntimeProtocolTests(unittest.TestCase):
         protocol = RuntimeProtocol.LL128
         plan = _program()
         near_grid_limit = plan.request.chunks * protocol.data_bytes_per_step * 65_536
-        xml = export_msccl_xml(plan, protocol=protocol, max_bytes=near_grid_limit + 1)
+        xml = export_commscheduler_xml(plan, protocol=protocol, max_bytes=near_grid_limit + 1)
         self.assertEqual(
-            read_msccl_xml(xml).stats.supported_max_bytes, near_grid_limit + 1
+            read_commscheduler_xml(xml).stats.supported_max_bytes, near_grid_limit + 1
         )
         with self.assertRaisesRegex(ValueError, "unreachable byte window for float64"):
             _entry(xml, "unreachable", min_bytes=1 << 34, dtypes=("float64",))
@@ -204,7 +204,7 @@ class RuntimeProtocolTests(unittest.TestCase):
         plan = compile_plan(Topology.preset("complete", 2), Request("alltoall", 1))
         protocol = RuntimeProtocol.LL
         step = 4096
-        document = export_msccl_xml(plan, protocol=protocol, max_bytes=256 * 1024)
+        document = export_commscheduler_xml(plan, protocol=protocol, max_bytes=256 * 1024)
         catalog = RuntimeCatalog((_entry(document, "multi"),))
         for width, slices in (
             (step - 1, (step - 1,)),
@@ -219,7 +219,7 @@ class RuntimeProtocolTests(unittest.TestCase):
                 ]
                 query = CatalogQuery("alltoall", 2, width, 8, protocol=protocol)
                 with patch(
-                    "msccl.message._execute_chunks", wraps=_execute_chunks
+                    "commscheduler.message._execute_chunks", wraps=_execute_chunks
                 ) as replay:
                     result = replay_runtime_message(catalog, query, values)
                 self.assertEqual(result.grid_iterations, len(slices))
@@ -246,7 +246,7 @@ class RuntimeProtocolTests(unittest.TestCase):
                     )
 
         old_window = _entry(
-            export_msccl_xml(plan, protocol=protocol, max_bytes=2 * 32768 + 1), "old"
+            export_commscheduler_xml(plan, protocol=protocol, max_bytes=2 * 32768 + 1), "old"
         )
         past = CatalogQuery("alltoall", 2, step + 1, 8)
         self.assertIsNone(RuntimeCatalog((old_window,)).select(past))
@@ -254,28 +254,28 @@ class RuntimeProtocolTests(unittest.TestCase):
             replay_runtime_message(old_window.program, past, [])
 
     def test_low_latency_certificate_rejects_aliases_batch_and_stale_dependencies(self):
-        xml = export_msccl_xml(_program(), protocol="LL")
+        xml = export_commscheduler_xml(_program(), protocol="LL")
         inplace = _send_first_exchange(RuntimeProtocol.LL, 2).replace(
             'inplace="0"', 'inplace="1"'
         )
         with self.assertRaisesRegex(
             ValueError, "in-place runtime XML requires allreduce"
         ):
-            read_msccl_xml(inplace)
+            read_commscheduler_xml(inplace)
         root = XML.fromstring(xml)
         root.find(".//step[@type='re']").set("cnt", "2")
         with self.assertRaisesRegex(ValueError, "reductions require a single chunk"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
         root = XML.fromstring(xml)
         for step in root.findall(".//step"):
             step.set("hasdep", "0")
         with self.assertRaisesRegex(ValueError, "publishing step"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
         singleton = compile_plan(Topology(1, ()), Request("allreduce", 1))
         with self.assertRaisesRegex(ValueError, "multiple ranks"):
-            export_msccl_xml(singleton, protocol="LL")
+            export_commscheduler_xml(singleton, protocol="LL")
         self.assertIs(
-            validate_runtime_program(read_msccl_xml(xml)).protocol, RuntimeProtocol.LL
+            validate_runtime_program(read_commscheduler_xml(xml)).protocol, RuntimeProtocol.LL
         )
 
     def test_rejects_malformed_protocol_and_native_layout_declarations(self):
@@ -322,23 +322,23 @@ class RuntimeProtocolTests(unittest.TestCase):
         )
         for document, issue in cases:
             with self.subTest(issue=issue), self.assertRaisesRegex(ValueError, issue):
-                read_msccl_xml(document)
+                read_commscheduler_xml(document)
 
         parsed[0][1].set("id", "0")
         with self.assertRaisesRegex(ValueError, "repeats rank 0 threadblock"):
-            read_msccl_xml(_document(parsed))
+            read_commscheduler_xml(_document(parsed))
         parsed[0][1].set("id", "1")
         for _ in range(257):
             _step(parsed[0][1], "cpy", source=("i", 0), target=("o", 0))
         with self.assertRaisesRegex(ValueError, "at most 256 steps"):
-            read_msccl_xml(_document(parsed))
+            read_commscheduler_xml(_document(parsed))
         parsed = XML.fromstring(baseline)
         parsed.set("maxBytes", str((1 << 63) - 1))
         parsed[0].set("s_chunks", "3")
         with self.assertRaisesRegex(
             ValueError, "scratch allocation exceeds native size range"
         ):
-            read_msccl_xml(_document(parsed))
+            read_commscheduler_xml(_document(parsed))
 
     def test_ll_dependency_budget_and_unmatched_credit_sequences(self):
         def many_waits(nops):
@@ -352,19 +352,19 @@ class RuntimeProtocolTests(unittest.TestCase):
             _step(reader, "cpy", source=("s", 0), target=("o", 0), wait=(0, 0))
             return root
 
-        read_msccl_xml(_document(many_waits(63)))
+        read_commscheduler_xml(_document(many_waits(63)))
         with self.assertRaisesRegex(ValueError, "bounded dependency list"):
-            read_msccl_xml(_document(many_waits(64)))
+            read_commscheduler_xml(_document(many_waits(64)))
         root = many_waits(1)
         root[0][1][0].set("hasdep", "1")
         with self.assertRaisesRegex(ValueError, "nop must wait without publishing"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
 
         exchange = _send_first_exchange(RuntimeProtocol.LL128, 2)
         root = XML.fromstring(exchange)
         root[1][0].remove(root[1][0][-1])
         with self.assertRaisesRegex(ValueError, "FIFO instruction counts do not pair"):
-            read_msccl_xml(_document(root))
+            read_commscheduler_xml(_document(root))
         for path, value, reason in (
             ("_MAX_BLOCKS", 1, "per-rank threadblock limit"),
             ("_MAX_PEERS", 0, "channel peer limit"),
@@ -373,10 +373,10 @@ class RuntimeProtocolTests(unittest.TestCase):
         ):
             with (
                 self.subTest(path=path),
-                patch(f"msccl.runtime_reader.{path}", value),
+                patch(f"commscheduler.runtime_reader.{path}", value),
                 self.assertRaisesRegex(ValueError, reason),
             ):
-                read_msccl_xml(exchange)
+                read_commscheduler_xml(exchange)
 
     def test_cli_round_trips_verified_protocol_selection(self):
         root = Path(__file__).resolve().parents[1]
@@ -386,11 +386,11 @@ class RuntimeProtocolTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "export",
                     "-",
                     "--format",
-                    "msccl-xml",
+                    "commscheduler-xml",
                     "--protocol",
                     "LL128",
                 ],
@@ -401,7 +401,7 @@ class RuntimeProtocolTests(unittest.TestCase):
             fixture = Path(directory) / "candidate.xml"
             fixture.write_text(document)
             inspected = subprocess.check_output(
-                [sys.executable, "-m", "msccl", "check-xml", str(fixture)],
+                [sys.executable, "-m", "commscheduler", "check-xml", str(fixture)],
                 cwd=root,
                 text=True,
             )
@@ -409,7 +409,7 @@ class RuntimeProtocolTests(unittest.TestCase):
             command = [
                 sys.executable,
                 "-m",
-                "msccl",
+                "commscheduler",
                 "replay-message",
                 "allreduce",
                 "--xml",

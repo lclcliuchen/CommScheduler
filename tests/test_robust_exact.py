@@ -4,8 +4,8 @@ import unittest
 from importlib.util import find_spec
 from unittest.mock import patch
 
-from msccl import exact
-from msccl.model import (
+from commscheduler import exact
+from commscheduler.model import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -14,15 +14,15 @@ from msccl.model import (
     Topology,
     Transfer,
 )
-from msccl.performance import (
+from commscheduler.performance import (
     GroupPerformance,
     LinkPerformance,
     PerformanceProfile,
     ReductionPerformance,
 )
-from msccl.planner import compile_plan
-from msccl.replay import replay_plan
-from msccl.robust_exact import (
+from commscheduler.planner import compile_plan
+from commscheduler.replay import replay_plan
+from commscheduler.robust_exact import (
     synthesize_variant_layouts_by_cost,
     synthesize_variant_message_costs,
     synthesize_variant_plan_by_cost,

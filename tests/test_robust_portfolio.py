@@ -4,16 +4,16 @@ import unittest
 from dataclasses import replace
 from itertools import combinations, product
 
-from msccl.model import CapacityGroup, Link, Request, Topology
-from msccl.performance import (
+from commscheduler.model import CapacityGroup, Link, Request, Topology
+from commscheduler.performance import (
     GroupPerformance,
     LinkPerformance,
     PerformanceProfile,
     _Budget,
 )
-from msccl.planner import compile_plan
-from msccl.replay import replay_plan
-from msccl.robust_portfolio import (
+from commscheduler.planner import compile_plan
+from commscheduler.replay import replay_plan
+from commscheduler.robust_portfolio import (
     _minimum_cover,
     quote_variant_portfolio,
     select_variant_portfolio,

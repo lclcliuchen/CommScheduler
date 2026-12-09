@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_runtime_batches import _exchange
 
-from msccl import RuntimeProtocol
+from commscheduler import RuntimeProtocol
 
 
 class RuntimeTrafficCLITests(unittest.TestCase):
@@ -26,7 +26,7 @@ class RuntimeTrafficCLITests(unittest.TestCase):
         result = command(*flags, "--xml", "-", stdin=xml)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual(report["format"], "msccl.runtime-traffic/v1")
+        self.assertEqual(report["format"], "commscheduler.runtime-traffic/v1")
         self.assertIsNone(report["catalog_entry"])
         self.assertEqual(
             (report["chunk_bytes"], report["total_payload_bytes"]), (64, 384)
@@ -51,7 +51,7 @@ class RuntimeTrafficCLITests(unittest.TestCase):
             catalog.write_text(
                 json.dumps(
                     {
-                        "format": "msccl.runtime-catalog/v2",
+                        "format": "commscheduler.runtime-catalog/v2",
                         "entries": [
                             {
                                 "id": "grouped",

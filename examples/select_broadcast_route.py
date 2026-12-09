@@ -5,8 +5,8 @@
 import json
 from pathlib import Path
 
-from msccl import Slot, read_performance_profile, replay_plan, select_plan_by_cost
-from msccl.io import read_plan
+from commscheduler import Slot, read_performance_profile, replay_plan, select_plan_by_cost
+from commscheduler.io import read_plan
 
 
 def main():

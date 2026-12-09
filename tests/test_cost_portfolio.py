@@ -12,7 +12,7 @@ from unittest.mock import patch
 from test_performance import _PROFILE, _REPO, _fixture
 from test_performance_exact import exhaustive_broadcast_cost
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     CustomRequest,
     LinkPerformance,
@@ -32,9 +32,9 @@ from msccl import (
     synthesize_plan_by_cost,
     verify_cost_portfolio,
 )
-from msccl.cost_portfolio import MAX_PORTFOLIO_SIZES
-from msccl.exact import _Encoding, _ExactUnproved
-from msccl.performance_exact import _CostSession
+from commscheduler.cost_portfolio import MAX_PORTFOLIO_SIZES
+from commscheduler.exact import _Encoding, _ExactUnproved
+from commscheduler.performance_exact import _CostSession
 
 _SIZES = (384, 388, 400, 2400, 4800)
 _ALLOWED = {"element_bytes": 4, "max_rounds": 2, "timeout_ms": 2500}
@@ -76,7 +76,7 @@ class PortfolioContracts(unittest.TestCase):
             base = [
                 sys.executable,
                 "-m",
-                "msccl",
+                "commscheduler",
                 "export-portfolio-catalog",
                 str(source),
             ]
@@ -475,7 +475,7 @@ class PortfolioSynthesis(unittest.TestCase):
     def test_cli_verify_selection_and_runtime_catalog(self):
         def cli(*args, check=True):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", *args],
+                [sys.executable, "-m", "commscheduler", *args],
                 check=check,
                 text=True,
                 capture_output=True,

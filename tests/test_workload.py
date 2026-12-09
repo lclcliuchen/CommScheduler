@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CatalogQuery,
     Request,
@@ -21,9 +21,9 @@ from msccl import (
     WorkloadPlanningError,
     compile_plan,
     compile_workload,
-    export_msccl_xml,
+    export_commscheduler_xml,
     place_workload,
-    read_msccl_xml,
+    read_commscheduler_xml,
     read_workload_jobs,
     read_workload_schedule,
     replay_plan,
@@ -31,8 +31,8 @@ from msccl import (
     validate_workload,
     workload_schedule_document,
 )
-from msccl.exact import _ExactUnproved
-from msccl.io import plan_document, read_plan, topology_document
+from commscheduler.exact import _ExactUnproved
+from commscheduler.io import plan_document, read_plan, topology_document
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -134,7 +134,7 @@ class PlacedWorkloadTests(unittest.TestCase):
     def test_manifest_accepts_fixed_plans_and_rejects_ambiguous_routes(self):
         job = _mixed_jobs()[0]
         manifest = {
-            "format": "msccl.workload/v2",
+            "format": "commscheduler.workload/v2",
             "topology": topology_document(job.plan.topology),
             "jobs": [
                 {
@@ -177,7 +177,7 @@ class PlacedWorkloadTests(unittest.TestCase):
         self.assertEqual(
             replay_plan(plan, original).values, ((7, 10, 20), (10, 10, 20))
         )
-        xml = read_msccl_xml(export_msccl_xml(plan))
+        xml = read_commscheduler_xml(export_commscheduler_xml(plan))
         result = replay_runtime_message(
             xml, CatalogQuery("custom", 2, 3, 4, request=plan.request), original
         )
@@ -246,7 +246,7 @@ class ExactWorkloadTests(unittest.TestCase):
     def test_cli_routes_requests_and_rechecks_the_saved_witness(self):
         def run(*args, check=True):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", *args],
+                [sys.executable, "-m", "commscheduler", *args],
                 check=check,
                 text=True,
                 capture_output=True,
@@ -366,7 +366,7 @@ class ExactWorkloadTests(unittest.TestCase):
     def test_timeout_and_work_limits_do_not_report_infeasibility(self):
         jobs = _broadcast_jobs()
         with (
-            patch("msccl.authoring_exact._MAX_MODEL_TERMS", 1),
+            patch("commscheduler.authoring_exact._MAX_MODEL_TERMS", 1),
             self.assertRaises(WorkloadPlanningError) as model,
         ):
             compile_workload(jobs, max_rounds=4)
@@ -376,7 +376,7 @@ class ExactWorkloadTests(unittest.TestCase):
         self.assertEqual(work.exception.reason, "work-limit")
         with (
             patch(
-                "msccl.authoring_exact._Encoding.witness",
+                "commscheduler.authoring_exact._Encoding.witness",
                 side_effect=_ExactUnproved("timeout", "test timeout"),
             ),
             self.assertRaises(WorkloadPlanningError) as stopped,

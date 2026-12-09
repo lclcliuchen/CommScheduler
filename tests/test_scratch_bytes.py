@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_fused_scratch import serial_fused_star
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     LinkPerformance,
     PerformanceProfile,
@@ -19,18 +19,18 @@ from msccl import (
     cost_portfolio_document,
     export_cost_portfolio_catalog,
     export_fused_reduction_xml,
-    export_msccl_xml,
+    export_commscheduler_xml,
     fused_reduction_document,
     load_runtime_catalog,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     synthesize_cost_portfolio,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 def _reservation(xml):
-    stats = read_msccl_xml(xml).stats
+    stats = read_commscheduler_xml(xml).stats
     return tuple(
         stats.max_bytes * slots // stats.chunks_per_loop
         for slots in stats.scratch_chunks
@@ -65,15 +65,15 @@ class ScratchByteBudgetTests(unittest.TestCase):
             Topology.preset("line", 4, capacity=2), Request("reduce-scatter", 3)
         )
         options = {"channels": 2, "max_bytes": 97, "exact_scratch": True}
-        xml = export_msccl_xml(plan, max_scratch_bytes=145, **options)
+        xml = export_commscheduler_xml(plan, max_scratch_bytes=145, **options)
         self.assertEqual(_reservation(xml), (24, 145, 137, 24))
         with self.assertRaisesRegex(
             ScratchAllocationError, "reservation limit of 144 bytes"
         ) as error:
-            export_msccl_xml(plan, max_scratch_bytes=144, **options)
+            export_commscheduler_xml(plan, max_scratch_bytes=144, **options)
         self.assertEqual(error.exception.reason, "infeasible")
         with self.assertRaisesRegex(ScratchAllocationError, "scratch budget of 17"):
-            export_msccl_xml(
+            export_commscheduler_xml(
                 plan, max_scratch_bytes=145, max_scratch_slots=17, **options
             )
 
@@ -102,16 +102,16 @@ class ScratchByteBudgetTests(unittest.TestCase):
     def test_byte_budget_uses_the_clamped_low_latency_window(self):
         plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
         options = {"protocol": "LL128", "max_bytes": 1 << 40}
-        original = export_msccl_xml(plan, **options)
-        stats = read_msccl_xml(original).stats
+        original = export_commscheduler_xml(plan, **options)
+        stats = read_commscheduler_xml(original).stats
         self.assertLess(stats.max_bytes, options["max_bytes"])
         reservation = max(_reservation(original))
         self.assertGreater(reservation, 0)
         self.assertEqual(
-            export_msccl_xml(plan, max_scratch_bytes=reservation, **options), original
+            export_commscheduler_xml(plan, max_scratch_bytes=reservation, **options), original
         )
         with self.assertRaisesRegex(ValueError, "reservation limit"):
-            export_msccl_xml(plan, max_scratch_bytes=reservation - 1, **options)
+            export_commscheduler_xml(plan, max_scratch_bytes=reservation - 1, **options)
 
     def test_invalid_reservation_budget_rejected_even_for_a_local_plan(self):
         plan = compile_plan(Topology.preset("complete", 1), Request("allreduce", 2))
@@ -120,9 +120,9 @@ class ScratchByteBudgetTests(unittest.TestCase):
                 self.subTest(invalid=invalid),
                 self.assertRaisesRegex(ValueError, "unsigned 64-bit integer"),
             ):
-                export_msccl_xml(plan, max_scratch_bytes=invalid)
+                export_commscheduler_xml(plan, max_scratch_bytes=invalid)
         self.assertEqual(
-            export_msccl_xml(plan, max_scratch_bytes=0), export_msccl_xml(plan)
+            export_commscheduler_xml(plan, max_scratch_bytes=0), export_commscheduler_xml(plan)
         )
 
     @unittest.skipUnless(find_spec("z3"), "exact scratch allocation requires z3-solver")
@@ -135,7 +135,7 @@ class ScratchByteBudgetTests(unittest.TestCase):
             "export",
             "-",
             "--format",
-            "msccl-xml",
+            "commscheduler-xml",
             "--channels",
             2,
             "--exact-scratch",
@@ -162,7 +162,7 @@ class ScratchByteBudgetTests(unittest.TestCase):
         )
         self.assertEqual(incompatible.returncode, 2)
         self.assertIn(
-            "--max-scratch-bytes requires msccl-xml format", incompatible.stderr
+            "--max-scratch-bytes requires commscheduler-xml format", incompatible.stderr
         )
 
     def test_fused_cli_checks_byte_budget_with_scratch_reuse(self):

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     RankGroup,
     Request,
     Topology,
@@ -16,7 +16,7 @@ from msccl import (
     read_hierarchy,
     replay_plan,
 )
-from msccl.topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
+from commscheduler.topology_import import ImportedNvidiaTopology, parse_nvidia_smi_topology
 
 _CAPTURE = Path(__file__).resolve().parents[1] / "examples/numa-dual-socket.txt"
 

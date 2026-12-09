@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     NvidiaGpuIdentity,
     bind_nvidia_gpu_inventory,
     parse_nvidia_gpu_inventory,

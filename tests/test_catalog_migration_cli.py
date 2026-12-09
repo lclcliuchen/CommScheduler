@@ -8,8 +8,8 @@ from test_catalog_migration import _line_fabrics
 from test_cli import command
 from test_runtime_batch_migration import _line_exchange
 
-from msccl import composed_fabric_document, load_runtime_catalog
-from msccl.catalog import CATALOG_FORMAT
+from commscheduler import composed_fabric_document, load_runtime_catalog
+from commscheduler.catalog import CATALOG_FORMAT
 
 
 class CatalogMigrationCLITests(unittest.TestCase):
@@ -53,7 +53,7 @@ class CatalogMigrationCLITests(unittest.TestCase):
             result = command(*args, "--split-crossings", stdin=target_json)
             self.assertEqual(result.returncode, 0, result.stderr)
             report = json.loads(result.stdout)
-            self.assertEqual(report["format"], "msccl.runtime-catalog-migration/v1")
+            self.assertEqual(report["format"], "commscheduler.runtime-catalog-migration/v1")
             self.assertEqual(report["source_to_target"], [1, 2, 3, 0])
             self.assertEqual(report["target_to_source"], [3, 0, 1, 2])
             registered = destination / "catalog.json"

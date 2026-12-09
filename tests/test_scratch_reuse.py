@@ -4,7 +4,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Plan,
     RankGroup,
@@ -17,17 +17,17 @@ from msccl import (
     compile_hierarchical_plan,
     compile_plan,
     compile_program,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     read_program,
     replay_plan,
     replay_runtime_program,
     validate_runtime_program,
     verify_runtime_replay,
 )
-from msccl.catalog import CatalogQuery
-from msccl.io import read_topology
-from msccl.message import replay_runtime_message
+from commscheduler.catalog import CatalogQuery
+from commscheduler.io import read_topology
+from commscheduler.message import replay_runtime_message
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -58,9 +58,9 @@ class ScratchReuseTests(unittest.TestCase):
             Topology.preset("line", 4, capacity=2), Request("reduce-scatter", 3)
         )
         options = {"channels": 2, "protocol": "LL128", "batch": True}
-        original = export_msccl_xml(plan, **options)
-        greedy = export_msccl_xml(plan, reuse_scratch=True, **options)
-        exact = export_msccl_xml(
+        original = export_commscheduler_xml(plan, **options)
+        greedy = export_commscheduler_xml(plan, reuse_scratch=True, **options)
+        exact = export_commscheduler_xml(
             plan, exact_scratch=True, max_scratch_slots=18, **options
         )
         expected = {
@@ -75,7 +75,7 @@ class ScratchReuseTests(unittest.TestCase):
                     _signature_without_scratch_addresses(xml),
                     _signature_without_scratch_addresses(original),
                 )
-                program = read_msccl_xml(xml)
+                program = read_commscheduler_xml(xml)
                 self.assertEqual(program.stats.scratch_chunks, sizes)
                 result = verify_runtime_replay(
                     plan, program, inputs, elements_per_chunk=2, dtype="int32"
@@ -90,11 +90,11 @@ class ScratchReuseTests(unittest.TestCase):
                 self.assertEqual(result.runtime.values, values)
 
         with self.assertRaisesRegex(ValueError, "rank 1 needs 19"):
-            export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=18, **options)
+            export_commscheduler_xml(plan, reuse_scratch=True, max_scratch_slots=18, **options)
         with self.assertRaisesRegex(
             ScratchAllocationError, "rank 1.*proven bound of 18"
         ) as error:
-            export_msccl_xml(plan, exact_scratch=True, max_scratch_slots=17, **options)
+            export_commscheduler_xml(plan, exact_scratch=True, max_scratch_slots=17, **options)
         self.assertEqual(error.exception.reason, "infeasible")
 
     def test_batched_multichannel_reuses_scratch_without_changing_communication_or_waits(
@@ -102,10 +102,10 @@ class ScratchReuseTests(unittest.TestCase):
     ):
         topology = Topology.preset("line", 4, capacity=2)
         plan = compile_plan(topology, Request("reduce-scatter", 3))
-        original = export_msccl_xml(plan, channels=2)
-        optimized = export_msccl_xml(plan, channels=2, reuse_scratch=True)
-        base = read_msccl_xml(original)
-        reuse = read_msccl_xml(optimized)
+        original = export_commscheduler_xml(plan, channels=2)
+        optimized = export_commscheduler_xml(plan, channels=2, reuse_scratch=True)
+        base = read_commscheduler_xml(original)
+        reuse = read_commscheduler_xml(optimized)
         self.assertEqual(base.stats.scratch_chunks, (3, 24, 24, 3))
         self.assertEqual(reuse.stats.scratch_chunks, (3, 19, 17, 3))
         self.assertEqual(reuse.stats.channels, 2)
@@ -127,7 +127,7 @@ class ScratchReuseTests(unittest.TestCase):
             replay_runtime_message(base, query, message),
         )
         self.assertEqual(
-            optimized, export_msccl_xml(plan, channels=2, reuse_scratch=True)
+            optimized, export_commscheduler_xml(plan, channels=2, reuse_scratch=True)
         )
 
     def test_reuses_custom_local_reduction_lifetimes_with_the_same_contract(self):
@@ -153,9 +153,9 @@ class ScratchReuseTests(unittest.TestCase):
             rounds,
             ((result_first.index, result_second.index, 2, 3), ()),
         )
-        original = read_msccl_xml(export_msccl_xml(plan))
-        optimized = read_msccl_xml(
-            export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=1)
+        original = read_commscheduler_xml(export_commscheduler_xml(plan))
+        optimized = read_commscheduler_xml(
+            export_commscheduler_xml(plan, reuse_scratch=True, max_scratch_slots=1)
         )
         self.assertEqual(original.stats.scratch_chunks, (2, 0))
         self.assertEqual(optimized.stats.scratch_chunks, (1, 0))
@@ -187,8 +187,8 @@ class ScratchReuseTests(unittest.TestCase):
             (Transfer(through_right, output_left),),
         )
         plan = Plan(topology, request, rounds, ((1,), (), (1,)))
-        optimized = export_msccl_xml(plan, channels=2, reuse_scratch=True)
-        parsed = read_msccl_xml(optimized)
+        optimized = export_commscheduler_xml(plan, channels=2, reuse_scratch=True)
+        parsed = read_commscheduler_xml(optimized)
         self.assertEqual(parsed.stats.scratch_chunks, (0, 2, 0))
         self.assertEqual(
             replay_runtime_program(parsed, [[13], [], [21]], request=request).values,
@@ -204,7 +204,7 @@ class ScratchReuseTests(unittest.TestCase):
                     step.set(f"{role}off", "0")
         with self.assertRaisesRegex(ValueError, "without ordering"):
             validate_runtime_program(
-                read_msccl_xml(XML.tostring(unsafe)), request=request
+                read_commscheduler_xml(XML.tostring(unsafe)), request=request
             )
 
     def test_hierarchical_reduce_scatter_reduces_peak_allocation_with_a_strict_budget(
@@ -214,51 +214,51 @@ class ScratchReuseTests(unittest.TestCase):
         groups = (RankGroup(0, (0, 1)), RankGroup(2, (2, 3)))
         plan = compile_hierarchical_plan(topology, Request("reduce-scatter", 4), groups)
         self.assertEqual(
-            read_msccl_xml(export_msccl_xml(plan, channels=2)).stats.scratch_chunks,
+            read_commscheduler_xml(export_commscheduler_xml(plan, channels=2)).stats.scratch_chunks,
             (44, 0, 44, 0),
         )
-        reused = export_msccl_xml(
+        reused = export_commscheduler_xml(
             plan, channels=2, reuse_scratch=True, max_scratch_slots=25
         )
-        self.assertEqual(read_msccl_xml(reused).stats.scratch_chunks, (25, 0, 25, 0))
+        self.assertEqual(read_commscheduler_xml(reused).stats.scratch_chunks, (25, 0, 25, 0))
         with self.assertRaisesRegex(
-            ValueError, "rank 0 needs 25 MSCCL XML scratch slots"
+            ValueError, "rank 0 needs 25 CommScheduler XML scratch slots"
         ):
-            export_msccl_xml(plan, channels=2, reuse_scratch=True, max_scratch_slots=24)
+            export_commscheduler_xml(plan, channels=2, reuse_scratch=True, max_scratch_slots=24)
         with self.assertRaisesRegex(
-            ValueError, "rank 0 needs 44 MSCCL XML scratch slots"
+            ValueError, "rank 0 needs 44 CommScheduler XML scratch slots"
         ):
-            export_msccl_xml(plan, channels=2, max_scratch_slots=25)
+            export_commscheduler_xml(plan, channels=2, max_scratch_slots=25)
 
     def test_compact_zero_scratch_keeps_its_layout_and_multichannel_can_fall_back(self):
         plan = _ring_compact_source()
-        compact = export_msccl_xml(plan, compact=True)
+        compact = export_commscheduler_xml(plan, compact=True)
         self.assertEqual(
             compact,
-            export_msccl_xml(
+            export_commscheduler_xml(
                 plan, compact=True, reuse_scratch=True, max_scratch_slots=0
             ),
         )
-        program = read_msccl_xml(compact)
+        program = read_commscheduler_xml(compact)
         self.assertEqual(program.stats.scratch_chunks, (0, 0, 0))
         self.assertFalse(program.stats.inplace)
 
         fallback = compile_plan(
             Topology.preset("ring", 4), Request("reduce-scatter", 3)
         )
-        reused = export_msccl_xml(fallback, channels=2, reuse_scratch=True)
+        reused = export_commscheduler_xml(fallback, channels=2, reuse_scratch=True)
         self.assertEqual(
             reused,
-            export_msccl_xml(fallback, channels=2, reuse_scratch=True, compact=True),
+            export_commscheduler_xml(fallback, channels=2, reuse_scratch=True, compact=True),
         )
 
     def test_default_bytes_and_flag_validation(self):
         plan = compile_plan(Topology.preset("ring", 4), Request("reduce-scatter", 3))
         self.assertEqual(
-            export_msccl_xml(plan), export_msccl_xml(plan, reuse_scratch=False)
+            export_commscheduler_xml(plan), export_commscheduler_xml(plan, reuse_scratch=False)
         )
         with self.assertRaisesRegex(ValueError, "reuse_scratch must be a boolean"):
-            export_msccl_xml(plan, reuse_scratch=1)
+            export_commscheduler_xml(plan, reuse_scratch=1)
         for limit in (-1, True, 32769):
             with (
                 self.subTest(limit=limit),
@@ -266,10 +266,10 @@ class ScratchReuseTests(unittest.TestCase):
                     ValueError, "max_scratch_slots must be an integer"
                 ),
             ):
-                export_msccl_xml(plan, max_scratch_slots=limit)
+                export_commscheduler_xml(plan, max_scratch_slots=limit)
 
     def test_empty_blocks_with_no_scratch_remain_exportable(self):
         plan = compile_plan(Topology.preset("complete", 1), Request("allreduce", 2))
-        xml = export_msccl_xml(plan, reuse_scratch=True, max_scratch_slots=0)
-        self.assertEqual(xml, export_msccl_xml(plan))
-        self.assertEqual(read_msccl_xml(xml).stats.scratch_chunks, (0,))
+        xml = export_commscheduler_xml(plan, reuse_scratch=True, max_scratch_slots=0)
+        self.assertEqual(xml, export_commscheduler_xml(plan))
+        self.assertEqual(read_commscheduler_xml(xml).stats.scratch_chunks, (0,))

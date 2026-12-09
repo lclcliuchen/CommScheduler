@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_runtime_xml import _replay
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     Request,
@@ -17,13 +17,13 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     replay_plan,
     validate,
 )
-from msccl.__main__ import main
-from msccl.hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
-from msccl.io import plan_document, read_plan, topology_document
+from commscheduler.__main__ import main
+from commscheduler.hierarchy import RankGroup, compile_hierarchical_plan, read_hierarchy
+from commscheduler.io import plan_document, read_plan, topology_document
 
 
 def _crossings(plan, groups):
@@ -135,7 +135,7 @@ class HierarchyTests(unittest.TestCase):
                     for rank in range(6)
                 ]
                 xml_values, origins = _replay(
-                    export_msccl_xml(plan, channels=2), inputs
+                    export_commscheduler_xml(plan, channels=2), inputs
                 )
                 indices = [
                     [
@@ -213,11 +213,11 @@ class HierarchyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected hierarchy format"):
             read_hierarchy({"format": "v1", "groups": []})
         with self.assertRaisesRegex(ValueError, "invalid rank group fields"):
-            read_hierarchy({"format": "msccl.hierarchy/v2", "groups": [{"ranks": []}]})
+            read_hierarchy({"format": "commscheduler.hierarchy/v2", "groups": [{"ranks": []}]})
         with self.assertRaisesRegex(ValueError, "rank group members must be an array"):
             read_hierarchy(
                 {
-                    "format": "msccl.hierarchy/v2",
+                    "format": "commscheduler.hierarchy/v2",
                     "groups": [{"leader": 0, "members": "0"}],
                 }
             )

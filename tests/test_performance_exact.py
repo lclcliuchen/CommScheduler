@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from test_performance import _PROFILE, _REPO, _fixture
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     LinkPerformance,
     PerformanceProfile,
@@ -24,8 +24,8 @@ from msccl import (
     synthesize_plan_by_cost,
     validate,
 )
-from msccl.exact import _Encoding, _ExactUnproved
-from msccl.io import read_plan
+from commscheduler.exact import _Encoding, _ExactUnproved
+from commscheduler.io import read_plan
 
 
 def exhaustive_broadcast_cost(profile, chunks, count, horizon):
@@ -132,7 +132,7 @@ class TimedSynthesisOptionsTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "collectives with reductions"):
             synthesize_plan_by_cost(Request("allreduce", 1), profile, **kwargs)
-        with patch("msccl.exact._MAX_MODEL_TERMS", 30):
+        with patch("commscheduler.exact._MAX_MODEL_TERMS", 30):
             limited = synthesize_plan_by_cost(shortcut.request, profile, **kwargs)
         self.assertEqual(
             (limited.status, limited.proofs[0].status), ("incomplete", "model-limit")
@@ -297,7 +297,7 @@ class TimedSynthesisTests(unittest.TestCase):
         common = [
             sys.executable,
             "-m",
-            "msccl",
+            "commscheduler",
             "solve-cost",
             "--profile",
             _PROFILE,
@@ -330,7 +330,7 @@ class TimedSynthesisTests(unittest.TestCase):
                 report_document["status"],
                 report_document["lower_bound_ns"],
             ),
-            ("msccl.cost-synthesis/v2", "optimal", 4400),
+            ("commscheduler.cost-synthesis/v2", "optimal", 4400),
         )
         with TemporaryDirectory() as temp:
             target = Path(temp) / "winner.json"

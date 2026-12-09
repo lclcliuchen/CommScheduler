@@ -6,10 +6,10 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl.__main__ import main
-from msccl.catalog import load_runtime_catalog
-from msccl.catalog_capacity import capacity_document
-from msccl.catalog_memory import scratch_document
+from commscheduler.__main__ import main
+from commscheduler.catalog import load_runtime_catalog
+from commscheduler.catalog_capacity import capacity_document
+from commscheduler.catalog_memory import scratch_document
 
 _SOURCE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 

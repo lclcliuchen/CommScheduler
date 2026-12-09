@@ -1,7 +1,7 @@
 {
-  "format": "msccl.workload/v2",
+  "format": "commscheduler.workload/v2",
   "topology": {
-    "format": "msccl.topology/v2",
+    "format": "commscheduler.topology/v2",
     "ranks": 4,
     "links": [
       {"source": 0, "target": 1, "capacity": 2},
@@ -21,9 +21,9 @@
       "deadline": 2,
       "placements": [1],
       "plan": {
-        "format": "msccl.schedule/v2",
+        "format": "commscheduler.schedule/v2",
         "topology": {
-          "format": "msccl.topology/v2",
+          "format": "commscheduler.topology/v2",
           "ranks": 4,
           "links": [
             {"source": 0, "target": 1, "capacity": 2},
@@ -39,7 +39,7 @@
         "request": {
           "collective": "custom",
           "spec": {
-            "format": "msccl.collective/v2",
+            "format": "commscheduler.collective/v2",
             "input_counts": [0, 1, 0, 0],
             "output_sources": [[], [], [], [[[1, 0]]]]
           }

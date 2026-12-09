@@ -4,7 +4,7 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     FabricHost,
     FabricLink,
@@ -14,10 +14,10 @@ from msccl import (
     Topology,
     compile_plan,
     compose_fabric,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_runtime_traffic,
     migrate_fabric_xml,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     select_fabric_devices,
 )
@@ -35,7 +35,7 @@ def main():
     )
     after = select_fabric_devices(before, before.locations[-1:] + before.locations[:-1])
     plan = compile_plan(before.topology, Request("alltoall", 1))
-    initial = export_msccl_xml(plan, protocol="LL128", batch=True)
+    initial = export_commscheduler_xml(plan, protocol="LL128", batch=True)
     moved = migrate_fabric_xml(initial, before, after, split_batches=True)
     selective = migrate_fabric_xml(initial, before, after, split_crossings=True)
 
@@ -62,11 +62,11 @@ def main():
     old_query = CatalogQuery(
         "alltoall", ranks, width, 4, dtype="int32", topology=before.topology
     )
-    old_traffic = inspect_runtime_traffic(read_msccl_xml(initial), old_query)
+    old_traffic = inspect_runtime_traffic(read_commscheduler_xml(initial), old_query)
     steps = []
     for relocation in (moved, selective):
         inputs = relocation.pack_inputs(source_inputs, elements_per_chunk=width)
-        program = read_msccl_xml(relocation.xml)
+        program = read_commscheduler_xml(relocation.xml)
         output = relocation.restore_replay(
             replay_runtime_message(program, query, inputs)
         )

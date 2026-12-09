@@ -3,7 +3,7 @@ from collections import defaultdict
 from importlib.util import find_spec
 from xml.etree import ElementTree as XML
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     CustomRequest,
     Link,
@@ -12,9 +12,9 @@ from msccl import (
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_custom_launch,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     verify_runtime_replay,
 )
@@ -44,10 +44,10 @@ class CompactProtocolTests(unittest.TestCase):
         )
         for protocol in RuntimeProtocol:
             with self.subTest(protocol=protocol):
-                xml = export_msccl_xml(
+                xml = export_commscheduler_xml(
                     plan, protocol=protocol, compact=True, max_scratch_slots=0
                 )
-                program = read_msccl_xml(xml)
+                program = read_commscheduler_xml(xml)
                 self.assertEqual(program.stats.threadblocks, (1, 1, 1))
                 observed = defaultdict(list)
                 for gpu in XML.fromstring(xml):
@@ -75,10 +75,10 @@ class CompactProtocolTests(unittest.TestCase):
         self,
     ):
         plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 2))
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan, protocol="LL128", compact=True, max_scratch_bytes=0
         )
-        program = read_msccl_xml(document)
+        program = read_commscheduler_xml(document)
         self.assertEqual(program.stats.threadblocks, (1, 1, 1, 1))
         for gpu in XML.fromstring(document):
             initialized = set()
@@ -108,8 +108,8 @@ class CompactProtocolTests(unittest.TestCase):
             routing="exact",
             max_rounds=4,
         )
-        before = read_msccl_xml(export_msccl_xml(plan, protocol="LL"))
-        compact = read_msccl_xml(export_msccl_xml(plan, protocol="LL", compact=True))
+        before = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL"))
+        compact = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL", compact=True))
         self.assertEqual(len(plan.rounds), 4)
         self.assertEqual(before.stats.threadblocks, (3, 3, 3))
         self.assertEqual(compact.stats.threadblocks, (1, 1, 1))
@@ -126,14 +126,14 @@ class CompactProtocolTests(unittest.TestCase):
         plan = compile_plan(topology, request)
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
-                xml = export_msccl_xml(
+                xml = export_commscheduler_xml(
                     plan,
                     protocol=protocol,
                     compact=True,
                     max_scratch_slots=0,
                     max_bytes=1 << 20,
                 )
-                program = read_msccl_xml(xml)
+                program = read_commscheduler_xml(xml)
                 self.assertEqual(program.stats.scratch_chunks, (0, 0, 0))
                 self.assertEqual(program.stats.instructions, (1, 0, 1))
                 self.assertFalse(program.stats.inplace)
@@ -178,7 +178,7 @@ class CompactProtocolTests(unittest.TestCase):
         inputs = tuple((rank * 10, rank * 10 + 1) for rank in range(3))
         for batch, count in ((False, "1"), (True, "2")):
             with self.subTest(batch=batch):
-                xml = export_msccl_xml(
+                xml = export_commscheduler_xml(
                     plan,
                     protocol="LL128",
                     compact=True,
@@ -191,7 +191,7 @@ class CompactProtocolTests(unittest.TestCase):
                     {count},
                 )
                 self.assertIsNotNone(root.find(".//step[@type='rcs']"))
-                program = read_msccl_xml(xml)
+                program = read_commscheduler_xml(xml)
                 query = CatalogQuery("allgather", 3, 2, 4, dtype="int32")
                 checked = replay_runtime_message(program, query, inputs)
                 self.assertEqual(
@@ -210,6 +210,6 @@ class CompactProtocolTests(unittest.TestCase):
         plan = compile_plan(
             Topology.preset("complete", 3, capacity=3), Request("allreduce", 3)
         )
-        fallback = export_msccl_xml(plan, compact=True, protocol="LL128")
-        ordinary = export_msccl_xml(plan, protocol="LL128")
+        fallback = export_commscheduler_xml(plan, compact=True, protocol="LL128")
+        ordinary = export_commscheduler_xml(plan, protocol="LL128")
         self.assertEqual(fallback, ordinary)

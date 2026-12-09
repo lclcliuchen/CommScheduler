@@ -5,18 +5,18 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     Request,
     compile_pipeline,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     materialize_pipeline,
     pad_custom_plan,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_padded_message,
     validate_pipeline,
 )
-from msccl.io import read_topology
+from commscheduler.io import read_topology
 
 
 def main():
@@ -28,7 +28,7 @@ def main():
     latency = validate_pipeline(cadence_first).latency
     batch = materialize_pipeline(cadence_first, 3)
     padded = pad_custom_plan(batch.plan)
-    runtime = read_msccl_xml(export_msccl_xml(padded.plan))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(padded.plan))
     inputs = ((7, 11, 13), (), (), ())
     observed = replay_padded_message(padded.layout, runtime, inputs)
     print(

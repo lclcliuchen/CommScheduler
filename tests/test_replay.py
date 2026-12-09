@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     Plan,
     Reduce,
     Request,
@@ -13,20 +13,20 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     pad_custom_plan,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_plan,
     stock_request,
     verify_runtime_replay,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 class ReferenceReplayTests(unittest.TestCase):
     def test_cli_runs_plan_and_native_xml_with_the_same_aligned_inputs(self):
         plan = compile_plan(Topology.preset("line", 2), Request("allgather", 1))
-        runtime = export_msccl_xml(plan)
+        runtime = export_commscheduler_xml(plan)
         with TemporaryDirectory() as folder:
             schedule = Path(folder) / "source.json"
             xml = Path(folder) / "program.xml"
@@ -35,7 +35,7 @@ class ReferenceReplayTests(unittest.TestCase):
             args = [
                 sys.executable,
                 "-m",
-                "msccl",
+                "commscheduler",
                 "replay",
                 str(schedule),
                 "--inputs",
@@ -73,7 +73,7 @@ class ReferenceReplayTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "export-padded",
                     str(schedule),
                     "-o",
@@ -87,7 +87,7 @@ class ReferenceReplayTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "replay",
                     str(schedule),
                     "--inputs",
@@ -126,7 +126,7 @@ class ReferenceReplayTests(unittest.TestCase):
 
     def test_runtime_comparison_validates_a_whole_aligned_message(self):
         plan = compile_plan(Topology.preset("line", 2), Request("reduce-scatter", 1))
-        xml = read_msccl_xml(export_msccl_xml(plan, protocol="LL128"))
+        xml = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL128"))
         comparison = verify_runtime_replay(
             plan, xml, ((1, 2, 3, 4), (10, 20, 30, 40)), elements_per_chunk=2
         )
@@ -139,7 +139,7 @@ class ReferenceReplayTests(unittest.TestCase):
         topology = Topology.preset("line", 3)
         plan = compile_plan(topology, stock_request("gather", 3, root=1))
         bundle = pad_custom_plan(plan)
-        xml = read_msccl_xml(export_msccl_xml(bundle.plan))
+        xml = read_commscheduler_xml(export_commscheduler_xml(bundle.plan))
         inputs = ((3, 7), (11, 13), (19, 23))
         result = verify_runtime_replay(
             plan, xml, inputs, layout=bundle.layout, elements_per_chunk=2
@@ -187,7 +187,7 @@ class ReferenceReplayTests(unittest.TestCase):
             )
 
         reference = grouped(b, c)
-        runtime = read_msccl_xml(export_msccl_xml(grouped(c, b)))
+        runtime = read_commscheduler_xml(export_commscheduler_xml(grouped(c, b)))
         self.assertEqual(
             verify_runtime_replay(
                 reference, runtime, ((13,), (-13,), (1,))
@@ -201,7 +201,7 @@ class ReferenceReplayTests(unittest.TestCase):
         request = Request("allgather", 1)
         plan = compile_plan(Topology.preset("line", 3), request)
         other = compile_plan(Topology.preset("complete", 3), request)
-        runtime = read_msccl_xml(export_msccl_xml(other))
+        runtime = read_commscheduler_xml(export_commscheduler_xml(other))
         with self.assertRaisesRegex(ValueError, "directed links are missing"):
             verify_runtime_replay(plan, runtime, ((2,), (3,), (5,)))
         with self.assertRaisesRegex(ValueError, "requires 2 runtime input values"):

@@ -1,5 +1,5 @@
 {
-  "format": "msccl.hierarchy/v2",
+  "format": "commscheduler.hierarchy/v2",
   "groups": [
     {"leader": 0, "members": [0, 1]},
     {"leader": 2, "members": [2, 3]}

@@ -6,19 +6,19 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from xml.etree import ElementTree as XML
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     CustomRequest,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_runtime_catalog,
 )
-from msccl.catalog import CATALOG_FORMAT
-from msccl.io import custom_collective_document
-from msccl.native_config import verify_native_config, write_native_config
+from commscheduler.catalog import CATALOG_FORMAT
+from commscheduler.io import custom_collective_document
+from commscheduler.native_config import verify_native_config, write_native_config
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -45,7 +45,7 @@ class NativeConfigTests(unittest.TestCase):
         plan = compile_plan(
             Topology.preset("complete", ranks), Request(collective, chunks)
         )
-        document = export_msccl_xml(plan, max_bytes=upper).encode()
+        document = export_commscheduler_xml(plan, max_bytes=upper).encode()
         asset = self.root / f"{name}.xml"
         asset.write_bytes(document)
         row = {"id": name, "xml": asset.name, "sha256": sha256(document).hexdigest()}
@@ -58,10 +58,10 @@ class NativeConfigTests(unittest.TestCase):
         original = _EXAMPLES / "runtime-catalog/catalog.json"
         catalog = load_runtime_catalog(original)
         deployment = write_native_config(original, self.output)
-        self.assertEqual(deployment.path.name, "msccl-config.xml")
+        self.assertEqual(deployment.path.name, "commscheduler-config.xml")
         self.assertEqual(deployment.path.parent, self.output.resolve())
         root = XML.parse(deployment.path).getroot()
-        self.assertEqual(root.tag, "msccl_algos")
+        self.assertEqual(root.tag, "commscheduler_algos")
         self.assertEqual(
             [entry.id for entry in deployment.registrations], ["wide", "basic"]
         )

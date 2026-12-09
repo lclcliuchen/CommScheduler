@@ -9,7 +9,7 @@ from xml.etree import ElementTree as XML
 from test_cli import command
 from test_runtime_xml import _replay
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     DType,
@@ -23,13 +23,13 @@ from msccl import (
     TensorSpec,
     Topology,
     compile_program,
-    export_msccl_xml,
+    export_commscheduler_xml,
     program_document,
     read_program,
     replay_plan,
     validate,
 )
-from msccl.io import read_plan, read_topology
+from commscheduler.io import read_plan, read_topology
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 _RING_PROGRAM = _EXAMPLES / "ring-program.json"
@@ -95,7 +95,7 @@ class AuthoredProgramTests(unittest.TestCase):
         )
         self.assertEqual(stats.capacity_group_peaks, (("shared-fabric", 2),))
         self.assertEqual(replay_plan(plan, _INPUTS).values, ((10, 49, 131),) * 3)
-        values, origins = _replay(export_msccl_xml(plan), _INPUTS)
+        values, origins = _replay(export_commscheduler_xml(plan), _INPUTS)
         self.assertEqual(values, ((10, 49, 131),) * 3)
         self.assertEqual(
             origins,
@@ -279,7 +279,7 @@ class AuthoredProgramTests(unittest.TestCase):
     def test_rejects_malformed_program_records(self):
         valid = program_document(_copy_program())
         for fields, diagnostic in (
-            ({"format": "msccl.program/v1"}, "expected program format"),
+            ({"format": "commscheduler.program/v1"}, "expected program format"),
             (
                 {"operations": [{"kind": "multiply", "name": "m"}]},
                 "unknown authored operation",
@@ -349,7 +349,7 @@ class AuthoredProgramTests(unittest.TestCase):
             "--topology",
             _RING_TOPOLOGY,
             "--format",
-            "msccl-xml",
+            "commscheduler-xml",
             "--channels",
             2,
             "--max-bytes",

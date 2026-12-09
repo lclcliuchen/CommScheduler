@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     FabricHost,
     FabricPlanMigration,
     Plan,
@@ -15,16 +15,16 @@ from msccl import (
     Transfer,
     compose_fabric,
     composed_fabric_document,
-    export_msccl_xml,
+    export_commscheduler_xml,
     parse_nvidia_peer_access,
     parse_nvidia_smi_topology,
-    read_msccl_xml,
+    read_commscheduler_xml,
     repair_fabric_plan,
     replay_plan,
     restrict_nvidia_peer_access,
     verify_runtime_replay,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples/fabric-two-hosts"
 
@@ -127,7 +127,7 @@ class FabricRepairTests(unittest.TestCase):
         self.assertEqual(repaired.plan.topology, target.topology)
         mapped = FabricPlanMigration(repaired.plan, repaired.rank_mapping)
         data = ((11, 12), (21, 22), (31, 32))
-        runtime = read_msccl_xml(export_msccl_xml(repaired.plan, inplace=True))
+        runtime = read_commscheduler_xml(export_commscheduler_xml(repaired.plan, inplace=True))
         checked = verify_runtime_replay(
             repaired.plan,
             runtime,

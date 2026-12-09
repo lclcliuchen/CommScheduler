@@ -1,17 +1,17 @@
 import unittest
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     RankGroup,
     Slot,
     Topology,
     compile_distributed_alltoall,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
-from msccl.fabric_topology import (
+from commscheduler.fabric_topology import (
     FabricCapacityGroup,
     FabricHost,
     FabricLink,
@@ -88,7 +88,7 @@ class FabricCompositionTests(unittest.TestCase):
         inputs = [
             [rank * 10 + destination for destination in range(5)] for rank in range(5)
         ]
-        program = read_msccl_xml(export_msccl_xml(routed.plan, channels=2))
+        program = read_commscheduler_xml(export_commscheduler_xml(routed.plan, channels=2))
         result = verify_runtime_replay(routed.plan, program, inputs, dtype="int32")
         self.assertEqual(
             result.runtime.values,

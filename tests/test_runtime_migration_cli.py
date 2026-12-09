@@ -7,8 +7,8 @@ from xml.etree import ElementTree as XML
 from test_cli import command
 from test_runtime_batch_migration import _line_exchange
 
-from msccl import CustomRequest, Request, Slot, Topology, compile_plan, export_msccl_xml
-from msccl.io import custom_collective_document
+from commscheduler import CustomRequest, Request, Slot, Topology, compile_plan, export_commscheduler_xml
+from commscheduler.io import custom_collective_document
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -37,7 +37,7 @@ class RuntimeMigrationCLITests(unittest.TestCase):
 
     def test_move_xml_from_stdin_and_preserve_previous_file_on_failed_validation(self):
         graph = Topology.preset("ring", 3)
-        document = export_msccl_xml(compile_plan(graph, Request("allgather", 2)))
+        document = export_commscheduler_xml(compile_plan(graph, Request("allgather", 2)))
         with TemporaryDirectory() as folder:
             output = Path(folder) / "moved.xml"
             result = command(
@@ -75,7 +75,7 @@ class RuntimeMigrationCLITests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         bundle = json.loads(result.stdout)
-        self.assertEqual(bundle["format"], "msccl.runtime-rank-migration/v1")
+        self.assertEqual(bundle["format"], "commscheduler.runtime-rank-migration/v1")
         self.assertEqual(bundle["source_to_target"], [1, 0])
         self.assertTrue(bundle["allow_input_writes"])
         with TemporaryDirectory() as folder:

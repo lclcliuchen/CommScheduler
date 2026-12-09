@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     Link,
     LinkPerformance,
     PerformanceProfile,
@@ -15,7 +15,7 @@ from msccl import (
     performance_profile_document,
     read_variant_deployment,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 def _route_files(root):

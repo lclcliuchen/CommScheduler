@@ -6,20 +6,20 @@ from itertools import combinations
 from pathlib import Path
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.exact import _Encoding, _ExactUnproved
-from msccl.frontier import compile_pareto_frontier
-from msccl.io import read_custom_collective, read_topology
+from commscheduler.exact import _Encoding, _ExactUnproved
+from commscheduler.frontier import compile_pareto_frontier
+from commscheduler.io import read_custom_collective, read_topology
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -129,7 +129,7 @@ class FrontierOptionsTests(unittest.TestCase):
 
     def test_preparation_limits_are_diagnostic_and_do_not_invent_a_proof(self):
         topology, request = _tradeoff()
-        with patch("msccl.exact._MAX_LAYOUT_SLOTS", 1):
+        with patch("commscheduler.exact._MAX_LAYOUT_SLOTS", 1):
             result = compile_pareto_frontier(
                 topology, request, max_rounds=3, timeout_ms=1000
             )
@@ -137,7 +137,7 @@ class FrontierOptionsTests(unittest.TestCase):
             self.assertEqual(
                 (result.proven_through, result.termination), (-1, "model-limit")
             )
-        with patch("msccl.exact._MAX_MODEL_TERMS", 1):
+        with patch("commscheduler.exact._MAX_MODEL_TERMS", 1):
             result = compile_pareto_frontier(
                 topology, request, max_rounds=3, timeout_ms=1000
             )
@@ -169,7 +169,7 @@ class FrontierProofTests(unittest.TestCase):
             self.assertEqual(
                 replay_plan(point.plan, inputs).values, ((), (), (), (29,), (29,))
             )
-            xml = read_msccl_xml(export_msccl_xml(point.plan))
+            xml = read_commscheduler_xml(export_commscheduler_xml(point.plan))
             self.assertEqual(
                 replay_runtime_program(xml, inputs, request=request).origins,
                 ((), (), (), ((Slot(0, 0),),), ((Slot(0, 0),),)),
@@ -216,7 +216,7 @@ class FrontierProofTests(unittest.TestCase):
 
     def test_optional_cut_budget_preserves_the_same_frontier(self):
         topology, request = _tradeoff()
-        with patch("msccl.exact._CUT_WORK_ITEMS", 1):
+        with patch("commscheduler.exact._CUT_WORK_ITEMS", 1):
             result = compile_pareto_frontier(
                 topology, request, max_rounds=5, timeout_ms=1000
             )
@@ -226,7 +226,7 @@ class FrontierProofTests(unittest.TestCase):
     def test_rejects_a_witness_that_contradicts_the_transfer_floor(self):
         topology, request = _tradeoff()
         with (
-            patch("msccl.frontier._transfer_floor", return_value=99),
+            patch("commscheduler.frontier._transfer_floor", return_value=99),
             self.assertRaisesRegex(RuntimeError, "contradicted the proven bounds"),
         ):
             compile_pareto_frontier(topology, request, max_rounds=5, timeout_ms=1000)
@@ -276,7 +276,7 @@ class FrontierProofTests(unittest.TestCase):
 
     def test_partial_proofs_survive_a_model_or_time_limit(self):
         topology, request = _tradeoff()
-        with patch("msccl.exact._MAX_MODEL_TERMS", 30):
+        with patch("commscheduler.exact._MAX_MODEL_TERMS", 30):
             limited = compile_pareto_frontier(
                 topology, request, max_rounds=4, timeout_ms=1000
             )
@@ -285,7 +285,7 @@ class FrontierProofTests(unittest.TestCase):
         self.assertEqual(
             (limited.proven_through, limited.termination), (2, "model-limit")
         )
-        with patch("msccl.exact._MAX_MODEL_TERMS", 15):
+        with patch("commscheduler.exact._MAX_MODEL_TERMS", 15):
             early = compile_pareto_frontier(
                 topology, request, max_rounds=4, timeout_ms=1000
             )

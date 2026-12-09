@@ -5,9 +5,9 @@
 import json
 from dataclasses import asdict, replace
 
-from msccl import CapacityGroup, Link, Topology, compile_plan, replay_plan
-from msccl.io import read_custom_collective, topology_document
-from msccl.robust import (
+from commscheduler import CapacityGroup, Link, Topology, compile_plan, replay_plan
+from commscheduler.io import read_custom_collective, topology_document
+from commscheduler.robust import (
     certify_variant_bounds,
     inspect_variant_topologies,
     plan_for_variants,
@@ -27,7 +27,7 @@ def main():
         ),
     }
     spec = {
-        "format": "msccl.collective/v2",
+        "format": "commscheduler.collective/v2",
         "input_counts": [4, 0, 0],
         "output_sources": [[], [[[0, 0]], [[0, 1]]], [[[0, 2]], [[0, 3]]]],
     }

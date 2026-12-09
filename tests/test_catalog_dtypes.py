@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     CatalogEntry,
     CatalogQuery,
     DType,
@@ -14,7 +14,7 @@ from msccl import (
     RuntimeCatalog,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_runtime_catalog,
     replay_runtime_message,
 )
@@ -22,14 +22,14 @@ from msccl import (
 
 def tagged_entry(name, *, chunks=1, protocol="Simple", **limits):
     plan = compile_plan(Topology.preset("line", 2), Request("allreduce", chunks))
-    xml = export_msccl_xml(plan, protocol=protocol).encode()
+    xml = export_commscheduler_xml(plan, protocol=protocol).encode()
     return CatalogEntry(name, f"{name}.xml", sha256(xml).hexdigest(), xml, **limits)
 
 
 class DatatypeCatalogTests(unittest.TestCase):
     def test_cli_infers_the_width_and_selects_the_requested_datatype(self):
         plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
-        xml = export_msccl_xml(plan).encode()
+        xml = export_commscheduler_xml(plan).encode()
         digest = sha256(xml).hexdigest()
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -40,13 +40,13 @@ class DatatypeCatalogTests(unittest.TestCase):
                 for dtype in ("float16", "bfloat16")
             ]
             manifest.write_text(
-                json.dumps({"format": "msccl.runtime-catalog/v2", "entries": entries})
+                json.dumps({"format": "commscheduler.runtime-catalog/v2", "entries": entries})
             )
             selection = subprocess.run(
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "select-runtime",
                     str(manifest),
                     "allreduce",
@@ -70,7 +70,7 @@ class DatatypeCatalogTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "replay-message",
                     "allreduce",
                     "--catalog",
@@ -157,7 +157,7 @@ class DatatypeCatalogTests(unittest.TestCase):
 
     def test_manifest_retains_typed_entries_and_rejects_bad_datatypes(self):
         plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
-        document = export_msccl_xml(plan).encode()
+        document = export_commscheduler_xml(plan).encode()
         row = {
             "id": "fp32",
             "xml": "width.xml",
@@ -172,7 +172,7 @@ class DatatypeCatalogTests(unittest.TestCase):
             def reload(value):
                 path.write_text(
                     json.dumps(
-                        {"format": "msccl.runtime-catalog/v2", "entries": [value]}
+                        {"format": "commscheduler.runtime-catalog/v2", "entries": [value]}
                     )
                 )
                 return load_runtime_catalog(path)

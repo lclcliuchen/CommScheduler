@@ -10,7 +10,7 @@ from xml.etree import ElementTree as XML
 from test_runtime_protocol import _entry
 from test_runtime_reader import _block, _document, _simple, _step
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Plan,
     Reduce,
@@ -21,13 +21,13 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     replay_runtime_program,
     validate_runtime_program,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 def _causal_alias(protocol, *, ordered):
@@ -48,7 +48,7 @@ class RuntimeInplaceTests(unittest.TestCase):
     def test_compact_ll_allreduce_uses_logical_stride_through_the_terminal_grid(self):
         plan = compile_plan(Topology.preset("ring", 2), Request("allreduce", 2))
         count = 2 * (RuntimeProtocol.LL.data_bytes_per_step // 8 + 2)
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan,
             protocol="LL",
             inplace=True,
@@ -56,7 +56,7 @@ class RuntimeInplaceTests(unittest.TestCase):
             max_scratch_slots=0,
             max_bytes=1 << 20,
         )
-        runtime = read_msccl_xml(document)
+        runtime = read_commscheduler_xml(document)
         query = CatalogQuery(
             "allreduce", 2, count, 8, protocol="LL", inplace=True, dtype="int64"
         )
@@ -82,14 +82,14 @@ class RuntimeInplaceTests(unittest.TestCase):
         ) * 4
         for protocol in RuntimeProtocol:
             with self.subTest(protocol=protocol):
-                document = export_msccl_xml(
+                document = export_commscheduler_xml(
                     plan,
                     inplace=True,
                     protocol=protocol,
                     compact=True,
                     max_scratch_slots=0,
                 )
-                runtime = read_msccl_xml(document)
+                runtime = read_commscheduler_xml(document)
                 self.assertEqual(runtime.stats.threadblocks, (1,) * 4)
                 self.assertEqual(runtime.stats.instructions, (7,) * 4)
                 self.assertEqual(runtime.stats.scratch_chunks, (0,) * 4)
@@ -117,25 +117,25 @@ class RuntimeInplaceTests(unittest.TestCase):
         )
         for protocol in RuntimeProtocol:
             with self.subTest(protocol=protocol):
-                ordinary = export_msccl_xml(planned, inplace=True, protocol=protocol)
+                ordinary = export_commscheduler_xml(planned, inplace=True, protocol=protocol)
                 self.assertEqual(
-                    export_msccl_xml(
+                    export_commscheduler_xml(
                         planned, inplace=True, protocol=protocol, compact=True
                     ),
                     ordinary,
                 )
-                checked = replay_runtime_program(read_msccl_xml(ordinary), [[11], [13]])
+                checked = replay_runtime_program(read_commscheduler_xml(ordinary), [[11], [13]])
                 self.assertEqual(checked.values, ((24,), (24,)))
 
     def test_simple_allreduce_waits_for_rank_local_access_before_alias_writes(self):
         plan = compile_plan(
             Topology.preset("complete", 3, capacity=2), Request("allreduce", 2)
         )
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan, inplace=True, compact=True, reuse_scratch=True
         )
         self.assertEqual(
-            document, export_msccl_xml(plan, inplace=True, reuse_scratch=True)
+            document, export_commscheduler_xml(plan, inplace=True, reuse_scratch=True)
         )
         root = XML.fromstring(document)
         for gpu in root:
@@ -154,7 +154,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                 2,
             )
         query = CatalogQuery("allreduce", 3, 4, 4, inplace=True, dtype="int32")
-        program = read_msccl_xml(document)
+        program = read_commscheduler_xml(document)
         outputs = replay_runtime_message(
             program,
             query,
@@ -175,14 +175,14 @@ class RuntimeInplaceTests(unittest.TestCase):
         plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 1))
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
-                document = export_msccl_xml(
+                document = export_commscheduler_xml(
                     plan,
                     inplace=True,
                     protocol=protocol,
                     compact=True,
                     max_scratch_slots=0,
                 )
-                program = read_msccl_xml(document)
+                program = read_commscheduler_xml(document)
                 self.assertEqual(program.stats.threadblocks, (1,) * 4)
                 self.assertEqual(program.stats.instructions, (4,) * 4)
                 self.assertEqual(program.stats.scratch_chunks, (0,) * 4)
@@ -211,7 +211,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         rows = [[100 * source + offset for offset in range(12)] for source in range(3)]
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
-                document = export_msccl_xml(
+                document = export_commscheduler_xml(
                     plan,
                     inplace=True,
                     protocol=protocol,
@@ -227,7 +227,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     self.assertEqual(
                         sum(int(step.get("hasdep")) for step in additions), 2
                     )
-                program = read_msccl_xml(document)
+                program = read_commscheduler_xml(document)
                 self.assertEqual(program.stats.scratch_chunks, (0,) * 3)
                 self.assertEqual(program.stats.instructions, (8,) * 3)
                 query = CatalogQuery(
@@ -260,7 +260,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         for protocol, width in ((RuntimeProtocol.LL, 8194), (RuntimeProtocol.LL128, 3)):
             with self.subTest(protocol=protocol, width=width):
                 count = width * 2
-                document = export_msccl_xml(
+                document = export_commscheduler_xml(
                     plan,
                     protocol=protocol,
                     inplace=True,
@@ -269,7 +269,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     max_bytes=1 << 20,
                 )
                 rows = (tuple(range(count)), tuple(range(-count, 0)))
-                runtime = read_msccl_xml(document)
+                runtime = read_commscheduler_xml(document)
                 checked = replay_runtime_message(
                     runtime,
                     CatalogQuery(
@@ -301,7 +301,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         data = [[100 * rank + index for index in range(12)] for rank in range(3)]
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
-                document = export_msccl_xml(
+                document = export_commscheduler_xml(
                     plan,
                     protocol=protocol,
                     inplace=True,
@@ -310,7 +310,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     reuse_scratch=True,
                 )
                 checked = replay_runtime_message(
-                    read_msccl_xml(document),
+                    read_commscheduler_xml(document),
                     CatalogQuery(
                         "reduce_scatter", 3, 4, 4, inplace=True, protocol=protocol
                     ),
@@ -343,7 +343,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         plan = compile_plan(
             Topology.preset("complete", 3, capacity=2), Request("reduce-scatter", 2)
         )
-        compact = export_msccl_xml(
+        compact = export_commscheduler_xml(
             plan, inplace=True, compact=True, max_scratch_slots=0
         )
         root = XML.fromstring(compact)
@@ -355,8 +355,8 @@ class RuntimeInplaceTests(unittest.TestCase):
             )
         )
         programs = [
-            read_msccl_xml(document)
-            for document in (compact, export_msccl_xml(plan, inplace=True))
+            read_commscheduler_xml(document)
+            for document in (compact, export_commscheduler_xml(plan, inplace=True))
         ]
         self.assertEqual(programs[0].stats.scratch_chunks, (0, 0, 0))
         self.assertEqual(programs[0].stats.threadblocks, (4, 4, 4))
@@ -382,8 +382,8 @@ class RuntimeInplaceTests(unittest.TestCase):
                 for round_ in plan.rounds
             ),
         )
-        reversed_peers = read_msccl_xml(
-            export_msccl_xml(reordered, inplace=True, compact=True, max_scratch_slots=0)
+        reversed_peers = read_commscheduler_xml(
+            export_commscheduler_xml(reordered, inplace=True, compact=True, max_scratch_slots=0)
         )
         replay = replay_runtime_message(reversed_peers, query, supplied)
         self.assertEqual(replay.values, ((1.0, 1.0), (1.0, 1.0), (0.0, 0.0)))
@@ -411,8 +411,8 @@ class RuntimeInplaceTests(unittest.TestCase):
         for plan in (tree, changed):
             with self.subTest(topology=plan.topology):
                 self.assertEqual(
-                    export_msccl_xml(plan, inplace=True, compact=True),
-                    export_msccl_xml(plan, inplace=True),
+                    export_commscheduler_xml(plan, inplace=True, compact=True),
+                    export_commscheduler_xml(plan, inplace=True),
                 )
 
     def test_simple_inplace_reduce_scatter_publishes_the_owned_slice_after_peers_finish(
@@ -421,7 +421,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         plan = compile_plan(
             Topology.preset("complete", 3, capacity=2), Request("reduce-scatter", 2)
         )
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan, inplace=True, channels=2, compact=True, reuse_scratch=True
         )
         root = XML.fromstring(document)
@@ -457,7 +457,7 @@ class RuntimeInplaceTests(unittest.TestCase):
 
         senders = [[100 * rank + offset for offset in range(12)] for rank in range(3)]
         query = CatalogQuery("reduce_scatter", 3, 4, 4, inplace=True)
-        runtime = read_msccl_xml(document)
+        runtime = read_commscheduler_xml(document)
         self.assertEqual(runtime.stats.input_chunks, (6, 6, 6))
         self.assertEqual(runtime.stats.output_chunks, (2, 2, 2))
         result = replay_runtime_message(runtime, query, senders, dtype="int32")
@@ -481,8 +481,8 @@ class RuntimeInplaceTests(unittest.TestCase):
 
     def test_compact_inplace_allgather_fuses_the_ring_without_touching_its_input(self):
         plan = compile_plan(Topology.preset("ring", 4), Request("allgather", 1))
-        ordinary = read_msccl_xml(export_msccl_xml(plan, inplace=True))
-        compact = read_msccl_xml(export_msccl_xml(plan, inplace=True, compact=True))
+        ordinary = read_commscheduler_xml(export_commscheduler_xml(plan, inplace=True))
+        compact = read_commscheduler_xml(export_commscheduler_xml(plan, inplace=True, compact=True))
         self.assertEqual(ordinary.stats.threadblocks, (2,) * 4)
         self.assertEqual(compact.stats.threadblocks, (1,) * 4)
         self.assertEqual(compact.stats.instructions, (4,) * 4)
@@ -496,7 +496,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         plan = compile_plan(
             Topology.preset("line", 3, capacity=2), Request("allgather", 2)
         )
-        document = export_msccl_xml(plan, inplace=True, channels=2, max_scratch_slots=0)
+        document = export_commscheduler_xml(plan, inplace=True, channels=2, max_scratch_slots=0)
         root = XML.fromstring(document)
         self.assertEqual((root.get("inplace"), root.get("outofplace")), ("1", "0"))
         self.assertEqual(root.findall(".//step[@type='cpy']"), [])
@@ -511,7 +511,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                 )
         inputs = [[100 * rank + index for index in range(4)] for rank in range(3)]
         result = replay_runtime_message(
-            read_msccl_xml(document),
+            read_commscheduler_xml(document),
             CatalogQuery("allgather", 3, 4, 4, inplace=True),
             inputs,
         )
@@ -532,7 +532,7 @@ class RuntimeInplaceTests(unittest.TestCase):
             rounds=(*plan.rounds, (Transfer(Slot(1, plan.outputs[1][0]), returned),)),
             outputs=((returned.index, plan.outputs[0][1]), plan.outputs[1]),
         )
-        document = export_msccl_xml(plan, inplace=True, channels=2)
+        document = export_commscheduler_xml(plan, inplace=True, channels=2)
         gpu = XML.fromstring(document).find("./gpu[@id='0']")
         self.assertEqual(int(gpu.get("s_chunks")), 1)
         finishes = gpu.findall(".//step[@type='cpy']")
@@ -550,12 +550,12 @@ class RuntimeInplaceTests(unittest.TestCase):
         self.assertEqual(
             sum(int(step.get("depid")) >= 0 for step in local.findall("step")), 2
         )
-        result = replay_runtime_program(read_msccl_xml(document), [[13], [19]])
+        result = replay_runtime_program(read_commscheduler_xml(document), [[13], [19]])
         self.assertEqual(result.values, ((13, 19), (13, 19)))
         self.assertEqual(result.origins, (((Slot(0, 0),), (Slot(1, 0),)),) * 2)
-        compact_requested = export_msccl_xml(plan, inplace=True, compact=True)
+        compact_requested = export_commscheduler_xml(plan, inplace=True, compact=True)
         self.assertEqual(
-            replay_runtime_program(read_msccl_xml(compact_requested), [[13], [19]]),
+            replay_runtime_program(read_commscheduler_xml(compact_requested), [[13], [19]]),
             result,
         )
 
@@ -566,7 +566,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         inputs = [[rank * 80 + chunk for chunk in range(9)] for rank in range(3)]
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
-                document = export_msccl_xml(
+                document = export_commscheduler_xml(
                     plan,
                     protocol=protocol,
                     channels=2,
@@ -596,7 +596,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     "allreduce", 3, 9, 4, protocol=protocol, inplace=True
                 )
                 original_inputs = [row.copy() for row in inputs]
-                result = replay_runtime_message(read_msccl_xml(document), query, inputs)
+                result = replay_runtime_message(read_commscheduler_xml(document), query, inputs)
                 self.assertEqual(
                     result.values, (tuple(240 + 3 * index for index in range(9)),) * 3
                 )
@@ -616,7 +616,7 @@ class RuntimeInplaceTests(unittest.TestCase):
         for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
             with self.subTest(protocol=protocol):
                 inputs = [[11], [17]]
-                unsafe = read_msccl_xml(_causal_alias(protocol, ordered=False))
+                unsafe = read_commscheduler_xml(_causal_alias(protocol, ordered=False))
                 self.assertEqual(
                     replay_runtime_program(
                         replace(unsafe, _alias_dependencies=None), inputs
@@ -635,7 +635,7 @@ class RuntimeInplaceTests(unittest.TestCase):
                     replay_runtime_message(
                         unsafe, CatalogQuery("allreduce", 2, 1, 8, inplace=True), inputs
                     )
-                good = read_msccl_xml(_causal_alias(protocol, ordered=True))
+                good = read_commscheduler_xml(_causal_alias(protocol, ordered=True))
                 result = replay_runtime_program(good, inputs)
                 self.assertEqual(result.values, ((28,), (28,)))
                 self.assertEqual(result.origins, (((Slot(0, 0), Slot(1, 0)),),) * 2)
@@ -643,8 +643,8 @@ class RuntimeInplaceTests(unittest.TestCase):
     def test_declared_alias_layout_partitions_catalog_and_multi_grid_replay(self):
         plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 2))
         batched = {"protocol": RuntimeProtocol.LL, "max_bytes": 512 * 1024}
-        good = _entry(export_msccl_xml(plan, inplace=True, **batched), "alias")
-        other = _entry(export_msccl_xml(plan, **batched), "separate")
+        good = _entry(export_commscheduler_xml(plan, inplace=True, **batched), "alias")
+        other = _entry(export_commscheduler_xml(plan, **batched), "separate")
         catalog = RuntimeCatalog((good, other))
         chunk = 8199
         count = 2 * chunk
@@ -674,16 +674,16 @@ class RuntimeInplaceTests(unittest.TestCase):
         source = Topology.preset("line", 2)
         plan = compile_plan(source, Request("allreduce", 1))
         with self.assertRaisesRegex(ValueError, "inplace must be a boolean"):
-            export_msccl_xml(plan, protocol="LL", inplace=1)
+            export_commscheduler_xml(plan, protocol="LL", inplace=1)
         with self.assertRaisesRegex(ValueError, "in-place XML export requires"):
-            export_msccl_xml(compile_plan(source, Request("alltoall", 1)), inplace=True)
+            export_commscheduler_xml(compile_plan(source, Request("alltoall", 1)), inplace=True)
         with self.assertRaisesRegex(ValueError, "in-place XML export requires"):
-            export_msccl_xml(
+            export_commscheduler_xml(
                 compile_plan(source, Request("alltoall", 1)),
                 protocol="LL128",
                 inplace=True,
             )
-        too_many = export_msccl_xml(plan, protocol="LL", inplace=True)
+        too_many = export_commscheduler_xml(plan, protocol="LL", inplace=True)
         blocks = XML.fromstring(too_many)
         step = blocks.find(".//step[@type='re']")
         step.set("srcbuf", "i")
@@ -691,19 +691,19 @@ class RuntimeInplaceTests(unittest.TestCase):
         step.set("dstbuf", "o")
         step.set("dstoff", "0")
         with self.assertRaisesRegex(ValueError, "overlapping input and output ranges"):
-            read_msccl_xml(_document(blocks))
+            read_commscheduler_xml(_document(blocks))
 
     def test_cli_export_and_replay_use_same_alias_contract(self):
         root = Path(__file__).resolve().parents[1]
         plan = compile_plan(Topology.preset("line", 2), Request("allreduce", 1))
-        environment = [sys.executable, "-m", "msccl"]
+        environment = [sys.executable, "-m", "commscheduler"]
         formatted = subprocess.check_output(
             [
                 *environment,
                 "export",
                 "-",
                 "--format",
-                "msccl-xml",
+                "commscheduler-xml",
                 "--protocol",
                 "LL",
                 "--inplace",

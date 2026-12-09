@@ -5,14 +5,14 @@
 import json
 from array import array
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
 )
 
@@ -28,8 +28,8 @@ def main():
         Topology.preset("ring", ranks, capacity=2), Request("allgather", chunks)
     )
     scatter, gather = (
-        read_msccl_xml(
-            export_msccl_xml(plan, inplace=True, compact=True, max_scratch_slots=0)
+        read_commscheduler_xml(
+            export_commscheduler_xml(plan, inplace=True, compact=True, max_scratch_slots=0)
         )
         for plan in (reduction, exchange)
     )

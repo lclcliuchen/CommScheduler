@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     PeriodicPlan,
@@ -21,11 +21,11 @@ from msccl import (
     Transfer,
     compile_pipeline,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     materialize_pipeline,
     pad_custom_plan,
     pipeline_document,
-    read_msccl_xml,
+    read_commscheduler_xml,
     read_pipeline,
     read_workload_schedule,
     replay_padded_message,
@@ -33,8 +33,8 @@ from msccl import (
     validate_pipeline,
     validate_workload,
 )
-from msccl.exact import _ExactUnproved
-from msccl.io import plan_document, read_plan
+from commscheduler.exact import _ExactUnproved
+from commscheduler.io import plan_document, read_plan
 
 
 def chain(ranks=4, *, shared=True):
@@ -146,7 +146,7 @@ class ExactPipelineTests(unittest.TestCase):
     def test_cli_plans_reproves_and_expands_a_periodic_broadcast(self):
         def run(*args):
             result = subprocess.run(
-                [sys.executable, "-m", "msccl", *args],
+                [sys.executable, "-m", "commscheduler", *args],
                 check=True,
                 text=True,
                 capture_output=True,
@@ -230,7 +230,7 @@ class ExactPipelineTests(unittest.TestCase):
         expanded = materialize_pipeline(long, 3)
         self.assertEqual(validate_workload(expanded).schedule.rounds, 8)
         padded = pad_custom_plan(expanded.plan)
-        xml = read_msccl_xml(export_msccl_xml(padded.plan))
+        xml = read_commscheduler_xml(export_commscheduler_xml(padded.plan))
         result = replay_padded_message(
             padded.layout, xml, ((2, 3, 5, 7, 11, 13), (), (), ()), elements_per_chunk=2
         )
@@ -296,7 +296,7 @@ class ExactPipelineTests(unittest.TestCase):
         self.assertEqual(small.exception.reason, "work-limit")
         with (
             patch(
-                "msccl.pipeline._PeriodicEncoding.witness",
+                "commscheduler.pipeline._PeriodicEncoding.witness",
                 side_effect=_ExactUnproved("timeout", "expired"),
             ),
             self.assertRaises(PipelinePlanningError) as timed,

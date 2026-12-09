@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from msccl.__main__ import _parser
+from commscheduler.__main__ import _parser
 
 _ROOT = Path(__file__).resolve().parents[1]
 _README = _ROOT / "README.md"
@@ -58,8 +58,8 @@ class DocumentationTests(unittest.TestCase):
             for block in _SHELL.findall(path.read_text(encoding="utf-8")):
                 for line in block.replace("\\\n", " ").splitlines():
                     words = shlex.split(line, comments=True)
-                    if "msccl" not in words:
+                    if "commscheduler" not in words:
                         continue
-                    cmd = words[words.index("msccl") + 1 :]
+                    cmd = words[words.index("commscheduler") + 1 :]
                     with self.subTest(path=path.name, command=line):
                         self.assertTrue(callable(parser.parse_args(cmd).handler))

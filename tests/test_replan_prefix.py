@@ -2,21 +2,21 @@ import unittest
 from importlib.util import find_spec
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Link,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     relabel_topology,
     replan_collective,
     replay_plan,
     verify_runtime_replay,
 )
-from msccl.exact import _ExactUnproved
-from msccl.replan import ReplanFailure
+from commscheduler.exact import _ExactUnproved
+from commscheduler.replan import ReplanFailure
 
 
 def prefix_fixture():
@@ -69,7 +69,7 @@ class ReplanPrefixTests(unittest.TestCase):
             (1, 2),
         )
         inputs = ((11, 25), (), (), (31, -7))
-        xml = read_msccl_xml(export_msccl_xml(fitted.plan))
+        xml = read_commscheduler_xml(export_commscheduler_xml(fitted.plan))
         checked = verify_runtime_replay(
             fitted.plan, xml, inputs, elements_per_chunk=2, dtype="int32"
         ).runtime
@@ -81,7 +81,7 @@ class ReplanPrefixTests(unittest.TestCase):
     def test_timeout_does_not_certify_a_shorter_prefix(self):
         plan, target = prefix_fixture()
         with patch(
-            "msccl.replan._optimize_copy_suffix",
+            "commscheduler.replan._optimize_copy_suffix",
             side_effect=_ExactUnproved("timeout", "deadline expired"),
         ) as optimize:
             with self.assertRaises(ReplanFailure) as failed:
@@ -116,7 +116,7 @@ class ReplanPrefixTests(unittest.TestCase):
                 self.assertEqual(len(chosen.plan.rounds), keep + 1)
                 self.assertEqual(chosen.optimality.suffix_transfers, 1)
                 self.assertEqual(chosen.optimality.suffix_rounds, 1)
-                program = read_msccl_xml(export_msccl_xml(chosen.plan))
+                program = read_commscheduler_xml(export_commscheduler_xml(chosen.plan))
                 verified = verify_runtime_replay(
                     chosen.plan, program, data, elements_per_chunk=2, dtype="int32"
                 ).runtime

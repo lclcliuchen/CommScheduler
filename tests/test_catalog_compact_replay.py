@@ -6,20 +6,20 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     CustomRequest,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_runtime_catalog,
     replay_runtime_message,
 )
-from msccl.catalog import CATALOG_FORMAT
-from msccl.catalog_compaction import write_compact_catalog
-from msccl.io import custom_collective_document
+from commscheduler.catalog import CATALOG_FORMAT
+from commscheduler.catalog_compaction import write_compact_catalog
+from commscheduler.io import custom_collective_document
 
 
 class CatalogCompactionReplayTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class CatalogCompactionReplayTests(unittest.TestCase):
 
     def add(self, name, request, ranks=2, protocol="Simple", **options):
         plan = compile_plan(Topology.preset("complete", ranks), request)
-        xml = export_msccl_xml(plan, max_bytes=4096, protocol=protocol).encode()
+        xml = export_commscheduler_xml(plan, max_bytes=4096, protocol=protocol).encode()
         file = self.root / f"{name}.xml"
         file.write_bytes(xml)
         row = {

@@ -6,7 +6,7 @@ from xml.etree import ElementTree as XML
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     FusedReductionTrace,
     RankGroup,
     ReceiveCopy,
@@ -18,7 +18,7 @@ from msccl import (
     expand_fused_reduction,
     export_fused_reduction_xml,
     fused_reduction_document,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -92,7 +92,7 @@ class FusedScratchTests(unittest.TestCase):
         greedy = export_fused_reduction_xml(
             trace, channels=2, reuse_scratch=True, max_scratch_slots=2
         )
-        original_program, exact_program = map(read_msccl_xml, (original, exact))
+        original_program, exact_program = map(read_commscheduler_xml, (original, exact))
         self.assertEqual(original_program.stats.scratch_chunks, (3, 0, 0, 0, 0))
         self.assertEqual(exact_program.stats.scratch_chunks, (2, 0, 0, 0, 0))
         self.assertEqual(exact, greedy)
@@ -117,7 +117,7 @@ class FusedScratchTests(unittest.TestCase):
         self,
     ):
         trace = serial_fused_star(lanes=160)
-        original = read_msccl_xml(export_fused_reduction_xml(trace))
+        original = read_commscheduler_xml(export_fused_reduction_xml(trace))
         self.assertEqual(original.stats.scratch_chunks, (480, 0, 0, 0, 0))
         with patch.dict(sys.modules, {"z3": None}):
             xml = export_fused_reduction_xml(
@@ -130,7 +130,7 @@ class FusedScratchTests(unittest.TestCase):
                 export_fused_reduction_xml(
                     trace, exact_scratch=True, max_scratch_slots=161
                 )
-        runtime = read_msccl_xml(xml)
+        runtime = read_commscheduler_xml(xml)
         self.assertEqual(runtime.stats.scratch_chunks, (162, 0, 0, 0, 0))
         inputs = tuple(tuple(rank + lane for lane in range(160)) for rank in range(5))
         checked = verify_runtime_replay(
@@ -168,21 +168,21 @@ class FusedScratchTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(
-            read_msccl_xml(completed.stdout).stats.scratch_chunks, (2, 0, 0, 0, 0)
+            read_commscheduler_xml(completed.stdout).stats.scratch_chunks, (2, 0, 0, 0, 0)
         )
         schedule = command(
             "export-fused", "-", "--format", "schedule", "--reuse-scratch", stdin=trace
         )
         self.assertEqual(schedule.returncode, 2)
-        self.assertIn("require --format msccl-xml", schedule.stderr)
+        self.assertIn("require --format commscheduler-xml", schedule.stderr)
 
     def test_fused_accumulator_chain_can_reuse_the_output_without_scratch(self):
         trace = serial_fused_star()
         xml = export_fused_reduction_xml(
             trace, accumulate_in_output=True, max_scratch_slots=0
         )
-        program = read_msccl_xml(xml)
-        original = read_msccl_xml(export_fused_reduction_xml(trace))
+        program = read_commscheduler_xml(xml)
+        original = read_commscheduler_xml(export_fused_reduction_xml(trace))
         self.assertEqual(program.stats.scratch_chunks, (0,) * 5)
         self.assertEqual(program.stats.traffic, original.stats.traffic)
         self.assertEqual(program.stats.instructions, original.stats.instructions)
@@ -211,7 +211,7 @@ class FusedScratchTests(unittest.TestCase):
             stdin=request,
         )
         self.assertEqual(xml.returncode, 0, xml.stderr)
-        self.assertEqual(read_msccl_xml(xml.stdout).stats.scratch_chunks, (0,) * 5)
+        self.assertEqual(read_commscheduler_xml(xml.stdout).stats.scratch_chunks, (0,) * 5)
         schedule = command(
             "export-fused",
             "-",
@@ -221,14 +221,14 @@ class FusedScratchTests(unittest.TestCase):
             stdin=request,
         )
         self.assertEqual(schedule.returncode, 2)
-        self.assertIn("require --format msccl-xml", schedule.stderr)
+        self.assertIn("require --format commscheduler-xml", schedule.stderr)
 
     def test_output_accumulation_keeps_a_version_sent_to_a_peer(self):
         trace = branching_fused_star()
         xml = export_fused_reduction_xml(
             trace, accumulate_in_output=True, exact_scratch=True
         )
-        self.assertEqual(read_msccl_xml(xml).stats.scratch_chunks, (1, 0, 0, 0, 1))
+        self.assertEqual(read_commscheduler_xml(xml).stats.scratch_chunks, (1, 0, 0, 0, 1))
         outbound = XML.fromstring(xml).findall(
             "./gpu[@id='0']/tb[@send='4']/step[@type='s']"
         )
@@ -236,7 +236,7 @@ class FusedScratchTests(unittest.TestCase):
         operands = ((2, -7), (3, -11), (5, -13), (7, -17), (11, -19))
         checked = verify_runtime_replay(
             expand_fused_reduction(trace),
-            read_msccl_xml(xml),
+            read_commscheduler_xml(xml),
             operands,
             elements_per_chunk=2,
             dtype="int32",

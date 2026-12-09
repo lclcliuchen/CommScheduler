@@ -4,7 +4,7 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     FusedReductionTrace,
     ReceiveReduce,
     Request,
@@ -12,7 +12,7 @@ from msccl import (
     Topology,
     expand_fused_reduction,
     export_fused_reduction_xml,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -41,8 +41,8 @@ def main():
         tuple(steps),
         tuple((slot.index,) for slot in current),
     )
-    baseline = read_msccl_xml(export_fused_reduction_xml(trace))
-    bounded = read_msccl_xml(
+    baseline = read_commscheduler_xml(export_fused_reduction_xml(trace))
+    bounded = read_commscheduler_xml(
         export_fused_reduction_xml(
             trace, accumulate_in_output=True, max_scratch_slots=0
         )

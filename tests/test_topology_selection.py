@@ -1,6 +1,6 @@
 import unittest
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     Request,
@@ -9,7 +9,7 @@ from msccl import (
     relabel_topology,
     replay_plan,
 )
-from msccl.topology_selection import select_topology_ranks
+from commscheduler.topology_selection import select_topology_ranks
 
 _TOPOLOGY = Topology(
     4,

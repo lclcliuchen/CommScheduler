@@ -1,31 +1,31 @@
-# MSCCL Planner
+# CommScheduler
 
-MSCCL Planner compiles collective communication schedules for directed network topologies. Inspect which links carry each chunk, verify its input contributors, and replay result values on a CPU. The package requires Python 3.11 or later. Install `.[exact]` to run bounded proofs with the optional Z3 solver.
+CommScheduler compiles collective communication schedules for directed network topologies. Inspect which links carry each chunk, verify its input contributors, and replay result values on a CPU. The package requires Python 3.11 or later. Install `.[exact]` to run bounded proofs with the optional Z3 solver.
 
 ## Build and check a plan
 
 ```sh
 python -m pip install .
-msccl topology ring --ranks 3 --capacity 1 -o topology.json
-msccl plan allreduce --topology topology.json --chunks 2 -o schedule.json
-msccl check schedule.json
-msccl check schedule.json --capacity-report
+commscheduler topology ring --ranks 3 --capacity 1 -o topology.json
+commscheduler plan allreduce --topology topology.json --chunks 2 -o schedule.json
+commscheduler check schedule.json
+commscheduler check schedule.json --capacity-report
 printf '%s\n' '[[1, 10], [2, 20], [3, 30]]' > inputs.json
-msccl replay schedule.json --inputs inputs.json
-msccl export schedule.json --format csv -o trace.csv
-msccl export schedule.json --format dot -o links.dot
+commscheduler replay schedule.json --inputs inputs.json
+commscheduler export schedule.json --format csv -o trace.csv
+commscheduler export schedule.json --format dot -o links.dot
 ```
 
-The CPU reference report gives `[[6, 60], [6, 60], [6, 60]]` in `values` and lists each output's original input offsets in `origins`. `check` reports round counts, transfers, local reductions, peak link load, and storage slots per rank. Output defaults to standard output. Use `python -m msccl` to run directly from a source checkout.
+The CPU reference report gives `[[6, 60], [6, 60], [6, 60]]` in `values` and lists each output's original input offsets in `origins`. `check` reports round counts, transfers, local reductions, peak link load, and storage slots per rank. Output defaults to standard output. Use `python -m commscheduler` to run directly from a source checkout.
 
 The optional [capacity report](docs/collectives.md#inspect-link-capacity) shows which links and shared resources fill their slots and when they first reach peak load.
 
 Export a supported plan and compare every scalar and original input offset with the CPU reference.
 
 ```sh
-msccl export schedule.json --format msccl-xml -o schedule.xml
-msccl check-xml schedule.xml
-msccl replay schedule.json --inputs inputs.json --xml schedule.xml
+commscheduler export schedule.json --format commscheduler-xml -o schedule.xml
+commscheduler check-xml schedule.xml
+commscheduler replay schedule.json --inputs inputs.json --xml schedule.xml
 ```
 
 Planner rounds describe dependency and capacity constraints. The XML checker follows the emitted threadblock order and directed peer FIFOs. Runtime latency, bandwidth, and clustered execution require measurement on the target hardware.
@@ -95,7 +95,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 
 ## Runtime XML export
 
-- <a name="export-an-msccl-runtime-program"></a>[Export an MSCCL runtime program](docs/runtime.md#export-an-msccl-runtime-program)
+- <a name="export-an-commscheduler-runtime-program"></a>[Export an CommScheduler runtime program](docs/runtime.md#export-an-commscheduler-runtime-program)
 - <a name="check-the-memory-layout-for-a-stock-call"></a>[Check the memory layout for a stock call](docs/runtime.md#check-the-memory-layout-for-a-stock-call)
 - <a name="move-an-existing-xml-program-to-new-ranks"></a>[Move an existing XML program to new ranks](docs/runtime.md#move-an-existing-xml-program-to-new-ranks)
 - <a name="relocate-a-full-runtime-catalog"></a>[Relocate a full runtime catalog](docs/runtime.md#relocate-a-full-runtime-catalog)
@@ -118,7 +118,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 ## Python and verification
 
 ```python
-from msccl import Request, Topology, compile_plan, replay_plan, validate
+from commscheduler import Request, Topology, compile_plan, replay_plan, validate
 
 plan = compile_plan(Topology.preset("line", 3), Request("allgather", 1))
 assert validate(plan).ranks == 3
@@ -153,7 +153,7 @@ Run these examples with `python examples/<script>.py` after installing the packa
 | [plan_for_fabric_variants.py](examples/plan_for_fabric_variants.py) | Plan one collective across two network variants and check its resource limits and outputs. |
 | [prepare_a_collective_catalog.py](examples/prepare_a_collective_catalog.py) | Fit two typed AllReduce calls into 100 bytes of scratch per rank, then check their call layouts and outputs. |
 | [profile_low_latency_exchange.py](examples/profile_low_latency_exchange.py) | Compare grouped and unit LL transfers at four sizes, including a two-byte tail grid, and replay the same outputs. |
-| [publish_stock_runtime_config.py](examples/publish_stock_runtime_config.py) | Tighten two stock windows, publish native MSCCL configuration, and replay the selected calls. |
+| [publish_stock_runtime_config.py](examples/publish_stock_runtime_config.py) | Tighten two stock windows, publish native CommScheduler configuration, and replay the selected calls. |
 | [relocate_a_runtime_catalog.py](examples/relocate_a_runtime_catalog.py) | Move a typed AllToAll catalog and verify its dispatch boundaries, values, and source offsets. |
 | [relocate_native_reduce_scatter.py](examples/relocate_native_reduce_scatter.py) | Reuse two-channel in-place XML across a host rank change and verify all 30 values and 150 input contributors. |
 | [repair_broadcast.py](examples/repair_broadcast.py) | Remove a directed link, keep the first two executable rounds, and check every delivered value and offset. |
@@ -177,8 +177,8 @@ Run `python -m unittest discover -s tests -v` for the offline suite.
 
 To reproduce the CI coverage gate, install `coverage==7.18.0` and run `python -m coverage run -m unittest discover -s tests`, `python -m coverage combine`, and `python -m coverage report`. The gate requires 90% Python line coverage and includes subprocesses launched by CLI tests.
 
-## Migration
+## Scope
 
-The pre-v2 Git archive preserves the MSCCLang DSL, legacy solver interface, registered machine plans, and NCCL launcher. The v2 command accepts named dataflow programs and produces portable schedules for planning, inspection, and CPU replay. CSV and DOT are inspection formats, and `msccl-xml` lowers supported schedules for the legacy runtime. Hardware launching and registration belong to the runtime integration.
+CommScheduler accepts named dataflow programs and produces portable schedules for planning, inspection, and CPU replay. CSV and DOT are inspection formats, and `commscheduler-xml` lowers supported schedules for the runtime. Hardware launching and registration belong to the runtime integration.
 
-The original MSCCL Tools project was created by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools). This repository remains distributed under the [MIT license](LICENSE).
+This repository is distributed under the [MIT license](LICENSE).

@@ -5,21 +5,21 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Link,
     Slot,
     Topology,
     compile_plan,
     inspect_custom_launch,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
 
 def main():
     xml = Path(__file__).resolve().with_name("mutable-custom-sum.xml").read_bytes()
-    program = read_msccl_xml(xml, allow_input_writes=True)
+    program = read_commscheduler_xml(xml, allow_input_writes=True)
     request = CustomRequest((1, 1), ((), ((Slot(0, 0), Slot(1, 0)),)))
     plan = compile_plan(Topology(2, (Link(0, 1),)), request)
     inputs = ((17, -3), (23, 9))

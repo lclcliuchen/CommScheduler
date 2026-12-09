@@ -4,13 +4,13 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     validate,
     verify_runtime_replay,
 )
@@ -22,9 +22,9 @@ def main():
     plan = compile_plan(
         topology, Request("allgather", chunks), routing="exact", max_rounds=6
     )
-    ordinary = read_msccl_xml(export_msccl_xml(plan, protocol="LL128"))
-    compact = read_msccl_xml(
-        export_msccl_xml(plan, protocol="LL128", compact=True, max_scratch_bytes=0)
+    ordinary = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL128"))
+    compact = read_commscheduler_xml(
+        export_commscheduler_xml(plan, protocol="LL128", compact=True, max_scratch_bytes=0)
     )
     inputs = tuple((rank * 10, rank * 10 + 1) for rank in range(ranks))
     result = verify_runtime_replay(plan, compact, inputs, dtype="int32").runtime

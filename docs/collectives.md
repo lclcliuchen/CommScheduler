@@ -5,8 +5,8 @@ Use a built-in layout, declare custom contributors, or specify each named transf
 ## Inspect link capacity
 
 ```sh
-msccl plan allgather --chunks 2 --topology examples/ring-shared-topology.json -o gathered.json
-msccl check gathered.json --capacity-report
+commscheduler plan allgather --chunks 2 --topology examples/ring-shared-topology.json -o gathered.json
+commscheduler check gathered.json --capacity-report
 ```
 
 The extra `capacity` object lists directed links in source and target order
@@ -16,7 +16,7 @@ used every slot. Unused resources have zero counts and a null first peak.
 One transfer can use several shared groups, so sum link totals to recover the
 plan's transfer count. Measure hardware timing separately.
 
-Python callers can use `stats, capacity = msccl.validate_with_capacity(plan)`.
+Python callers can use `stats, capacity = commscheduler.validate_with_capacity(plan)`.
 The interpreter accumulates counts during validation without storing a
 link-by-round matrix.
 
@@ -40,9 +40,9 @@ lane order. A repeated rank contributes or receives multiple distinct lanes.
 For example, `--roots 2 0 2` places the first and third lanes at rank 2.
 
 ```sh
-msccl topology complete --ranks 3 -o topology.json
-msccl plan scan --topology topology.json -o prefix.json
-printf '%s\n' '[[2], [5], [-1]]' | msccl replay prefix.json --inputs -
+commscheduler topology complete --ranks 3 -o topology.json
+commscheduler plan scan --topology topology.json -o prefix.json
+printf '%s\n' '[[2], [5], [-1]]' | commscheduler replay prefix.json --inputs -
 ```
 
 The outputs are `[[2], [7], [6]]`. The compiler encodes these collectives as
@@ -53,20 +53,20 @@ uniform input and output layouts, subject to its legacy buffer limits.
 
 ## Define a custom collective
 
-When output shapes or ownership vary by rank, use a `msccl.collective/v2` document. Set `input_counts` to the number of initial slots at each rank. In `output_sources`, provide one row per rank and a list of input slots for every desired output. Each slot is a zero-based `[rank, index]` pair. An output copies one input or sums several distinct inputs. Individual ranks can have empty input or output rows.
+When output shapes or ownership vary by rank, use a `commscheduler.collective/v2` document. Set `input_counts` to the number of initial slots at each rank. In `output_sources`, provide one row per rank and a list of input slots for every desired output. Each slot is a zero-based `[rank, index]` pair. An output copies one input or sums several distinct inputs. Individual ranks can have empty input or output rows.
 
 ```sh
 cat > collective.json <<'JSON'
 {
-  "format": "msccl.collective/v2",
+  "format": "commscheduler.collective/v2",
   "input_counts": [1, 1, 0],
   "output_sources": [[], [], [[[0, 0], [1, 0]], [[1, 0]]]]
 }
 JSON
-msccl topology line --ranks 3 -o topology.json
-msccl plan-custom collective.json --topology topology.json --routing compare -o schedule.json
-msccl check schedule.json
-printf '%s\n' '[[4], [6], []]' | msccl replay schedule.json --inputs -
+commscheduler topology line --ranks 3 -o topology.json
+commscheduler plan-custom collective.json --topology topology.json --routing compare -o schedule.json
+commscheduler check schedule.json
+printf '%s\n' '[[4], [6], []]' | commscheduler replay schedule.json --inputs -
 ```
 
 The result is `[[], [], [10, 6]]`. The planner reuses previously delivered inputs across outputs and performs sums at the destination. Only requested input-to-output paths need to be reachable. The schedule embeds the specification so the checker can verify output order and provenance separately from the numerical values. The specification describes copies and sums of original input slots, with no executable callbacks or runtime-specific launch instructions.
@@ -76,14 +76,14 @@ In Python, pass a `CustomRequest(input_counts, output_sources)` and use `Slot(ra
 
 ## Author a schedule
 
-Use an `msccl.program/v2` document when you want to choose the transfers and reduction tree. The [three-rank ring program](../examples/ring-program.json) reduces three chunks in two hops each, then distributes the sums in two more hops. Its [directed topology](../examples/ring-shared-topology.json) limits each link to one chunk and the shared fabric to two chunks per round.
+Use an `commscheduler.program/v2` document when you want to choose the transfers and reduction tree. The [three-rank ring program](../examples/ring-program.json) reduces three chunks in two hops each, then distributes the sums in two more hops. Its [directed topology](../examples/ring-shared-topology.json) limits each link to one chunk and the shared fabric to two chunks per round.
 
 ```sh
-msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json -o ring.json
-msccl check ring.json
-printf '%s\n' '[[2, 13, 41], [3, 17, 43], [5, 19, 47]]' | msccl replay ring.json --inputs -
-msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json \
-  --format msccl-xml -o ring.xml
+commscheduler compile examples/ring-program.json --topology examples/ring-shared-topology.json -o ring.json
+commscheduler check ring.json
+printf '%s\n' '[[2, 13, 41], [3, 17, 43], [5, 19, 47]]' | commscheduler replay ring.json --inputs -
+commscheduler compile examples/ring-program.json --topology examples/ring-shared-topology.json \
+  --format commscheduler-xml -o ring.xml
 ```
 
 The plan has six rounds, twelve transfers, six local sums, and a shared fabric peak of two chunks per round. Every rank gets `[10, 49, 131]`. Each CPU input scalar represents one chunk.
@@ -97,7 +97,7 @@ Operations can reference values declared later. Operand reads imply a dependency
 
 ```sh
 python -m pip install '.[exact]'
-msccl compile examples/ring-program.json --topology examples/ring-shared-topology.json \
+commscheduler compile examples/ring-program.json --topology examples/ring-shared-topology.json \
   --scheduling exact --max-rounds 12 --timeout-ms 10000 -o ring-exact.json
 ```
 

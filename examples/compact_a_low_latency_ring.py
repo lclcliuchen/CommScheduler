@@ -4,14 +4,14 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     Request,
     RuntimeProtocol,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -24,11 +24,11 @@ def main():
     origins = tuple((Slot(rank, offset),) for rank in range(3) for offset in range(2))
     results = {}
     for protocol in (RuntimeProtocol.LL, RuntimeProtocol.LL128):
-        ordinary = read_msccl_xml(export_msccl_xml(plan, protocol=protocol))
-        xml = export_msccl_xml(
+        ordinary = read_commscheduler_xml(export_commscheduler_xml(plan, protocol=protocol))
+        xml = export_commscheduler_xml(
             plan, protocol=protocol, compact=True, max_scratch_slots=0
         )
-        compact = read_msccl_xml(xml)
+        compact = read_commscheduler_xml(xml)
         replay = verify_runtime_replay(plan, compact, inputs, dtype="int32").runtime
         if replay.values != (values,) * 3 or replay.origins != (origins,) * 3:
             raise ValueError(

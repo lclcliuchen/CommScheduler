@@ -1,9 +1,7 @@
-# Microsoft Open Source Code of Conduct
+# Code of Conduct
 
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
+This project follows the Contributor Covenant Code of Conduct, version 2.1.
 
-Resources:
-
-- [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/)
-- [Microsoft Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/)
-- Contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with questions or concerns
+Be respectful and constructive in all project spaces. Harassment, personal
+attacks, and discriminatory language are not tolerated. Report unacceptable
+behavior privately to the repository maintainer through GitHub.

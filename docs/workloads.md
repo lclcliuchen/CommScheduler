@@ -5,10 +5,10 @@ Combine collective stages, share the fabric across jobs, or find a sustainable l
 ## Expand plans across message instances
 
 ```sh
-msccl topology complete --ranks 2 -o topology.json
-msccl plan alltoall --topology topology.json --chunks 2 -o transfer.json
-msccl expand transfer.json --instances 3 --layout interleaved -o transfer-expanded.json
-msccl check transfer-expanded.json
+commscheduler topology complete --ranks 2 -o topology.json
+commscheduler plan alltoall --topology topology.json --chunks 2 -o transfer.json
+commscheduler expand transfer.json --instances 3 --layout interleaved -o transfer-expanded.json
+commscheduler check transfer-expanded.json
 ```
 
 Each instance repeats the input-to-output dependencies. The default blocked layout keeps the chunks of one instance adjacent within each peer segment. Interleaved layout places all instances of a chunk next to each other. For a custom collective, each rank's input and output extents set its segment widths.
@@ -18,12 +18,12 @@ Expansion assigns new buffers and schedules transfers against the original link 
 ## Repeat a collective at a steady launch interval
 
 ```sh
-msccl plan broadcast --root 0 --chunks 1 \
+commscheduler plan broadcast --root 0 --chunks 1 \
   --topology examples/pipeline-shared-ends-topology.json -o broadcast.json
-msccl plan-pipeline broadcast.json --max-interval 3 --max-latency 4 -o periodic.json
-msccl check-pipeline periodic.json --reprove-timeout-ms 2500
-msccl expand-pipeline periodic.json --instances 3 -o batched.json
-msccl export-padded batched.json -o batched-runtime.json
+commscheduler plan-pipeline broadcast.json --max-interval 3 --max-latency 4 -o periodic.json
+commscheduler check-pipeline periodic.json --reprove-timeout-ms 2500
+commscheduler expand-pipeline periodic.json --instances 3 -o batched.json
+commscheduler export-padded batched.json -o batched-runtime.json
 ```
 
 The periodic planner repeats the same collective route for each message. Each launch follows the witness's operation offsets. If two offsets have the same remainder when divided by the launch interval, those operations share one physical phase in steady state. The solver checks directed links, shared groups, the optional local reduction budget, and every operation dependency. It minimizes the launch interval and then the per-instance latency, subject to both supplied bounds. `--preserve-rounds` retains barriers between source rounds. A fresh proof from `check-pipeline` uses the saved pattern's actual latency as its cap.
@@ -33,11 +33,11 @@ The example's first and final hops share one resource. A three-round latency bud
 ### Choose routes for repeated launches
 
 ```sh
-msccl solve-pipeline --collective broadcast --root 0 \
+commscheduler solve-pipeline --collective broadcast --root 0 \
   --topology examples/pipeline-alternate-relay-topology.json \
   --max-interval 2 --max-latency 2 -o routed-periodic.json
-msccl check-pipeline routed-periodic.json --reprove-timeout-ms 2500
-msccl expand-pipeline routed-periodic.json --instances 3 -o routed-batch.json
+commscheduler check-pipeline routed-periodic.json --reprove-timeout-ms 2500
+commscheduler expand-pipeline routed-periodic.json --instances 3 -o routed-batch.json
 ```
 
 `solve-pipeline` starts with a collective request and picks both the transfer routes and their repeated phases. In the diamond example, the cheaper path to rank 3 shares a resource with a required transfer to rank 1. Keeping that path needs two launch rounds. Joint synthesis picks the other path and proves an interval of one round at the same two-round latency. Three launches finish in four rounds. The witness records joint routing so a fresh proof searches the same route space. Use `synthesize_pipeline(topology, request, ...)` from Python.
@@ -45,11 +45,11 @@ msccl expand-pipeline routed-periodic.json --instances 3 -o routed-batch.json
 ## Compose collective stages
 
 ```sh
-msccl topology complete --ranks 2 -o topology.json
-msccl plan reduce-scatter --chunks 2 --topology topology.json -o scatter.json
-msccl plan allgather --chunks 2 --topology topology.json -o gather.json
-msccl compose scatter.json gather.json -o allreduce.json
-msccl check allreduce.json
+commscheduler topology complete --ranks 2 -o topology.json
+commscheduler plan reduce-scatter --chunks 2 --topology topology.json -o scatter.json
+commscheduler plan allgather --chunks 2 --topology topology.json -o gather.json
+commscheduler compose scatter.json gather.json -o allreduce.json
+commscheduler check allreduce.json
 ```
 
 The composer connects each stage's rank outputs to the next stage's rank inputs. Stages must have the same topology and matching handoff sizes. The reduced chunks can move on to the gather as soon as their dependencies and link capacity allow. A reduce-scatter followed by a matching allgather becomes an allreduce. Other combinations derive a custom contract from the verified original inputs, or you can supply an explicit custom contract with `--spec`. Use `compose_plans(stages)` from Python.
@@ -57,10 +57,10 @@ The composer connects each stage's rank outputs to the next stage's rank inputs.
 ## Schedule independent collectives together
 
 ```sh
-msccl plan-workload examples/workload-gradient-exchange.json --max-rounds 2 -o workload.json
-msccl check-workload workload.json --reprove-timeout-ms 2500
-msccl check-workload workload.json --format schedule -o workload-schedule.json
-printf '%s\n' '[[2, 3, 10], [5, 7, 20]]' | msccl replay workload-schedule.json --inputs -
+commscheduler plan-workload examples/workload-gradient-exchange.json --max-rounds 2 -o workload.json
+commscheduler check-workload workload.json --reprove-timeout-ms 2500
+commscheduler check-workload workload.json --format schedule -o workload-schedule.json
+printf '%s\n' '[[2, 3, 10], [5, 7, 20]]' | commscheduler replay workload-schedule.json --inputs -
 ```
 
 A workload lists independent collectives on one topology. Each job supplies a built-in or custom collective `request`, or an existing `plan` with fixed routes. The planner assigns job operations to rounds under the shared directed link and capacity group limits. It proves the shortest combined schedule within `--max-rounds` for the selected job routes. Jobs can set a zero-based `release` and an exclusive `deadline`. `preserve_rounds` keeps barriers between the source plan's nonempty rounds. `--max-reductions-per-rank` adds a local operation budget for each rank in each round.
@@ -72,11 +72,11 @@ The gradient example overlaps AllGather traffic with the local sums from ReduceS
 ### Synthesize routes together
 
 ```sh
-msccl plan-workload examples/workload-alternate-relays.json --routing joint \
+commscheduler plan-workload examples/workload-alternate-relays.json --routing joint \
   --max-rounds 2 -o routed.json
-msccl check-workload routed.json --reprove-timeout-ms 2500
-msccl check-workload routed.json --format schedule -o routed-schedule.json
-msccl export-padded routed-schedule.json -o runtime-bundle.json
+commscheduler check-workload routed.json --reprove-timeout-ms 2500
+commscheduler check-workload routed.json --format schedule -o routed-schedule.json
+commscheduler export-padded routed-schedule.json -o runtime-bundle.json
 ```
 
 `--routing joint` searches the shared topology for both routes and operation rounds for each collective request. Each transfer or sum reads values present at the start of its round. Releases, deadlines, directed capacities, shared capacity groups, and the optional local reduction budget still apply.
@@ -86,9 +86,9 @@ In the directed diamond example, each independently routed broadcast prefers the
 ### Reserve an existing schedule
 
 ```sh
-msccl plan-workload examples/workload-reserved-egress.json --routing joint \
+commscheduler plan-workload examples/workload-reserved-egress.json --routing joint \
   --max-rounds 2 -o reserved.json
-msccl check-workload reserved.json --reprove-timeout-ms 2500
+commscheduler check-workload reserved.json --reprove-timeout-ms 2500
 ```
 
 Add a job with a `plan` and `placements` to keep an existing schedule in the workload. Placements are zero-based absolute rounds in the source Plan's round and operation order. The reserved transfers and sums consume the same capacity as the newly synthesized jobs. The example preserves a checkpoint transfer on the first relay and routes a broadcast through the second relay to meet its deadline. The witness saves the reserved job names, Plans, and placements for a fresh proof. Use `WorkloadReservation(job, placements)` from Python.

@@ -8,7 +8,7 @@ from xml.etree import ElementTree as XML
 from test_cli import command
 from test_runtime_xml import _replay
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Plan,
     Reduce,
@@ -18,13 +18,13 @@ from msccl import (
     Transfer,
     compile_plan,
     compile_program,
-    export_msccl_xml,
+    export_commscheduler_xml,
     read_program,
     replay_plan,
     validate,
 )
-from msccl.check import _expected
-from msccl.io import plan_document, read_topology
+from commscheduler.check import _expected
+from commscheduler.io import plan_document, read_topology
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 _PROGRAM = _EXAMPLES / "ring-program.json"
@@ -201,7 +201,7 @@ def _early_send_allgather(width, *, forward_together=True):
 
 class CompactXMLTests(unittest.TestCase):
     def assert_replays_compact(self, plan, inputs, orders=None):
-        document = export_msccl_xml(plan, compact=True)
+        document = export_commscheduler_xml(plan, compact=True)
         expected = tuple(
             tuple(_expected(plan, rank, offset) for offset in range(len(row)))
             for rank, row in enumerate(plan.outputs)
@@ -220,7 +220,7 @@ class CompactXMLTests(unittest.TestCase):
 
     def test_authored_ring_fuses_real_transfer_and_reduction_chains(self):
         plan = _ring_program()
-        baseline = XML.fromstring(export_msccl_xml(plan))
+        baseline = XML.fromstring(export_commscheduler_xml(plan))
         inputs = tuple(
             tuple(tuple(x + 100 * i for x in row) for row in _RING_INPUTS)
             for i in range(4)
@@ -283,14 +283,14 @@ class CompactXMLTests(unittest.TestCase):
             (1, 1, 1), (((Slot(0, 0),),), ((Slot(0, 0),),), ((Slot(0, 0),),))
         )
         branching = compile_plan(topology, request)
-        constant = export_msccl_xml(branching)
-        self.assertEqual(export_msccl_xml(branching, compact=True), constant)
+        constant = export_commscheduler_xml(branching)
+        self.assertEqual(export_commscheduler_xml(branching, compact=True), constant)
         self.assertEqual(
-            export_msccl_xml(_ring_program(), channels=2, compact=True),
-            export_msccl_xml(_ring_program(), channels=2),
+            export_commscheduler_xml(_ring_program(), channels=2, compact=True),
+            export_commscheduler_xml(_ring_program(), channels=2),
         )
         with self.assertRaisesRegex(ValueError, "compact must be a boolean"):
-            export_msccl_xml(branching, compact=1)
+            export_commscheduler_xml(branching, compact=1)
 
     def test_observable_receive_keeps_its_unreduced_output(self):
         first, second, local = Slot(0, 0), Slot(0, 1), Slot(1, 0)
@@ -304,8 +304,8 @@ class CompactXMLTests(unittest.TestCase):
             ((Transfer(first, received),), (Reduce((received, local), summed),)),
             ((0, 1), (2, 3)),
         )
-        default = export_msccl_xml(plan)
-        self.assertEqual(export_msccl_xml(plan, compact=True), default)
+        default = export_commscheduler_xml(plan)
+        self.assertEqual(export_commscheduler_xml(plan, compact=True), default)
         self.assertEqual(_replay(default, ((17, 2), (-4, 3)))[0], ((17, 2), (17, 13)))
 
     def test_compile_and_export_cli_expose_the_same_optional_lowering(self):
@@ -315,13 +315,13 @@ class CompactXMLTests(unittest.TestCase):
             "--topology",
             _TOPOLOGY,
             "--format",
-            "msccl-xml",
+            "commscheduler-xml",
             "--compact",
         )
         self.assertEqual(compile_result.returncode, 0, compile_result.stderr)
         schedule = json.dumps(plan_document(_ring_program()))
         export_result = command(
-            "export", "-", "--format", "msccl-xml", "--compact", stdin=schedule
+            "export", "-", "--format", "commscheduler-xml", "--compact", stdin=schedule
         )
         self.assertEqual(export_result.returncode, 0, export_result.stderr)
         self.assertEqual(compile_result.stdout, export_result.stdout)
@@ -330,5 +330,5 @@ class CompactXMLTests(unittest.TestCase):
             "export", "-", "--format", "csv", "--compact", stdin=schedule
         )
         self.assertEqual(rejected.returncode, 2)
-        self.assertIn("--compact require msccl-xml format", rejected.stderr)
+        self.assertIn("--compact require commscheduler-xml format", rejected.stderr)
         self.assertEqual(validate(_ring_program()).rounds, 6)

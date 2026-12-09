@@ -28,14 +28,14 @@ documents = {**demo["topologies"], "scatter": demo["request"], "inputs": demo["i
 for name, document in documents.items():
     Path(f"{name}.json").write_text(json.dumps(document) + "\n")
 PY
-msccl plan-variants --variant normal normal.json --variant maintenance maintenance.json \
+commscheduler plan-variants --variant normal normal.json --variant maintenance maintenance.json \
   --spec scatter.json -o common.json
-msccl replay common.json --inputs inputs.json
+commscheduler replay common.json --inputs inputs.json
 ```
 
 Use `--collective`, `--chunks` and any required root options to plan a built-in
 collective. With Python, pass a name-to-`Topology` mapping and a request to
-`msccl.robust.plan_for_variants`.
+`commscheduler.robust.plan_for_variants`.
 
 ## Check the original capacity limits
 
@@ -45,9 +45,9 @@ Use the inspection output to find variants that exclude a link and the
 declared groups that determine each common shared limit.
 
 ```sh
-msccl check-variants common.json --variant normal normal.json --variant maintenance maintenance.json
-msccl inspect-variants --variant normal normal.json --variant maintenance maintenance.json
-msccl intersect-topologies --variant normal normal.json --variant maintenance maintenance.json \
+commscheduler check-variants common.json --variant normal normal.json --variant maintenance maintenance.json
+commscheduler inspect-variants --variant normal normal.json --variant maintenance maintenance.json
+commscheduler intersect-topologies --variant normal normal.json --variant maintenance maintenance.json \
   -o common-topology.json
 ```
 
@@ -65,9 +65,9 @@ gives a four-round lower bound for the common fabric. The solver can
 construct a schedule at this bound with `.[exact]` installed.
 
 ```sh
-msccl bounds-variants --variant normal normal.json --variant maintenance maintenance.json \
+commscheduler bounds-variants --variant normal normal.json --variant maintenance maintenance.json \
   --spec scatter.json
-msccl plan-variants --variant normal normal.json --variant maintenance maintenance.json \
+commscheduler plan-variants --variant normal normal.json --variant maintenance maintenance.json \
   --spec scatter.json --routing exact --max-rounds 4 -o optimal.json
 ```
 
@@ -82,10 +82,10 @@ candidates and the reasons they were excluded.
 
 ```sh
 python examples/choose_a_common_broadcast_route.py --directory timing-example
-msccl estimate-variant-cost timing-example/draft.json \
+commscheduler estimate-variant-cost timing-example/draft.json \
   --variant normal timing-example/normal.json --variant maintenance timing-example/maintenance.json \
   --count 2 --element-bytes 4
-msccl select-variant-plan timing-example/draft.json timing-example/optimal.json \
+commscheduler select-variant-plan timing-example/draft.json timing-example/optimal.json \
   --variant normal timing-example/normal.json --variant maintenance timing-example/maintenance.json \
   --count 2 --element-bytes 4 --format schedule -o selected.json
 ```
@@ -99,10 +99,10 @@ round horizon and budget. The solver compares total duration per fabric
 using the same schedule and call size across all profiles.
 
 ```sh
-msccl propose-variant-plans --collective broadcast --root 0 \
+commscheduler propose-variant-plans --collective broadcast --root 0 \
   --variant normal timing-example/normal.json --variant maintenance timing-example/maintenance.json \
   --count 2 --element-bytes 4 -o candidates.json
-msccl solve-variant-cost --collective broadcast --root 0 --chunks 1 2 \
+commscheduler solve-variant-cost --collective broadcast --root 0 --chunks 1 2 \
   --variant normal timing-example/normal.json --variant maintenance timing-example/maintenance.json \
   --count 2 --element-bytes 4 --max-rounds 2 --timeout-ms 4000 -o proof.json
 ```

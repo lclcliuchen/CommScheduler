@@ -7,7 +7,7 @@ from itertools import permutations
 from pathlib import Path
 from random import Random
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -15,14 +15,14 @@ from msccl import (
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.io import read_topology
-from msccl.isomorphism import (
+from commscheduler.io import read_topology
+from commscheduler.isomorphism import (
     TopologyMatch,
     find_topology_isomorphism,
     relabel_topology,
@@ -226,7 +226,7 @@ class IsomorphismTests(unittest.TestCase):
                     self.assertEqual(relocated.request.root, mapping[request.root])
                 if kind == "alltoall":
                     result = replay_runtime_program(
-                        read_msccl_xml(export_msccl_xml(relocated)), moved_inputs
+                        read_commscheduler_xml(export_commscheduler_xml(relocated)), moved_inputs
                     )
                     self.assertEqual(result.values, expected)
 

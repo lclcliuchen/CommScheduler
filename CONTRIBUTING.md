@@ -15,5 +15,3 @@ For a CLI or format change, update the command example or format description
 in the appropriate task guide. Discuss changes to the topology or schedule schema
 alongside the behavior of existing files. [Guide index](README.md)
 
-The original MSCCL Tools project and its contribution process are maintained
-by [Microsoft and its contributors](https://github.com/microsoft/msccl-tools).

@@ -6,18 +6,18 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     Request,
     Slot,
     Topology,
     broadcast_as_custom_plan,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     verify_runtime_replay,
 )
-from msccl.io import plan_document, read_plan
+from commscheduler.io import plan_document, read_plan
 
 
 class CustomBroadcastTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class CustomBroadcastTests(unittest.TestCase):
                 reference = replay_plan(
                     plan, inputs, dtype="int32", elements_per_chunk=2
                 )
-                program = read_msccl_xml(export_msccl_xml(lowered))
+                program = read_commscheduler_xml(export_commscheduler_xml(lowered))
                 self.assertEqual(program.stats.collective, "custom")
                 verified = verify_runtime_replay(
                     lowered, program, inputs, dtype="int32", elements_per_chunk=2
@@ -61,7 +61,7 @@ class CustomBroadcastTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
             broadcast_as_custom_plan(damaged)
         with self.assertRaisesRegex(ValueError, "fixed root"):
-            export_msccl_xml(broadcast)
+            export_commscheduler_xml(broadcast)
 
     def test_cli_exports_and_replays_a_lowered_broadcast_from_stdin(self):
         graph = Topology.preset("line", 3)
@@ -81,7 +81,7 @@ class CustomBroadcastTests(unittest.TestCase):
                 read_plan(json.loads(schedule.read_text(encoding="utf-8"))),
                 broadcast_as_custom_plan(plan),
             )
-            exported = command("export", schedule, "--format", "msccl-xml", "-o", xml)
+            exported = command("export", schedule, "--format", "commscheduler-xml", "-o", xml)
             self.assertEqual(exported.returncode, 0, exported.stderr)
             inputs = [[], [], [17, 23, 31, 47]]
             checked = command(

@@ -4,13 +4,13 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     RankGroup,
     Request,
     Topology,
     compile_hierarchical_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -19,9 +19,9 @@ def main():
     topology = Topology.preset("line", 4, capacity=2)
     hosts = (RankGroup(0, (0, 1)), RankGroup(2, (2, 3)))
     plan = compile_hierarchical_plan(topology, Request("allreduce", 4), hosts)
-    greedy = read_msccl_xml(export_msccl_xml(plan, channels=2, reuse_scratch=True))
-    bounded = read_msccl_xml(
-        export_msccl_xml(plan, channels=2, exact_scratch=True, max_scratch_slots=8)
+    greedy = read_commscheduler_xml(export_commscheduler_xml(plan, channels=2, reuse_scratch=True))
+    bounded = read_commscheduler_xml(
+        export_commscheduler_xml(plan, channels=2, exact_scratch=True, max_scratch_slots=8)
     )
     inputs = ((1, 2, 3, 4), (4, 3, 2, 1), (8, 7, 6, 5), (3, 5, 7, 9))
     checked = verify_runtime_replay(plan, bounded, inputs, dtype="int32")

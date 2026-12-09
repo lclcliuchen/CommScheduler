@@ -8,17 +8,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     DType,
     RankBuffers,
     Request,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_rank_buffers,
     write_rank_buffers,
 )
-from msccl.io import plan_document
+from commscheduler.io import plan_document
 
 
 def row_document(path, payload, elements):
@@ -32,7 +32,7 @@ def row_document(path, payload, elements):
 
 def manifest_document(rows):
     return {
-        "format": "msccl.rank-buffers/v2",
+        "format": "commscheduler.rank-buffers/v2",
         "dtype": "uint32",
         "byte_order": "big",
         "elements_per_chunk": 2,
@@ -54,7 +54,7 @@ class RankBufferTests(unittest.TestCase):
             args = [
                 sys.executable,
                 "-m",
-                "msccl",
+                "commscheduler",
                 "replay",
                 str(schedule),
                 "--binary-inputs",
@@ -94,14 +94,14 @@ class RankBufferTests(unittest.TestCase):
             schedule = root / "plan.json"
             schedule.write_text(json.dumps(plan_document(plan)))
             xml = root / "program.xml"
-            xml.write_text(export_msccl_xml(plan))
+            xml.write_text(export_commscheduler_xml(plan))
             manifest = write_rank_buffers(
                 RankBuffers("int32", "big", 2, ((1, -2), (17, 19))), root / "input"
             )
             args = [
                 sys.executable,
                 "-m",
-                "msccl",
+                "commscheduler",
                 "replay",
                 str(schedule),
                 "--binary-inputs",
@@ -222,7 +222,7 @@ class RankBufferTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256 digest mismatch"):
                 load_rank_buffers(path)
             path.write_text(
-                '{"format":"msccl.rank-buffers/v2", "dtype":"int32", "dtype":"float32"}'
+                '{"format":"commscheduler.rank-buffers/v2", "dtype":"int32", "dtype":"float32"}'
             )
             with self.assertRaisesRegex(ValueError, "JSON repeats key 'dtype'"):
                 load_rank_buffers(path)

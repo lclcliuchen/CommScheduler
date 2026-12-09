@@ -4,15 +4,15 @@ from xml.etree import ElementTree as XML
 from test_runtime_batches import _exchange
 from test_runtime_reader import _document
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     RuntimeProtocol,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_runtime_traffic,
-    read_msccl_xml,
+    read_commscheduler_xml,
 )
 
 
@@ -22,7 +22,7 @@ class RuntimeTrafficTests(unittest.TestCase):
             (RuntimeProtocol.LL, 32_768),
             (RuntimeProtocol.LL128, 576_000),
         ):
-            program = read_msccl_xml(_exchange(protocol, (3,), (3,)))
+            program = read_commscheduler_xml(_exchange(protocol, (3,), (3,)))
             for chunk_bytes, capacity, grids, tail, proxy_steps in (
                 (payload // 4, 4, 1, payload // 4, 1),
                 (payload // 2, 2, 1, payload // 2, 2),
@@ -66,7 +66,7 @@ class RuntimeTrafficTests(unittest.TestCase):
 
     def test_unequal_instruction_batches_keep_both_native_counts(self):
         size = 32_768 // 2 + 1
-        program = read_msccl_xml(
+        program = read_commscheduler_xml(
             _exchange(RuntimeProtocol.LL, (2,), (1, 1), lower=4 * size)
         )
         query = CatalogQuery("alltoall", 2, 2 * size, 1)
@@ -79,7 +79,7 @@ class RuntimeTrafficTests(unittest.TestCase):
     def test_multiple_channels_preserve_each_directed_connection(self):
         topology = Topology.preset("complete", 3)
         plan = compile_plan(topology, Request("allreduce", 2))
-        program = read_msccl_xml(export_msccl_xml(plan, protocol="LL128", channels=2))
+        program = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL128", channels=2))
         report = inspect_runtime_traffic(program, CatalogQuery("allreduce", 3, 6, 4))
         self.assertEqual({peer.channel for peer in report.by_peer}, {0, 1})
         self.assertEqual(
@@ -98,7 +98,7 @@ class RuntimeTrafficTests(unittest.TestCase):
     def test_preflight_checks_protocol_dispatch_and_specialized_name(self):
         topology = Topology.preset("complete", 2)
         plan = compile_plan(topology, Request("allgather", 1))
-        simple = read_msccl_xml(export_msccl_xml(plan))
+        simple = read_commscheduler_xml(export_commscheduler_xml(plan))
         query = CatalogQuery("allgather", 2, 1, 4)
         with self.assertRaisesRegex(
             TypeError, "requires a RuntimeProgram and CatalogQuery"
@@ -106,7 +106,7 @@ class RuntimeTrafficTests(unittest.TestCase):
             inspect_runtime_traffic(simple, None)
         with self.assertRaisesRegex(ValueError, "requires LL or LL128"):
             inspect_runtime_traffic(simple, query)
-        large = read_msccl_xml(export_msccl_xml(plan, protocol="LL", max_bytes=1 << 34))
+        large = read_commscheduler_xml(export_commscheduler_xml(plan, protocol="LL", max_bytes=1 << 34))
         with self.assertRaisesRegex(
             ValueError, "bytes exceed the selector's signed integer range"
         ):
@@ -117,5 +117,5 @@ class RuntimeTrafficTests(unittest.TestCase):
             ValueError, "2D AllToAll selects a different execution path"
         ):
             inspect_runtime_traffic(
-                read_msccl_xml(_document(exchange)), CatalogQuery("alltoall", 2, 1, 4)
+                read_commscheduler_xml(_document(exchange)), CatalogQuery("alltoall", 2, 1, 4)
             )

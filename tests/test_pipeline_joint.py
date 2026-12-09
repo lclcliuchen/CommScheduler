@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     PipelinePlanningError,
@@ -23,7 +23,7 @@ from msccl import (
     synthesize_pipeline,
     validate_pipeline,
 )
-from msccl.exact import _ExactUnproved
+from commscheduler.exact import _ExactUnproved
 
 
 def alternate_path_topology():
@@ -47,7 +47,7 @@ class JointPipelineTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "solve-pipeline",
                     "--collective",
                     "broadcast",
@@ -156,7 +156,7 @@ class JointPipelineTests(unittest.TestCase):
                 topology, Request("broadcast", 1, root=0), max_interval=1, max_latency=1
             )
         with (
-            patch("msccl.pipeline_joint.exact._MAX_MODEL_TERMS", 40),
+            patch("commscheduler.pipeline_joint.exact._MAX_MODEL_TERMS", 40),
             self.assertRaises(PipelinePlanningError) as limited,
         ):
             synthesize_pipeline(
@@ -165,7 +165,7 @@ class JointPipelineTests(unittest.TestCase):
         self.assertEqual(limited.exception.reason, "model-limit")
         with (
             patch(
-                "msccl.pipeline_joint._PeriodicRouteEncoding.witness",
+                "commscheduler.pipeline_joint._PeriodicRouteEncoding.witness",
                 side_effect=_ExactUnproved("timeout", "expired"),
             ),
             self.assertRaises(PipelinePlanningError) as timed,
@@ -188,7 +188,7 @@ class JointPipelineTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "check-pipeline",
                     str(witness),
                     "--reprove-timeout-ms",

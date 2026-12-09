@@ -8,19 +8,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as XML
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_stock_launch,
     load_runtime_catalog,
     replay_runtime_message,
 )
-from msccl.catalog_compaction import write_compact_catalog
-from msccl.catalog_memory import catalog_scratch
+from commscheduler.catalog_compaction import write_compact_catalog
+from commscheduler.catalog_memory import catalog_scratch
 
 
 def _save_catalog(folder, plan):
@@ -29,7 +29,7 @@ def _save_catalog(folder, plan):
         ("control", "Simple", False, 2, "int32", 0, 65),
         ("snapshot", "LL128", True, 1, "float32", 512, 513),
     ):
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan,
             protocol=protocol,
             inplace=inplace,
@@ -54,7 +54,7 @@ def _save_catalog(folder, plan):
         )
     manifest = folder / "catalog.json"
     manifest.write_text(
-        json.dumps({"format": "msccl.runtime-catalog/v2", "entries": rows}),
+        json.dumps({"format": "commscheduler.runtime-catalog/v2", "entries": rows}),
         encoding="utf-8",
     )
     return manifest

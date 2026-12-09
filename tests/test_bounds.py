@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_exact_reduction import _reference_minimum
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CollectiveBounds,
     CustomRequest,
@@ -25,7 +25,7 @@ from msccl import (
     validate,
     validate_bounds,
 )
-from msccl.io import read_topology
+from commscheduler.io import read_topology
 
 _REPO = Path(__file__).resolve().parents[1]
 _EXAMPLE = "examples/bounds-half-duplex-topology.json"
@@ -259,7 +259,7 @@ class CertifiedBoundTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "msccl",
+                    "commscheduler",
                     "bounds",
                     "--topology",
                     _EXAMPLE,
@@ -277,12 +277,12 @@ class CertifiedBoundTests(unittest.TestCase):
         result = run(*collective)
         self.assertEqual(
             (result["format"], result["rounds"], result["transfer_cost"]),
-            ("msccl.bounds/v2", 4, 20),
+            ("commscheduler.bounds/v2", 4, 20),
         )
         limited = run(*collective, "--max-work-items", "1")
         self.assertEqual((limited["status"], limited["rounds"]), ("incomplete", 0))
         spec = {
-            "format": "msccl.collective/v2",
+            "format": "commscheduler.collective/v2",
             "input_counts": [1, 0],
             "output_sources": [[], [[[0, 0]]]],
         }

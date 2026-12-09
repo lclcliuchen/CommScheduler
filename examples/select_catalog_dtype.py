@@ -7,12 +7,12 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_runtime_catalog,
     replay_runtime_message,
 )
@@ -26,7 +26,7 @@ def main():
         entries = []
         for dtype, protocol in protocols.items():
             filename = f"{dtype}.xml"
-            xml = export_msccl_xml(plan, protocol=protocol).encode()
+            xml = export_commscheduler_xml(plan, protocol=protocol).encode()
             (root / filename).write_bytes(xml)
             entries.append(
                 {
@@ -38,7 +38,7 @@ def main():
             )
         manifest = root / "catalog.json"
         manifest.write_text(
-            json.dumps({"format": "msccl.runtime-catalog/v2", "entries": entries})
+            json.dumps({"format": "commscheduler.runtime-catalog/v2", "entries": entries})
         )
         catalog = load_runtime_catalog(manifest)
 

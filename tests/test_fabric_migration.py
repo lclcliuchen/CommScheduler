@@ -7,22 +7,22 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_fabric_topology import _heterogeneous_fabric
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Request,
     Slot,
     compile_distributed_alltoall,
     compile_plan,
     expand_plan_instances,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     verify_runtime_replay,
 )
-from msccl.fabric_io import composed_fabric_document
-from msccl.fabric_migration import migrate_fabric_plan
-from msccl.fabric_topology import RankLocation, compose_fabric
-from msccl.io import plan_document, read_plan
+from commscheduler.fabric_io import composed_fabric_document
+from commscheduler.fabric_migration import migrate_fabric_plan
+from commscheduler.fabric_topology import RankLocation, compose_fabric
+from commscheduler.io import plan_document, read_plan
 
 
 def _layouts():
@@ -56,10 +56,10 @@ class FabricMigrationTests(unittest.TestCase):
 
         # The runtime uses twice the loop chunks, while callers keep the same flat buffers.
         physical = expand_plan_instances(migration.plan, 2, layout="blocked")
-        xml = export_msccl_xml(physical, channels=2)
+        xml = export_commscheduler_xml(physical, channels=2)
         checked = verify_runtime_replay(
             migration.plan,
-            read_msccl_xml(xml),
+            read_commscheduler_xml(xml),
             packed,
             dtype="int32",
             elements_per_chunk=2,

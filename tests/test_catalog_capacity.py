@@ -4,13 +4,13 @@ from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
-from msccl.catalog import (
+from commscheduler.catalog import (
     CatalogEntry,
     CatalogQuery,
     RuntimeCatalog,
     load_runtime_catalog,
 )
-from msccl.catalog_capacity import (
+from commscheduler.catalog_capacity import (
     capacity_document,
     entry_capacity,
     message_spans,
@@ -139,7 +139,7 @@ class CapacityDocumentTests(unittest.TestCase):
         report = capacity_document(
             self.catalog, ranks=2, max_scratch_bytes=64, rank_limits={1: 31}
         )
-        self.assertEqual(report["format"], "msccl.catalog-capacity/v1")
+        self.assertEqual(report["format"], "commscheduler.catalog-capacity/v1")
         self.assertEqual(json.loads(json.dumps(report, allow_nan=False)), report)
         self.assertTrue(report["fits"])
         (group,) = report["communicators"]

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_runtime_reader import _block, _document, _simple, _step
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     CustomRequest,
     Link,
@@ -14,12 +14,12 @@ from msccl import (
     Topology,
     compile_plan,
     inspect_custom_launch,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
     replay_runtime_program,
     validate_runtime_program,
 )
-from msccl.io import custom_collective_document, plan_document
+from commscheduler.io import custom_collective_document, plan_document
 
 
 def _custom_accumulator():
@@ -42,7 +42,7 @@ def _custom_accumulator():
 class CustomMutableInputTests(unittest.TestCase):
     def test_custom_launch_reports_only_the_input_chunks_written_by_the_program(self):
         xml, request = _custom_accumulator()
-        program = read_msccl_xml(_document(xml), allow_input_writes=True)
+        program = read_commscheduler_xml(_document(xml), allow_input_writes=True)
         with self.assertRaisesRegex(ValueError, "writes to its separate input buffer"):
             inspect_custom_launch(program, request, count=4, dtype="int32")
         report = inspect_custom_launch(
@@ -81,8 +81,8 @@ class CustomMutableInputTests(unittest.TestCase):
         root, contract = _custom_accumulator()
         xml = _document(root)
         with self.assertRaisesRegex(ValueError, "may not write its input buffer"):
-            read_msccl_xml(xml)
-        program = read_msccl_xml(xml, allow_input_writes=True)
+            read_commscheduler_xml(xml)
+        program = read_commscheduler_xml(xml, allow_input_writes=True)
         with self.assertRaisesRegex(ValueError, "requires a CustomRequest"):
             validate_runtime_program(program)
         self.assertTrue(
@@ -113,7 +113,7 @@ class CustomMutableInputTests(unittest.TestCase):
         disjoint = CustomRequest(
             (2, 2, 2), ((), (), ((Slot(0, 0), Slot(2, 1)), (Slot(1, 1), Slot(2, 1))))
         )
-        program = read_msccl_xml(_document(xml), allow_input_writes=True)
+        program = read_commscheduler_xml(_document(xml), allow_input_writes=True)
         with self.assertRaisesRegex(
             ValueError, "fit one declared output's contributors"
         ):
@@ -124,12 +124,12 @@ class CustomMutableInputTests(unittest.TestCase):
         second = xml[2][1][0]
         second.set("depid", "-1")
         second.set("deps", "-1")
-        unordered = read_msccl_xml(_document(xml), allow_input_writes=True)
+        unordered = read_commscheduler_xml(_document(xml), allow_input_writes=True)
         with self.assertRaisesRegex(ValueError, "without ordering"):
             validate_runtime_program(unordered, request=request)
         second.set("type", "r")
         with self.assertRaisesRegex(ValueError, "same input slot"):
-            read_msccl_xml(_document(xml), allow_input_writes=True)
+            read_commscheduler_xml(_document(xml), allow_input_writes=True)
 
     def test_cli_reads_a_mutable_custom_program_only_with_the_contract_and_opt_in(self):
         xml, request = _custom_accumulator()

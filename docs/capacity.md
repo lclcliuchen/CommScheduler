@@ -7,7 +7,7 @@ Suppose rank 0 has 64 bytes for scratch and rank 1 has 31 bytes. The
 and 64 bytes. Can both programs stay available for every call they accept?
 
 ```sh
-msccl catalog-capacity examples/runtime-catalog/catalog.json \
+commscheduler catalog-capacity examples/runtime-catalog/catalog.json \
   --ranks 2 --max-scratch-bytes 64 --rank-limit 1 31
 ```
 
@@ -53,9 +53,9 @@ From the repository root, choose a new directory on a filesystem that
 supports hard links. An existing directory is never replaced.
 
 ```sh
-msccl compact-catalog examples/runtime-catalog/catalog.json deployment \
+commscheduler compact-catalog examples/runtime-catalog/catalog.json deployment \
   --max-scratch-bytes 64 --rank-limit 1 31
-msccl catalog-memory deployment/catalog.json --ranks 2 \
+commscheduler catalog-memory deployment/catalog.json --ranks 2 \
   --max-scratch-bytes 64 --rank-limit 1 31
 ```
 
@@ -86,7 +86,7 @@ a mapping of filenames to XML bytes.
 
 ```python
 from hashlib import sha256
-from msccl.catalog_compaction import export_compact_catalog
+from commscheduler.catalog_compaction import export_compact_catalog
 
 manifest, assets = export_compact_catalog(
     "examples/runtime-catalog/catalog.json",
@@ -101,8 +101,8 @@ for row in manifest["entries"]:
 **Check alignment**
 
 ```python
-from msccl import load_runtime_catalog
-from msccl.catalog_capacity import entry_capacity, message_spans
+from commscheduler import load_runtime_catalog
+from commscheduler.catalog_capacity import entry_capacity, message_spans
 
 catalog = load_runtime_catalog("examples/runtime-catalog/catalog.json")
 wide, basic = catalog.entries

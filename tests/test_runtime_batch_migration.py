@@ -4,24 +4,24 @@ from xml.etree import ElementTree as XML
 from test_runtime_batches import _exchange
 from test_runtime_reader import _block, _document, _step
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     RuntimeProtocol,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_runtime_traffic,
-    read_msccl_xml,
-    relabel_msccl_xml,
+    read_commscheduler_xml,
+    relabel_commscheduler_xml,
     replay_runtime_message,
 )
 
 
 def _line_exchange():
     graph = Topology.preset("line", 4, capacity=3)
-    return export_msccl_xml(
+    return export_commscheduler_xml(
         compile_plan(graph, Request("alltoall", 1)), protocol="LL128", batch=True
     )
 
@@ -30,10 +30,10 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
     def test_selective_split_keeps_unaffected_groups_and_pairs_both_endpoints(self):
         original = _line_exchange()
         moving = (1, 2, 3, 0)
-        selective = relabel_msccl_xml(original, moving, split_crossings=True)
+        selective = relabel_commscheduler_xml(original, moving, split_crossings=True)
         self.assertEqual(selective.split_instructions, 2)
         query = CatalogQuery("alltoall", 4, 2, 4, dtype="int32")
-        report = inspect_runtime_traffic(read_msccl_xml(selective.xml), query)
+        report = inspect_runtime_traffic(read_commscheduler_xml(selective.xml), query)
         kept = next(
             peer for peer in report.by_peer if (peer.source, peer.target) == (0, 3)
         )
@@ -47,9 +47,9 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
         )
         moved_inputs = selective.pack_inputs(source, elements_per_chunk=2)
         restored = selective.restore_replay(
-            replay_runtime_message(read_msccl_xml(selective.xml), query, moved_inputs)
+            replay_runtime_message(read_commscheduler_xml(selective.xml), query, moved_inputs)
         )
-        baseline = replay_runtime_message(read_msccl_xml(original), query, source)
+        baseline = replay_runtime_message(read_commscheduler_xml(original), query, source)
         self.assertEqual(
             (restored.values, restored.origins), (baseline.values, baseline.origins)
         )
@@ -70,18 +70,18 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
             target=("s", start + 3),
             wait=(int(writer.get("id")), 0),
         )
-        moved = relabel_msccl_xml(_document(root), (2, 0, 1, 3), split_crossings=True)
+        moved = relabel_commscheduler_xml(_document(root), (2, 0, 1, 3), split_crossings=True)
         writer, reader = XML.fromstring(moved.xml)[2][-2:]
         self.assertEqual([step.get("cnt") for step in writer], ["2", "1"])
         self.assertEqual([step.get("srcoff") for step in writer], ["0", "3"])
         self.assertEqual([step.get("hasdep") for step in writer], ["0", "1"])
         self.assertEqual(reader[0].get("deps"), "1")
         with self.assertRaisesRegex(ValueError, "mutually exclusive"):
-            relabel_msccl_xml(
+            relabel_commscheduler_xml(
                 _document(root), (2, 0, 1, 3), split_batches=True, split_crossings=True
             )
         with self.assertRaisesRegex(TypeError, "split_crossings must be a boolean"):
-            relabel_msccl_xml(_document(root), (2, 0, 1, 3), split_crossings=1)
+            relabel_commscheduler_xml(_document(root), (2, 0, 1, 3), split_crossings=1)
 
     def test_splits_a_live_forwarding_exchange_and_preserves_all_source_offsets(self):
         original = _line_exchange()
@@ -89,10 +89,10 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "src access spans reordered peer segments"
         ):
-            relabel_msccl_xml(original, mapping)
-        moved = relabel_msccl_xml(original, mapping, split_batches=True)
+            relabel_commscheduler_xml(original, mapping)
+        moved = relabel_commscheduler_xml(original, mapping, split_batches=True)
         self.assertGreater(moved.split_instructions, 0)
-        program = read_msccl_xml(moved.xml)
+        program = read_commscheduler_xml(moved.xml)
         stocks = CatalogQuery("alltoall", 4, 2, 4, dtype="int32")
         source = tuple(
             tuple(rank * 100 + offset for offset in range(8)) for rank in range(4)
@@ -117,7 +117,7 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
             )
         )
 
-        old_work = inspect_runtime_traffic(read_msccl_xml(original), stocks)
+        old_work = inspect_runtime_traffic(read_commscheduler_xml(original), stocks)
         new_work = inspect_runtime_traffic(program, stocks)
         self.assertEqual(new_work.total_payload_bytes, old_work.total_payload_bytes)
         self.assertGreater(
@@ -141,7 +141,7 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
             wait=(int(writer.get("id")), 0),
         )
         gpu[0].set("id", "-0")
-        moved = relabel_msccl_xml(_document(root), (1, 2, 3, 0), split_batches=True)
+        moved = relabel_commscheduler_xml(_document(root), (1, 2, 3, 0), split_batches=True)
         writer, reader = XML.fromstring(moved.xml)[1][-2:]
         self.assertEqual([step.get("hasdep") for step in writer], ["0", "1"])
         self.assertEqual([step.get("srcoff") for step in writer], ["2", "3"])
@@ -153,15 +153,15 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
         protocol = RuntimeProtocol.LL128
         maximum = 32 * (576_000 // 2) + 1
         narrow = _exchange(protocol, (2,) * 8, (2,) * 8, upper=maximum)
-        accepted = relabel_msccl_xml(narrow, (0, 1))
+        accepted = relabel_commscheduler_xml(narrow, (0, 1))
         self.assertEqual(accepted.split_instructions, 0)
         with self.assertRaisesRegex(ValueError, "bounded peer FIFO cycle"):
-            relabel_msccl_xml(narrow, (0, 1), split_batches=True)
+            relabel_commscheduler_xml(narrow, (0, 1), split_batches=True)
 
     def test_split_reports_block_step_limit_before_returning_xml(self):
         graph = Topology.preset("complete", 2, capacity=36)
         plan = compile_plan(graph, Request("alltoall", 36))
-        root = XML.fromstring(export_msccl_xml(plan))
+        root = XML.fromstring(export_commscheduler_xml(plan))
         gpu = root[0]
         scratch = int(gpu.get("s_chunks"))
         gpu.set("s_chunks", str(scratch + 71))
@@ -169,10 +169,10 @@ class RuntimeBatchMigrationTests(unittest.TestCase):
         for _ in range(4):
             _step(block, "cpy", source=("i", 0), target=("s", scratch), count=71)
         document = _document(root)
-        relabel_msccl_xml(document, (0, 1))
+        relabel_commscheduler_xml(document, (0, 1))
         with self.assertRaisesRegex(
             ValueError, "splitting rank 0 block 3 exceeds 256 steps"
         ):
-            relabel_msccl_xml(document, (0, 1), split_batches=True)
+            relabel_commscheduler_xml(document, (0, 1), split_batches=True)
         with self.assertRaisesRegex(TypeError, "split_batches must be a boolean"):
-            relabel_msccl_xml(document, (0, 1), split_batches=1)
+            relabel_commscheduler_xml(document, (0, 1), split_batches=1)

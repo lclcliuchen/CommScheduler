@@ -5,8 +5,8 @@
 import json
 from pathlib import Path
 
-from msccl import Request, Slot, compile_plan, replan_collective, replay_plan
-from msccl.io import read_topology
+from commscheduler import Request, Slot, compile_plan, replan_collective, replay_plan
+from commscheduler.io import read_topology
 
 
 def main():

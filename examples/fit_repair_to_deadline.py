@@ -4,14 +4,14 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Link,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replan_collective,
     verify_runtime_replay,
 )
@@ -33,7 +33,7 @@ def main():
             max_rounds=deadline,
             max_extra_transfers=0,
         )
-        program = read_msccl_xml(export_msccl_xml(fitted.plan))
+        program = read_commscheduler_xml(export_commscheduler_xml(fitted.plan))
         replay = verify_runtime_replay(
             fitted.plan,
             program,

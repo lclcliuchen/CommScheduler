@@ -5,11 +5,11 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     compile_distributed_alltoall,
-    export_msccl_xml,
+    export_commscheduler_xml,
     read_fabric_layout,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -36,8 +36,8 @@ def main():
         tuple(100 * source + target for target in range(ranks))
         for source in range(ranks)
     )
-    program = read_msccl_xml(
-        export_msccl_xml(witness.plan, channels=2, reuse_scratch=True)
+    program = read_commscheduler_xml(
+        export_commscheduler_xml(witness.plan, channels=2, reuse_scratch=True)
     )
     checked = verify_runtime_replay(witness.plan, program, data, dtype="int32")
     print(

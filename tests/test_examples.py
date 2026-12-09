@@ -6,7 +6,7 @@ import unittest
 from importlib.util import find_spec
 from pathlib import Path
 
-import msccl
+import commscheduler
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -14,7 +14,7 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 class ExampleTests(unittest.TestCase):
     def run_example(self, name):
         env = os.environ.copy()
-        module_directory = str(Path(msccl.__file__).resolve().parents[1])
+        module_directory = str(Path(commscheduler.__file__).resolve().parents[1])
         env["PYTHONPATH"] = os.pathsep.join(
             filter(None, (module_directory, env.get("PYTHONPATH")))
         )

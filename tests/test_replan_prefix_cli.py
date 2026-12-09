@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 from test_cli import command
 from test_replan_prefix import prefix_fixture
 
-from msccl import FabricHost, compose_fabric, composed_fabric_document, relabel_topology
-from msccl.io import plan_document, topology_document
+from commscheduler import FabricHost, compose_fabric, composed_fabric_document, relabel_topology
+from commscheduler.io import plan_document, topology_document
 
 
 def _write(directory, name, document):

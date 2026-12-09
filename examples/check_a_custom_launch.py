@@ -5,15 +5,15 @@
 import json
 from dataclasses import asdict
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     Link,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_custom_launch,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -22,7 +22,7 @@ def main():
     topology = Topology(3, (Link(2, 1), Link(1, 0)))
     request = CustomRequest((0, 0, 2), (((Slot(2, 0),), (Slot(2, 1),)), (), ()))
     plan = compile_plan(topology, request)
-    program = read_msccl_xml(export_msccl_xml(plan, max_bytes=49))
+    program = read_commscheduler_xml(export_commscheduler_xml(plan, max_bytes=49))
     values = (17, -9, 21, -13)
     report = inspect_custom_launch(
         program, request, count=len(values), dtype="int32", topology=topology

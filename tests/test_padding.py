@@ -3,8 +3,8 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-import msccl
-from msccl import (
+import commscheduler
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -13,14 +13,14 @@ from msccl import (
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.collectives import stock_request
-from msccl.padding import (
+from commscheduler.collectives import stock_request
+from commscheduler.padding import (
     PaddedLayout,
     pack_padded_inputs,
     pad_custom_plan,
@@ -51,7 +51,7 @@ def _logical_values(request, inputs, width):
 
 class PaddingTests(unittest.TestCase):
     def test_padded_replay_uses_the_public_execution_entry_point(self):
-        self.assertIs(msccl.replay_padded_message, replay_padded_message)
+        self.assertIs(commscheduler.replay_padded_message, replay_padded_message)
 
     def test_gather_preserves_rounds_group_capacity_and_original_output_order(self):
         ranks, root = 3, 2
@@ -80,7 +80,7 @@ class PaddingTests(unittest.TestCase):
             list(range(6, 10)),
         )
         inputs = ((1, 2), (3, 4), (5, 6))
-        program = read_msccl_xml(export_msccl_xml(padded.plan))
+        program = read_commscheduler_xml(export_commscheduler_xml(padded.plan))
         self.assertEqual(program.stats.input_chunks, (6, 6, 6))
         self.assertEqual(program.stats.output_chunks, (6, 6, 6))
         result = replay_padded_message(padded.layout, program, inputs, element_bytes=2)
@@ -94,7 +94,7 @@ class PaddingTests(unittest.TestCase):
         inputs = ((), (), (31, 32, 41, 42, 51, 52))
         packed = pack_padded_inputs(padded.layout, inputs, elements_per_chunk=2)
         self.assertEqual(packed, ((0,) * 6, (0,) * 6, inputs[2]))
-        xml = read_msccl_xml(export_msccl_xml(padded.plan))
+        xml = read_commscheduler_xml(export_commscheduler_xml(padded.plan))
         replayed = replay_padded_message(
             padded.layout, xml, inputs, elements_per_chunk=2
         )
@@ -128,8 +128,8 @@ class PaddingTests(unittest.TestCase):
                 )
                 layout = read_padded_layout(padded_layout_document(padded.layout))
                 self.assertEqual(layout, padded.layout)
-                program = read_msccl_xml(
-                    export_msccl_xml(padded.plan, reuse_scratch=True)
+                program = read_commscheduler_xml(
+                    export_commscheduler_xml(padded.plan, reuse_scratch=True)
                 )
                 result = replay_padded_message(
                     layout, program, inputs, elements_per_chunk=3
@@ -143,7 +143,7 @@ class PaddingTests(unittest.TestCase):
         padded = pad_custom_plan(plan)
         self.assertTrue(padded.layout.host_only)
         with self.assertRaisesRegex(ValueError, "single-rank"):
-            export_msccl_xml(padded.plan)
+            export_commscheduler_xml(padded.plan)
         with self.assertRaisesRegex(ValueError, "uniform-buffer Plan"):
             replay_padded_message(padded.layout, plan, ((4, 5, 6),))
         result = replay_padded_message(
@@ -206,7 +206,7 @@ class PaddingTests(unittest.TestCase):
         padded = pad_custom_plan(compile_plan(topology, request))
         expected = ((), (), (12,))
         self.assertEqual(replay_plan(padded.plan, ((3,), (4,), (5,))).values[2], (12,))
-        parsed = read_msccl_xml(export_msccl_xml(padded.plan, max_bytes=8))
+        parsed = read_commscheduler_xml(export_commscheduler_xml(padded.plan, max_bytes=8))
         self.assertEqual(
             replay_padded_message(padded.layout, parsed, ((3,), (4,), (5,))).values,
             expected,
@@ -233,7 +233,7 @@ class PaddingTests(unittest.TestCase):
             )
 
         foreign = stock_request("scan", 3)
-        wrong = read_msccl_xml(export_msccl_xml(compile_plan(topology, foreign)))
+        wrong = read_commscheduler_xml(export_commscheduler_xml(compile_plan(topology, foreign)))
         with self.assertRaisesRegex(ValueError, "incorrect collective provenance"):
             replay_padded_message(padded.layout, wrong, ((3,), (4,), (5,)))
 
@@ -241,7 +241,7 @@ class PaddingTests(unittest.TestCase):
         layout = PaddedLayout(stock_request("scatter", 2, root=0))
         plan = compile_plan(Topology.preset("line", 2), layout.logical_request)
         padded = pad_custom_plan(plan)
-        program = read_msccl_xml(export_msccl_xml(padded.plan))
+        program = read_commscheduler_xml(export_commscheduler_xml(padded.plan))
         self.assertEqual(
             sum(link[3] for link in program.stats.traffic), validate(plan).transfers
         )
@@ -256,7 +256,7 @@ class PaddingTests(unittest.TestCase):
         request = stock_request("scatter", 2, 300, root=0)
         topology = Topology.preset("line", 2, capacity=300)
         plan = pad_custom_plan(compile_plan(topology, request))
-        xml = read_msccl_xml(export_msccl_xml(plan.plan))
+        xml = read_commscheduler_xml(export_commscheduler_xml(plan.plan))
         self.assertEqual(plan.layout.buffer_chunks, 600)
         self.assertLessEqual(max(xml.stats.instructions), 14)
         echoed = replay_padded_message(plan.layout, xml, (tuple(range(600)), ()))

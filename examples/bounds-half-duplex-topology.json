@@ -1,5 +1,5 @@
 {
-  "format": "msccl.topology/v2",
+  "format": "commscheduler.topology/v2",
   "ranks": 2,
   "links": [
     {"source": 0, "target": 1, "capacity": 4, "cost": 3},

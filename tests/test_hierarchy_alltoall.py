@@ -3,7 +3,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     RankGroup,
@@ -13,14 +13,14 @@ from msccl import (
     Transfer,
     compile_hierarchical_plan,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     read_hierarchy,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.io import plan_document, read_plan, read_topology
+from commscheduler.io import plan_document, read_plan, read_topology
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 _GROUPS = (RankGroup(0, (0, 1)), RankGroup(2, (2, 3)))
@@ -80,7 +80,7 @@ class HierarchyAlltoallTests(unittest.TestCase):
         inputs = _alltoall_inputs(topology.ranks, chunks)
         outputs, origins = _oracle(topology.ranks, chunks, inputs)
         self.assertEqual(replay_plan(plan, inputs).values, outputs)
-        parsed = read_msccl_xml(export_msccl_xml(plan, channels=2))
+        parsed = read_commscheduler_xml(export_commscheduler_xml(plan, channels=2))
         replayed = replay_runtime_program(parsed, inputs)
         self.assertEqual(replayed.values, outputs)
         self.assertEqual(replayed.origins, origins)

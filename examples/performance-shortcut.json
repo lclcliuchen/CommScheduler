@@ -1,7 +1,7 @@
 {
-  "format": "msccl.schedule/v2",
+  "format": "commscheduler.schedule/v2",
   "topology": {
-    "format": "msccl.topology/v2",
+    "format": "commscheduler.topology/v2",
     "ranks": 3,
     "links": [
       {

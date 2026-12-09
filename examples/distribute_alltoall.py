@@ -5,15 +5,15 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     compile_distributed_alltoall,
-    export_msccl_xml,
+    export_commscheduler_xml,
     read_hierarchy,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_program,
     validate_distributed_alltoall,
 )
-from msccl.io import read_topology
+from commscheduler.io import read_topology
 
 
 def main():
@@ -26,7 +26,7 @@ def main():
     )
     exchange = compile_distributed_alltoall(topology, hosts, mode="exact", max_rounds=6)
     validate_distributed_alltoall(exchange)
-    runtime = read_msccl_xml(export_msccl_xml(exchange.plan))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(exchange.plan))
     inputs = tuple(
         tuple(100 * source + target for target in range(topology.ranks))
         for source in range(topology.ranks)

@@ -5,7 +5,7 @@ from importlib.util import find_spec
 from itertools import product
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     InputValue,
@@ -18,9 +18,9 @@ from msccl import (
     TensorSpec,
     Topology,
     compile_program,
-    export_msccl_xml,
+    export_commscheduler_xml,
     program_document,
-    read_msccl_xml,
+    read_commscheduler_xml,
     read_program,
     replay_plan,
     replay_runtime_program,
@@ -198,10 +198,10 @@ class ExactAuthoringOptionsTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "require at least 2"):
             compile_program(topology, program, scheduling="exact", max_rounds=1)
-        with patch("msccl.authoring_exact._MAX_MODEL_TERMS", 1):
+        with patch("commscheduler.authoring_exact._MAX_MODEL_TERMS", 1):
             with self.assertRaisesRegex(ValueError, "minimum remains unproved"):
                 compile_program(topology, program, scheduling="exact")
-        with patch("msccl.authoring_exact.monotonic_ns", side_effect=(0, 1_000_001)):
+        with patch("commscheduler.authoring_exact.monotonic_ns", side_effect=(0, 1_000_001)):
             with self.assertRaisesRegex(
                 ValueError, "timed out before establishing a minimum"
             ):
@@ -227,7 +227,7 @@ class ExactAuthoringProofTests(unittest.TestCase):
         values = ((3,), (10,), (14,), (16,), (20,))
         self.assertEqual(replay_plan(exact, inputs).values, values)
         for plan in (heuristic, exact):
-            xml = read_msccl_xml(export_msccl_xml(plan))
+            xml = read_commscheduler_xml(export_commscheduler_xml(plan))
             result = replay_runtime_program(xml, inputs, request=program.request)
             self.assertEqual(result.values, values)
             self.assertEqual(result.origins, program.request.output_sources)
@@ -320,19 +320,19 @@ class ExactAuthoringProofTests(unittest.TestCase):
             ):
                 compile_program(topology, program, scheduling="exact")
         with patch(
-            "msccl.authoring._exact_positions",
+            "commscheduler.authoring._exact_positions",
             return_value=(2, {"independent": 0, "arrival": 1, "pair": 0}),
         ):
             with self.assertRaisesRegex(RuntimeError, "violated timing"):
                 compile_program(topology, program, scheduling="exact")
         with patch(
-            "msccl.authoring._exact_positions",
+            "commscheduler.authoring._exact_positions",
             return_value=(2, {"independent": 1, "arrival": 0}),
         ):
             with self.assertRaisesRegex(RuntimeError, "omitted authored operations"):
                 compile_program(topology, program, scheduling="exact")
         with patch(
-            "msccl.authoring._exact_positions",
+            "commscheduler.authoring._exact_positions",
             return_value=(3, {"independent": 1, "arrival": 0, "pair": 1}),
         ):
             with self.assertRaisesRegex(

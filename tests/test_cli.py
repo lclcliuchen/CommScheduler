@@ -10,7 +10,7 @@ from xml.etree import ElementTree as XML
 
 def command(*args, stdin=None):
     return subprocess.run(
-        [sys.executable, "-m", "msccl", *map(str, args)],
+        [sys.executable, "-m", "commscheduler", *map(str, args)],
         cwd=Path(__file__).resolve().parents[1],
         input=stdin,
         text=True,
@@ -286,7 +286,7 @@ class CLITests(unittest.TestCase):
                 )
             )
             program = self.assert_success(
-                command("export", schedule, "--format", "msccl-xml")
+                command("export", schedule, "--format", "commscheduler-xml")
             )
             stats = json.loads(
                 self.assert_success(command("check-xml", "-", stdin=program))
@@ -316,7 +316,7 @@ class CLITests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             work = Path(temporary)
             topology = self.assert_success(command("topology", "ring", "--ranks", 3))
-            self.assertEqual(json.loads(topology)["format"], "msccl.topology/v2")
+            self.assertEqual(json.loads(topology)["format"], "commscheduler.topology/v2")
             schedule = work / "schedule.json"
             self.assert_success(
                 command(
@@ -332,7 +332,7 @@ class CLITests(unittest.TestCase):
                 )
             )
             self.assertEqual(
-                json.loads(schedule.read_text())["format"], "msccl.schedule/v2"
+                json.loads(schedule.read_text())["format"], "commscheduler.schedule/v2"
             )
 
             stats = json.loads(self.assert_success(command("check", schedule)))
@@ -376,7 +376,7 @@ class CLITests(unittest.TestCase):
 
     def test_shared_capacity_is_carried_into_the_schedule_and_report(self):
         topology = {
-            "format": "msccl.topology/v2",
+            "format": "commscheduler.topology/v2",
             "ranks": 2,
             "links": [{"source": 0, "target": 1}, {"source": 1, "target": 0}],
             "capacity_groups": [
@@ -392,7 +392,7 @@ class CLITests(unittest.TestCase):
 
     def test_route_comparison_flag_selects_a_faster_verified_plan(self):
         topology = {
-            "format": "msccl.topology/v2",
+            "format": "commscheduler.topology/v2",
             "ranks": 3,
             "links": [
                 {"source": 0, "target": 1, "capacity": 4, "cost": 2},
@@ -426,7 +426,7 @@ class CLITests(unittest.TestCase):
 
     def test_plan_custom_and_replay_asymmetric_outputs(self):
         spec = {
-            "format": "msccl.collective/v2",
+            "format": "commscheduler.collective/v2",
             "input_counts": [1, 1, 0],
             "output_sources": [[], [], [[[0, 0], [1, 0]], [[1, 0]]]],
         }
@@ -526,7 +526,7 @@ class CLITests(unittest.TestCase):
             self.assertEqual(stats["rounds"], 3)
             self.assertEqual(json.loads(result)["values"], [[10], [49], [131]])
 
-    def test_msccl_xml_cli_exports_and_preserves_previous_file_on_rejection(self):
+    def test_commscheduler_xml_cli_exports_and_preserves_previous_file_on_rejection(self):
         topology = self.assert_success(command("topology", "line", "--ranks", 2))
         schedule = self.assert_success(
             command("plan", "allgather", "--topology", "-", stdin=topology)
@@ -538,7 +538,7 @@ class CLITests(unittest.TestCase):
                     "export",
                     "-",
                     "--format",
-                    "msccl-xml",
+                    "commscheduler-xml",
                     "--channels",
                     2,
                     "--max-bytes",
@@ -561,7 +561,7 @@ class CLITests(unittest.TestCase):
                 )
             )
             rejected = command(
-                "export", "-", "--format", "msccl-xml", "-o", output, stdin=broadcast
+                "export", "-", "--format", "commscheduler-xml", "-o", output, stdin=broadcast
             )
             self.assertEqual(rejected.returncode, 2)
             self.assertIn("fixed root", rejected.stderr)
@@ -571,7 +571,7 @@ class CLITests(unittest.TestCase):
                 "export", "-", "--format", "csv", "--channels", 2, stdin=schedule
             )
             self.assertEqual(invalid_option.returncode, 2)
-            self.assertIn("require msccl-xml format", invalid_option.stderr)
+            self.assertIn("require commscheduler-xml format", invalid_option.stderr)
 
     def test_named_scan_and_scratch_options_reach_the_runtime_export(self):
         topology = self.assert_success(command("topology", "complete", "--ranks", 3))
@@ -590,7 +590,7 @@ class CLITests(unittest.TestCase):
                 "export",
                 "-",
                 "--format",
-                "msccl-xml",
+                "commscheduler-xml",
                 "--reuse-scratch",
                 "--max-scratch-slots",
                 64,
@@ -602,7 +602,7 @@ class CLITests(unittest.TestCase):
             "export", "-", "--format", "csv", "--reuse-scratch", stdin=schedule
         )
         self.assertEqual(mismatch.returncode, 2)
-        self.assertIn("require msccl-xml format", mismatch.stderr)
+        self.assertIn("require commscheduler-xml format", mismatch.stderr)
         unexpected_roots = command(
             "plan", "allgather", "--roots", 1, "--topology", "-", stdin=topology
         )
@@ -629,7 +629,7 @@ class CLITests(unittest.TestCase):
             "export",
             "-",
             "--format",
-            "msccl-xml",
+            "commscheduler-xml",
             "--channels",
             2,
             "--exact-scratch",
@@ -658,12 +658,12 @@ class CLITests(unittest.TestCase):
             "export", "-", "--format", "csv", "--exact-scratch", stdin=schedule
         )
         self.assertEqual(mismatch.returncode, 2)
-        self.assertIn("require msccl-xml format", mismatch.stderr)
+        self.assertIn("require commscheduler-xml format", mismatch.stderr)
         deadline_only = command(
             "export",
             "-",
             "--format",
-            "msccl-xml",
+            "commscheduler-xml",
             "--scratch-timeout-ms",
             2000,
             stdin=schedule,
@@ -679,7 +679,7 @@ class CLITests(unittest.TestCase):
                 "--topology",
                 "examples/ring-shared-topology.json",
                 "--format",
-                "msccl-xml",
+                "commscheduler-xml",
                 "--compact",
                 "--exact-scratch",
                 "--max-scratch-slots",

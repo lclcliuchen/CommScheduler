@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -12,15 +12,15 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.io import plan_document, read_plan, read_topology
-from msccl.isomorphism import relabel_topology
-from msccl.replan import ReplanFailure, replan_collective
+from commscheduler.io import plan_document, read_plan, read_topology
+from commscheduler.isomorphism import relabel_topology
+from commscheduler.replan import ReplanFailure, replan_collective
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -115,10 +115,10 @@ class ReplanTests(unittest.TestCase):
         self.assertNotIn((0, 2), _edges(repaired))
         inputs = [[33 * rank + index for index in range(6)] for rank in range(3)]
         before = replay_runtime_program(
-            read_msccl_xml(export_msccl_xml(original)), inputs
+            read_commscheduler_xml(export_commscheduler_xml(original)), inputs
         )
         after = replay_runtime_program(
-            read_msccl_xml(export_msccl_xml(repaired)), inputs
+            read_commscheduler_xml(export_commscheduler_xml(repaired)), inputs
         )
         self.assertEqual(after, before)
         self.assertEqual(

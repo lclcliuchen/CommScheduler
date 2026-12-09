@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from test_replan import _fixture
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -22,15 +22,15 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_program,
     validate,
 )
-from msccl.exact import _ExactUnproved
-from msccl.io import plan_document, read_plan, topology_document
-from msccl.replan import ReplanFailure, replan_collective
+from commscheduler.exact import _ExactUnproved
+from commscheduler.io import plan_document, read_plan, topology_document
+from commscheduler.replan import ReplanFailure, replan_collective
 
 
 def _exhaustive(topology, seeds, goals, *, max_rounds=None):
@@ -194,9 +194,9 @@ class ExactReplanTests(unittest.TestCase):
         inputs = [[33 * rank + index for index in range(6)] for rank in range(3)]
         self.assertEqual(
             replay_runtime_program(
-                read_msccl_xml(export_msccl_xml(optimized.plan)), inputs
+                read_commscheduler_xml(export_commscheduler_xml(optimized.plan)), inputs
             ),
-            replay_runtime_program(read_msccl_xml(export_msccl_xml(fresh)), inputs),
+            replay_runtime_program(read_commscheduler_xml(export_commscheduler_xml(fresh)), inputs),
         )
 
     def test_transfer_first_objective_and_bounded_rounds_match_exhaustive_search(self):
@@ -297,7 +297,7 @@ class ExactReplanTests(unittest.TestCase):
             with (
                 self.subTest(reason=reason),
                 patch(
-                    "msccl.replan_exact._SeededEncoding.witness",
+                    "commscheduler.replan_exact._SeededEncoding.witness",
                     side_effect=_ExactUnproved(reason, "unproved"),
                 ),
                 self.assertRaises(ReplanFailure) as error,
@@ -305,7 +305,7 @@ class ExactReplanTests(unittest.TestCase):
                 replan_collective(plan, target, exact_suffix=True)
             self.assertEqual(error.exception.reason, f"exact-{reason}")
         with (
-            patch("msccl.replan_exact._MAX_MODEL_TERMS", 50),
+            patch("commscheduler.replan_exact._MAX_MODEL_TERMS", 50),
             self.assertRaises(ReplanFailure) as error,
         ):
             replan_collective(plan, target, exact_suffix=True)
@@ -320,7 +320,7 @@ class ExactReplanTests(unittest.TestCase):
             command = [
                 sys.executable,
                 "-m",
-                "msccl",
+                "commscheduler",
                 "replan",
                 "-",
                 str(topology),

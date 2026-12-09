@@ -4,15 +4,15 @@
 
 import json
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     inspect_runtime_traffic,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_runtime_message,
 )
 
@@ -45,8 +45,8 @@ def _check_exchange(programs, query):
 def main():
     plan = compile_plan(Topology.preset("line", 2, capacity=3), Request("alltoall", 3))
     unit, grouped = (
-        read_msccl_xml(
-            export_msccl_xml(plan, protocol="LL", batch=batch, max_bytes=200_000)
+        read_commscheduler_xml(
+            export_commscheduler_xml(plan, protocol="LL", batch=batch, max_bytes=200_000)
         )
         for batch in (False, True)
     )

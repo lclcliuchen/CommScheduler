@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 from test_hierarchical_exact import TOPOLOGY, shared_rails
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CatalogQuery,
     FusedReductionError,
@@ -30,14 +30,14 @@ from msccl import (
     export_fused_reduction_xml,
     fused_reduction_document,
     read_fused_reduction,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_message,
     validate_fused_reduction,
 )
-from msccl.exact import _ExactUnproved
-from msccl.fused_exact import _FusedEncoding
-from msccl.io import read_plan
+from commscheduler.exact import _ExactUnproved
+from commscheduler.fused_exact import _FusedEncoding
+from commscheduler.io import read_plan
 
 
 def _lane_histories(topology, destinations, step_widths):
@@ -274,7 +274,7 @@ class FusedReductionTests(unittest.TestCase):
                 self.assertEqual(len(fused), len(xml.findall(".//step[@type='s']")))
                 self.assertEqual(xml.findall(".//step[@type='re']"), [])
                 query = CatalogQuery(kind, 4, chunks * width, 4, topology=topology)
-                result = replay_runtime_message(read_msccl_xml(document), query, data)
+                result = replay_runtime_message(read_commscheduler_xml(document), query, data)
                 independent = replay_fused_xml(document, data, width)
                 for rank, row in enumerate(result.values):
                     offsets = (
@@ -343,7 +343,7 @@ class FusedReductionTests(unittest.TestCase):
     def test_cli_checks_trace_and_exports_two_equivalent_forms(self):
         def run(*args, check=True):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", *args],
+                [sys.executable, "-m", "commscheduler", *args],
                 check=check,
                 text=True,
                 capture_output=True,
@@ -378,7 +378,7 @@ class FusedReductionTests(unittest.TestCase):
                 "2",
                 check=False,
             )
-            self.assertIn("require --format msccl-xml", failed.stderr)
+            self.assertIn("require --format commscheduler-xml", failed.stderr)
 
 
 class FusedValidationTests(unittest.TestCase):

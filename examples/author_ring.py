@@ -1,19 +1,19 @@
 # Licensed under the MIT License.
 
-"""Compile a hand-authored ring and replay its compact MSCCL XML."""
+"""Compile a hand-authored ring and replay its compact CommScheduler XML."""
 
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     compile_program,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     read_program,
     replay_runtime_program,
     validate,
 )
-from msccl.io import read_topology
+from commscheduler.io import read_topology
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
     program = read_program(json.loads((folder / "ring-program.json").read_text()))
     plan = compile_program(topology, program)
     stats = validate(plan)
-    runtime = read_msccl_xml(export_msccl_xml(plan, compact=True))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(plan, compact=True))
     inputs = ((2, 13, 41), (3, 17, 43), (5, 19, 47))
     result = replay_runtime_program(runtime, inputs)
     print(json.dumps({"rounds": stats.rounds, "outputs": result.values}))

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from test_fused_reduction import enumerate_fused_wire_feasibility, replay_fused_xml
 from test_hierarchical_exact import TOPOLOGY, shared_rails
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     FusedReductionError,
     FusedReductionTrace,
@@ -28,8 +28,8 @@ from msccl import (
     replay_plan,
     validate_fused_reduction,
 )
-from msccl.exact import _ExactUnproved
-from msccl.fused_exact import _PackedEncoding
+from commscheduler.exact import _ExactUnproved
+from commscheduler.fused_exact import _PackedEncoding
 
 
 def _half_duplex():
@@ -122,7 +122,7 @@ class ExactWireBudgetTests(unittest.TestCase):
     def test_cli_exports_a_checked_two_step_schedule_at_the_wire_bound(self):
         def run(*arguments, check=True):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", *arguments],
+                [sys.executable, "-m", "commscheduler", *arguments],
                 check=check,
                 capture_output=True,
                 text=True,
@@ -148,7 +148,7 @@ class ExactWireBudgetTests(unittest.TestCase):
                 run("export-fused", str(trace), "--format", "schedule").stdout
             )
             self.assertEqual(len(schedule["rounds"]), 6)
-            xml = run("export-fused", str(trace), "--format", "msccl-xml").stdout
+            xml = run("export-fused", str(trace), "--format", "commscheduler-xml").stdout
             self.assertEqual(xml.count('type="rrc"'), 16)
             rejected = run(
                 *arguments, "--max-wire-rounds", "3", "-o", str(trace), check=False

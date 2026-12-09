@@ -1,5 +1,5 @@
 {
-  "format": "msccl.runtime-catalog/v2",
+  "format": "commscheduler.runtime-catalog/v2",
   "entries": [
     {
       "id": "basic",

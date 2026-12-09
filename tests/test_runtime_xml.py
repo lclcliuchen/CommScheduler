@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from graphlib import CycleError, TopologicalSorter
 from xml.etree import ElementTree as XML
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -15,10 +15,10 @@ from msccl import (
     Topology,
     Transfer,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     replay_plan,
 )
-from msccl.check import _expected
+from commscheduler.check import _expected
 
 
 @dataclass(frozen=True)
@@ -216,7 +216,7 @@ def _replay(document, inputs):
 
 class RuntimeXMLTests(unittest.TestCase):
     def assert_replays_plan(self, plan, inputs, **options):
-        xml = export_msccl_xml(plan, **options)
+        xml = export_commscheduler_xml(plan, **options)
         values, origins = _replay(xml, inputs)
         self.assertEqual(values, replay_plan(plan, inputs).values)
         self.assertEqual(
@@ -306,7 +306,7 @@ class RuntimeXMLTests(unittest.TestCase):
 
     def test_replay_fails_for_an_unpaired_message_or_removed_forwarding_wait(self):
         plan = compile_plan(Topology.preset("line", 3), Request("allgather", 1))
-        xml = export_msccl_xml(plan)
+        xml = export_commscheduler_xml(plan)
         root = XML.fromstring(xml)
         receive = root.find(".//step[@type='r']")
         receive.set("cnt", "2")
@@ -330,24 +330,24 @@ class RuntimeXMLTests(unittest.TestCase):
         topology = Topology.preset("line", 2)
         broadcast = compile_plan(topology, Request("broadcast", 1, 0))
         with self.assertRaisesRegex(ValueError, "fixed root"):
-            export_msccl_xml(broadcast)
+            export_commscheduler_xml(broadcast)
         asymmetric = CustomRequest((2, 1), ((), ((Slot(0, 0),),)))
         with self.assertRaisesRegex(ValueError, "common chunk count"):
-            export_msccl_xml(compile_plan(topology, asymmetric))
+            export_commscheduler_xml(compile_plan(topology, asymmetric))
         gather = compile_plan(topology, Request("allgather", 1))
         with self.assertRaisesRegex(ValueError, "channels must be an integer"):
-            export_msccl_xml(gather, channels=0)
+            export_commscheduler_xml(gather, channels=0)
         with self.assertRaisesRegex(ValueError, "max_bytes must exceed"):
-            export_msccl_xml(gather, max_bytes=2)
+            export_commscheduler_xml(gather, max_bytes=2)
         bad = replace(gather, rounds=((Transfer(Slot(0, 9), Slot(1, 1)),),))
         with self.assertRaisesRegex(ValueError, "reads unavailable"):
-            export_msccl_xml(bad)
+            export_commscheduler_xml(bad)
 
     def test_dense_peer_schedule_requires_available_runtime_channels(self):
         topology = Topology.preset("complete", 33)
         plan = compile_plan(topology, Request("allgather", 1))
         with self.assertRaisesRegex(ValueError, "channel peer limit"):
-            export_msccl_xml(plan)
+            export_commscheduler_xml(plan)
         root = self.assert_replays_plan(
             plan, [(rank,) for rank in range(33)], channels=2
         )

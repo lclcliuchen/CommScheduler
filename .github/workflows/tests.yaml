@@ -29,9 +29,9 @@ jobs:
     - name: Lint planner and tests
       run: |
         ruff check --isolated --select E4,E7,E9,F,I,EXE
-        ruff format --isolated --check msccl tests
+        ruff format --isolated --check commscheduler tests
     - name: Check installed command
-      run: msccl --help
+      run: commscheduler --help
     - name: Run planner and command tests with coverage
       run: |
         python -m coverage run -m unittest discover -s tests -v

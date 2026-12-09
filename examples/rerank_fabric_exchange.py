@@ -5,13 +5,13 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     compile_distributed_alltoall,
     expand_plan_instances,
-    export_msccl_xml,
+    export_commscheduler_xml,
     migrate_fabric_plan,
     read_fabric_layout,
-    read_msccl_xml,
+    read_commscheduler_xml,
     replay_plan,
     verify_runtime_replay,
 )
@@ -33,7 +33,7 @@ def main():
     )
 
     physical_plan = expand_plan_instances(migration.plan, 2, layout="blocked")
-    runtime = read_msccl_xml(export_msccl_xml(physical_plan, channels=2))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(physical_plan, channels=2))
     moved = migration.pack_inputs(inputs, elements_per_chunk=2)
     checked = verify_runtime_replay(
         migration.plan, runtime, moved, dtype="int32", elements_per_chunk=2

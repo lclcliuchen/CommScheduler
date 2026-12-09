@@ -3,7 +3,7 @@
 [Project guide](../README.md) · [Runtime XML](runtime.md) · [Replay](replay.md)
 
 An XML catalog can contain several algorithms for one communicator size.
-The pinned MSCCL runtime can reuse a scratch buffer across these algorithms.
+The pinned CommScheduler runtime can reuse a scratch buffer across these algorithms.
 Size that buffer independently for every rank. A lower-priority program can
 still determine the reservation, even when a higher-priority program wins
 the call you plan to run.
@@ -11,7 +11,7 @@ the call you plan to run.
 From the source root, inspect the [two-rank catalog](../examples/runtime-catalog/catalog.json).
 
 ```sh
-msccl catalog-memory examples/runtime-catalog/catalog.json --ranks 2 \
+commscheduler catalog-memory examples/runtime-catalog/catalog.json --ranks 2 \
   --max-scratch-bytes 128 --rank-limit 1 64
 ```
 
@@ -45,8 +45,8 @@ does not reduce the 128-byte XML maximum used for registration.
 **Compare one invocation**
 
 ```python
-from msccl import CatalogQuery, load_runtime_catalog
-from msccl.catalog_memory import call_scratch, catalog_scratch
+from commscheduler import CatalogQuery, load_runtime_catalog
+from commscheduler.catalog_memory import call_scratch, catalog_scratch
 
 catalog = load_runtime_catalog("examples/runtime-catalog/catalog.json")
 group, = catalog_scratch(catalog, ranks=2, max_scratch_bytes=128)

@@ -5,14 +5,14 @@ from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
-from msccl import Request, Topology, compile_plan, export_msccl_xml
-from msccl.catalog import (
+from commscheduler import Request, Topology, compile_plan, export_commscheduler_xml
+from commscheduler.catalog import (
     CatalogEntry,
     CatalogQuery,
     RuntimeCatalog,
     load_runtime_catalog,
 )
-from msccl.catalog_memory import (
+from commscheduler.catalog_memory import (
     call_scratch,
     catalog_scratch,
     entry_scratch,
@@ -91,7 +91,7 @@ class CatalogScratchTests(unittest.TestCase):
 
     def test_different_communicator_sizes_remain_independent(self):
         plan = compile_plan(Topology.preset("complete", 3), Request("allgather", 1))
-        data = export_msccl_xml(plan, max_bytes=16).encode()
+        data = export_commscheduler_xml(plan, max_bytes=16).encode()
         other = CatalogEntry("three", "three.xml", sha256(data).hexdigest(), data)
         two = _two_chunks("two", 17)
         catalog = RuntimeCatalog((other, two))
@@ -184,7 +184,7 @@ class DispatchScratchTests(unittest.TestCase):
 
     def test_no_match_differs_from_an_explicit_zero_scratch_call(self):
         plan = compile_plan(Topology.preset("line", 3), Request("allgather", 1))
-        raw = export_msccl_xml(plan, max_bytes=16).encode()
+        raw = export_commscheduler_xml(plan, max_bytes=16).encode()
         catalog = RuntimeCatalog(
             (CatalogEntry("gather", "gather.xml", sha256(raw).hexdigest(), raw),)
         )
@@ -218,7 +218,7 @@ class ScratchDocumentTests(unittest.TestCase):
         catalog = load_runtime_catalog(_EXAMPLE / "catalog.json")
         report = scratch_document(catalog, ranks=2, max_scratch_bytes=65)
         self.assertEqual(json.loads(json.dumps(report, allow_nan=False)), report)
-        self.assertEqual(report["format"], "msccl.catalog-scratch/v1")
+        self.assertEqual(report["format"], "commscheduler.catalog-scratch/v1")
         self.assertFalse(report["fits"])
         (group,) = report["communicators"]
         self.assertEqual(group["total_reserved_bytes"], 192)

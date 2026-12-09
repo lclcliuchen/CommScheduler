@@ -2,7 +2,7 @@ import math
 import struct
 import unittest
 
-from msccl import decode_scalars, encode_scalars
+from commscheduler import decode_scalars, encode_scalars
 
 
 class BinaryScalarTests(unittest.TestCase):

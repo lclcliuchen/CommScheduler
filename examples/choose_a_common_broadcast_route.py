@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     Link,
     LinkPerformance,
     PerformanceProfile,
@@ -14,15 +14,15 @@ from msccl import (
     Slot,
     Topology,
     broadcast_as_custom_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
     performance_profile_document,
     propose_variant_plans,
-    read_msccl_xml,
+    read_commscheduler_xml,
     select_variant_plan,
     synthesize_variant_layouts_by_cost,
     verify_runtime_replay,
 )
-from msccl.io import custom_collective_document, plan_document
+from commscheduler.io import custom_collective_document, plan_document
 
 
 def main():
@@ -59,10 +59,10 @@ def main():
         raise ValueError(f"the expected optimum was not proven: {result.status}")
 
     custom = broadcast_as_custom_plan(result.plan)
-    document = export_msccl_xml(custom)
+    document = export_commscheduler_xml(custom)
     replay = verify_runtime_replay(
         custom,
-        read_msccl_xml(document),
+        read_commscheduler_xml(document),
         ((41, -17), (), (), (), ()),
         dtype="int32",
         elements_per_chunk=2,

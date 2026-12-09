@@ -3,9 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl.catalog import load_runtime_catalog
-from msccl.catalog_compaction import write_compact_catalog
-from msccl.catalog_memory import catalog_scratch
+from commscheduler.catalog import load_runtime_catalog
+from commscheduler.catalog_compaction import write_compact_catalog
+from commscheduler.catalog_memory import catalog_scratch
 
 _CATALOG = (
     Path(__file__).resolve().parents[1]

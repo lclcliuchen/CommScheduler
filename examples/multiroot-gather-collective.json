@@ -1,5 +1,5 @@
 {
-  "format": "msccl.collective/v2",
+  "format": "commscheduler.collective/v2",
   "input_counts": [3, 3, 3],
   "output_sources": [
     [[[0, 1]], [[1, 1]], [[2, 1]]],

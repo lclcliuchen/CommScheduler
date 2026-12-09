@@ -1,12 +1,12 @@
 {
-  "format": "msccl.fabric-layout/v2",
+  "format": "commscheduler.fabric-layout/v2",
   "hosts": [
     {
       "name": "left",
       "leader": "GPU-root",
       "devices": ["GPU-root", "GPU-local"],
       "topology": {
-        "format": "msccl.topology/v2",
+        "format": "commscheduler.topology/v2",
         "ranks": 2,
         "links": [{"source": 0, "target": 1}]
       }
@@ -16,7 +16,7 @@
       "leader": "GPU-relay",
       "devices": ["GPU-relay", "GPU-retired"],
       "topology": {
-        "format": "msccl.topology/v2",
+        "format": "commscheduler.topology/v2",
         "ranks": 2,
         "links": []
       }

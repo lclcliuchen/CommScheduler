@@ -8,7 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     FabricHost,
     FabricLink,
@@ -19,13 +19,13 @@ from msccl import (
     compile_plan,
     compose_fabric,
     composed_fabric_document,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_runtime_catalog,
     migrate_fabric_catalog,
     replay_runtime_message,
     select_fabric_devices,
 )
-from msccl.catalog import CATALOG_FORMAT
+from commscheduler.catalog import CATALOG_FORMAT
 
 
 def write_json(path, document):
@@ -58,7 +58,7 @@ def check_catalog_migration(directory):
         ("low-latency", "LL128", True, 1, (32, 64), ("int32",)),
     ):
         asset = original / f"{name}.xml"
-        document = export_msccl_xml(
+        document = export_commscheduler_xml(
             plan, protocol=protocol, batch=batch, max_bytes=128
         ).encode("utf-8")
         asset.write_bytes(document)

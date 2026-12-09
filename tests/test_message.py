@@ -5,20 +5,20 @@ from xml.etree import ElementTree as XML
 
 from test_runtime_reader import _block, _simple, _step
 
-import msccl
-from msccl import (
+import commscheduler
+from commscheduler import (
     CustomRequest,
     Link,
     Request,
     Slot,
     Topology,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
 )
-from msccl.catalog import CatalogQuery, load_runtime_catalog
-from msccl.message import replay_runtime_message
-from msccl.runtime_reader import _execute_chunks
+from commscheduler.catalog import CatalogQuery, load_runtime_catalog
+from commscheduler.message import replay_runtime_message
+from commscheduler.runtime_reader import _execute_chunks
 
 _CATALOG = (
     Path(__file__).resolve().parents[1]
@@ -30,8 +30,8 @@ _CATALOG = (
 
 def _program(kind, ranks, chunks, *, topology=None, maximum=128):
     topology = Topology.preset("complete", ranks) if topology is None else topology
-    return read_msccl_xml(
-        export_msccl_xml(
+    return read_commscheduler_xml(
+        export_commscheduler_xml(
             compile_plan(topology, Request(kind, chunks)),
             max_bytes=maximum,
         )
@@ -59,7 +59,7 @@ def _reference_origins(kind, ranks, count):
 
 class MessageReplayTests(unittest.TestCase):
     def test_aligned_message_replay_uses_the_public_execution_entry_point(self):
-        self.assertIs(msccl.replay_runtime_message, replay_runtime_message)
+        self.assertIs(commscheduler.replay_runtime_message, replay_runtime_message)
 
     def test_four_rank_message_values_and_origins_for_all_supported_stock_collectives(
         self,
@@ -140,7 +140,7 @@ class MessageReplayTests(unittest.TestCase):
         ):
             with self.subTest(collective=kind):
                 saved = [row.copy() for row in inputs]
-                program = read_msccl_xml(XML.tostring(xml))
+                program = read_commscheduler_xml(XML.tostring(xml))
                 result = replay_runtime_message(
                     program, CatalogQuery(kind, 2, 3, 4, inplace=True), inputs
                 )
@@ -148,7 +148,7 @@ class MessageReplayTests(unittest.TestCase):
                 self.assertEqual(result.origins, _reference_origins(kind, 2, 3))
                 self.assertEqual(inputs, saved)
 
-        single = read_msccl_xml(
+        single = read_commscheduler_xml(
             XML.tostring(_simple("allreduce", 1, [(1, 1, 0)], inplace=True))
         )
         result = replay_runtime_message(
@@ -162,7 +162,7 @@ class MessageReplayTests(unittest.TestCase):
     ):
         topology = Topology.preset("line", 2)
         request = CustomRequest((2, 0), ((), ((Slot(0, 1),), (Slot(0, 0),))))
-        program = read_msccl_xml(export_msccl_xml(compile_plan(topology, request)))
+        program = read_commscheduler_xml(export_commscheduler_xml(compile_plan(topology, request)))
         query = CatalogQuery("custom", 2, 6, 4, request=request)
         result = replay_runtime_message(program, query, [[2, 3, 5, 7, 11, 13], []])
         self.assertEqual(result.values, ((), (7, 11, 13, 2, 3, 5)))
@@ -183,7 +183,7 @@ class MessageReplayTests(unittest.TestCase):
         topology = Topology.preset("line", 3)
         program = _program("allreduce", 3, 1, topology=topology)
         inputs = [[1e16, 3.0], [-1e16, 1e16], [1.0, -1e16]]
-        with patch("msccl.message._execute_chunks", wraps=_execute_chunks) as execute:
+        with patch("commscheduler.message._execute_chunks", wraps=_execute_chunks) as execute:
             result = replay_runtime_message(
                 program, CatalogQuery("allreduce", 3, 2, 8), inputs
             )
@@ -224,7 +224,7 @@ class MessageReplayTests(unittest.TestCase):
             replay_runtime_message(
                 narrow, CatalogQuery("allreduce", 2, 2, 4, topology=topology), []
             )
-        inplace = read_msccl_xml(
+        inplace = read_commscheduler_xml(
             XML.tostring(_simple("alltoall", 1, [(1, 1, 0)], inplace=True))
         )
         with self.assertRaisesRegex(ValueError, "in-place alltoall is unavailable"):
@@ -261,7 +261,7 @@ class MessageReplayTests(unittest.TestCase):
             ValueError, "message work item budget must be an integer"
         ):
             replay_runtime_message(program, query, [], max_work_items=True)
-        unwritten = read_msccl_xml(
+        unwritten = read_commscheduler_xml(
             XML.tostring(_simple("allreduce", 1, [(1, 1, 0)] * 2))
         )
         with self.assertRaisesRegex(

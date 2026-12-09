@@ -1,5 +1,5 @@
 {
-  "format": "msccl.program/v2",
+  "format": "commscheduler.program/v2",
   "request": {"collective": "allreduce", "chunks": 3},
   "tensors": [{"name": "gradient", "dtype": "float32", "shape": [12], "chunks": 3}],
   "inputs": [

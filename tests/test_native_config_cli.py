@@ -7,7 +7,7 @@ from xml.etree import ElementTree as XML
 
 from test_cli import command
 
-from msccl import load_runtime_catalog
+from commscheduler import load_runtime_catalog
 
 _CATALOG = Path(__file__).resolve().parents[1] / "examples/runtime-catalog/catalog.json"
 
@@ -19,9 +19,9 @@ class NativeConfigCLITests(unittest.TestCase):
             exported = command("export-native-config", _CATALOG, destination)
             self.assertEqual(exported.returncode, 0, exported.stderr)
             report = json.loads(exported.stdout)
-            self.assertEqual(report["format"], "msccl.native-config/v1")
+            self.assertEqual(report["format"], "commscheduler.native-config/v1")
             path = Path(report["config"])
-            self.assertEqual(path, destination.resolve() / "msccl-config.xml")
+            self.assertEqual(path, destination.resolve() / "commscheduler-config.xml")
             self.assertEqual(
                 [entry["id"] for entry in report["registrations"]], ["wide", "basic"]
             )

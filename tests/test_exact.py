@@ -3,7 +3,7 @@ from dataclasses import replace
 from importlib.util import find_spec
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -14,7 +14,7 @@ from msccl import (
     replay_plan,
     validate,
 )
-from msccl.io import plan_document, read_plan
+from commscheduler.io import plan_document, read_plan
 
 DIAMOND = Topology(4, (Link(0, 1), Link(0, 2), Link(1, 3), Link(2, 3)))
 BROADCAST = Request("broadcast", 2, 0)
@@ -150,7 +150,7 @@ class ExactCopyTests(unittest.TestCase):
             DIAMOND, capacity_groups=(CapacityGroup("port", 1, ((1, 3), (2, 3))),)
         )
         with (
-            patch("msccl.exact._MAX_MODEL_TERMS", 40),
+            patch("commscheduler.exact._MAX_MODEL_TERMS", 40),
             self.assertRaisesRegex(
                 ValueError,
                 "no plan within 2 rounds; exact model size limit prevents further search",

@@ -5,13 +5,13 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     compile_distributed_alltoall,
     estimate_plan_cost,
     read_fabric_layout,
     transplant_plan,
 )
-from msccl.fabric_performance import read_fabric_performance_profile
+from commscheduler.fabric_performance import read_fabric_performance_profile
 
 
 def main():

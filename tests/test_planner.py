@@ -2,7 +2,7 @@ import json
 import unittest
 from dataclasses import replace
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CustomRequest,
     Link,
@@ -17,7 +17,7 @@ from msccl import (
     validate,
     validate_with_capacity,
 )
-from msccl.io import (
+from commscheduler.io import (
     custom_collective_document,
     export_csv,
     export_dot,
@@ -304,7 +304,7 @@ class CustomCollectiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be an array"):
             read_custom_collective(
                 {
-                    "format": "msccl.collective/v2",
+                    "format": "commscheduler.collective/v2",
                     "input_counts": [1],
                     "output_sources": [{}],
                 }

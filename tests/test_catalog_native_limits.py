@@ -7,24 +7,24 @@ from xml.etree import ElementTree as XML
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     CatalogEntry,
     CatalogQuery,
     Request,
     RuntimeCatalog,
     Topology,
     compile_plan,
-    export_msccl_xml,
+    export_commscheduler_xml,
 )
-from msccl.catalog_capacity import message_spans, preserving_max_bytes
-from msccl.catalog_memory import entry_scratch
+from commscheduler.catalog_capacity import message_spans, preserving_max_bytes
+from commscheduler.catalog_memory import entry_scratch
 
 _CEILING = 1 << 31
 
 
 def _document(collective, chunks=1):
     graph = Topology.preset("complete", 2)
-    return export_msccl_xml(
+    return export_commscheduler_xml(
         compile_plan(graph, Request(collective, chunks)), max_bytes=1 << 35
     ).encode()
 
@@ -127,7 +127,7 @@ class NativeCatalogLimitTests(unittest.TestCase):
             manifest.write_text(
                 json.dumps(
                     {
-                        "format": "msccl.runtime-catalog/v2",
+                        "format": "commscheduler.runtime-catalog/v2",
                         "entries": [
                             {
                                 "id": "gather",

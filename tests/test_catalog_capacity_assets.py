@@ -5,18 +5,18 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl.catalog import (
+from commscheduler.catalog import (
     CatalogEntry,
     CatalogQuery,
     _load_catalog,
     load_runtime_catalog,
 )
-from msccl.catalog_compaction import (
+from commscheduler.catalog_compaction import (
     _compact_entry,
     _manifest_row,
     export_compact_catalog,
 )
-from msccl.catalog_memory import catalog_scratch
+from commscheduler.catalog_memory import catalog_scratch
 
 _SOURCE = Path(__file__).resolve().parents[1] / "examples" / "runtime-catalog"
 

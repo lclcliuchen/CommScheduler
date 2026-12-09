@@ -4,7 +4,7 @@ Describe the available links and their shared resources before planning. Run com
 
 ## Topology and operation formats
 
-Topology documents declare `msccl.topology/v2`. Each directed link has a positive `capacity` in chunks per round and a positive `cost` for route selection. The directed ring, bidirectional line, and complete graph are built in. [Weighted topology example](../examples/weighted-topology.json)
+Topology documents declare `commscheduler.topology/v2`. Each directed link has a positive `capacity` in chunks per round and a positive `cost` for route selection. The directed ring, bidirectional line, and complete graph are built in. [Weighted topology example](../examples/weighted-topology.json)
 
 To model links that share a switch, NIC, or half-duplex connection, add an optional `capacity_groups` array to the topology document. Each entry has a unique `name`, a positive integer `capacity` in chunks per round, and a list of existing directed `links` as `[source, target]` pairs. For example, this group limits the aggregate traffic in both directions between ranks 0 and 1 to one chunk per round.
 
@@ -16,9 +16,9 @@ To model links that share a switch, NIC, or half-duplex connection, add an optio
 }
 ```
 
-A transfer uses one unit of capacity on its link and one unit in every group that contains that link. The compiler schedules transfers against all applicable limits while retaining minimum-cost routes. The verifier checks each limit independently, and `msccl check` reports a `capacity_group_peaks` object with the highest observed load for every configured group.
+A transfer uses one unit of capacity on its link and one unit in every group that contains that link. The compiler schedules transfers against all applicable limits while retaining minimum-cost routes. The verifier checks each limit independently, and `commscheduler check` reports a `capacity_group_peaks` object with the highest observed load for every configured group.
 
-Plans use `msccl.schedule/v2`. A plan embeds its topology and collective request, lists the operations in each round, and lists result slots by rank. Operations read values available at the start of a round and publish new slots at the end. The compiler uses minimum-cost paths for exchanges and directed distribution and reduction trees for the other collectives. Edge capacity constrains scheduling directly. Reported rounds describe this abstract execution model.
+Plans use `commscheduler.schedule/v2`. A plan embeds its topology and collective request, lists the operations in each round, and lists result slots by rank. Operations read values available at the start of a round and publish new slots at the end. The compiler uses minimum-cost paths for exchanges and directed distribution and reduction trees for the other collectives. Edge capacity constrains scheduling directly. Reported rounds describe this abstract execution model.
 
 The verifier independently propagates the identity and multiplicity of each input chunk through the schedule. Every output must have exactly the collective's expected provenance. It checks missing links, link capacity, reads before writes, and attempts to overwrite slots before exposing results.
 
@@ -26,10 +26,10 @@ The verifier independently propagates the identity and multiplicity of each inpu
 
 ```sh
 nvidia-smi topo -m > gpu-topology.txt
-msccl import-topology gpu-topology.txt -o topology.json
+commscheduler import-topology gpu-topology.txt -o topology.json
 ```
 
-The importer reads a saved capture or standard input with `msccl import-topology -`. Planner ranks follow the GPU column order, so a header starting with `GPU2 GPU0` assigns rank 0 to `GPU2` and rank 1 to `GPU0`. The Python function `parse_nvidia_smi_topology(text)` returns the graph, the mapping in `gpu_labels`, and reported CPU and NUMA affinities for each rank. The link graph uses the GPU matrix cells. [NVIDIA topology and affinity fields](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
+The importer reads a saved capture or standard input with `commscheduler import-topology -`. Planner ranks follow the GPU column order, so a header starting with `GPU2 GPU0` assigns rank 0 to `GPU2` and rank 1 to `GPU0`. The Python function `parse_nvidia_smi_topology(text)` returns the graph, the mapping in `gpu_labels`, and reported CPU and NUMA affinities for each rank. The link graph uses the GPU matrix cells. [NVIDIA topology and affinity fields](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
 
 Pass the ordered GPU labels used by the application when they differ from the
 capture header. Only directed links between selected GPUs enter the graph.
@@ -38,7 +38,7 @@ captured GPU labels and `select_topology_ranks(topology, ordered_ranks)` for
 arbitrary previously numbered topologies.
 
 ```sh
-msccl import-topology examples/fabric-two-hosts/right.txt --devices GPU1 GPU7 -o visible-topology.json
+commscheduler import-topology examples/fabric-two-hosts/right.txt --devices GPU1 GPU7 -o visible-topology.json
 ```
 
 Each `NVn` cell maps to capacity `n` and cost 1. PCIe and system paths use capacity 1, with costs 2 through 6 for `PIX`, `PXB`, `PHB`, `NODE`, and `SYS`, respectively. These model weights support offline planning. Configure shared capacity groups explicitly and use hardware measurements for bandwidth and peer-access evaluation. [NVIDIA topology command reference](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)
@@ -51,7 +51,7 @@ so each index refers to the same device. [NVIDIA device identifiers](https://doc
 
 ```sh
 nvidia-smi --query-gpu=index,uuid,pci.bus_id --format=csv,noheader > gpu-inventory.csv
-msccl import-topology gpu-topology.txt --gpu-inventory gpu-inventory.csv --format ranks
+commscheduler import-topology gpu-topology.txt --gpu-inventory gpu-inventory.csv --format ranks
 ```
 
 `--format hierarchy` groups the selected devices by their reported memory
@@ -61,10 +61,10 @@ with `--leader GPU`. Python callers can pass the saved capture to
 `parse_nvidia_smi_topology` and then call `numa_rank_groups`.
 
 ```sh
-msccl import-topology examples/numa-dual-socket.txt --format ranks
-msccl import-topology examples/numa-dual-socket.txt -o numa-topology.json
-msccl import-topology examples/numa-dual-socket.txt --format hierarchy -o numa-hierarchy.json
-msccl plan-hierarchical allreduce --topology numa-topology.json \
+commscheduler import-topology examples/numa-dual-socket.txt --format ranks
+commscheduler import-topology examples/numa-dual-socket.txt -o numa-topology.json
+commscheduler import-topology examples/numa-dual-socket.txt --format hierarchy -o numa-hierarchy.json
+commscheduler plan-hierarchical allreduce --topology numa-topology.json \
   --hierarchy numa-hierarchy.json --chunks 2 -o numa-allreduce.json
 ```
 
@@ -79,13 +79,13 @@ original cost and capacity. Python exposes `parse_nvidia_peer_access` and
 nvidia-smi topo -m > gpu-topology.txt
 nvidia-smi topo -p2p r > peer-reads.txt
 nvidia-smi topo -p2p w > peer-writes.txt
-msccl import-topology gpu-topology.txt --peer-access peer-reads.txt \
+commscheduler import-topology gpu-topology.txt --peer-access peer-reads.txt \
   --peer-access peer-writes.txt -o peer-topology.json
 ```
 
 ### Compose a fabric from saved GPU maps
 
-Name each host and its leader device in an `msccl.fabric-layout/v2` document.
+Name each host and its leader device in an `commscheduler.fabric-layout/v2` document.
 Use a local topology and ordered `devices`, or a `capture` reference to a
 saved plain-text GPU matrix with its optional `sha256`. The layout resolves
 each capture beside the manifest. Host order and GPU column order determine
@@ -115,11 +115,11 @@ Capacity groups keep their original limits over surviving links. The
 layout defines the inter-host links. [Executable peer-route example](../examples/route_around_peer_access.py)
 
 ```sh
-msccl compose-fabric examples/fabric-two-hosts/layout.json --format topology -o fabric.json
-msccl compose-fabric examples/fabric-two-hosts/layout.json --format hierarchy -o hosts.json
-msccl compose-fabric examples/fabric-two-hosts/layout.json --format ranks
-msccl plan-distributed-alltoall --topology fabric.json --hierarchy hosts.json --format witness -o exchange.json
-msccl check-distributed exchange.json --format schedule -o exchange-plan.json
+commscheduler compose-fabric examples/fabric-two-hosts/layout.json --format topology -o fabric.json
+commscheduler compose-fabric examples/fabric-two-hosts/layout.json --format hierarchy -o hosts.json
+commscheduler compose-fabric examples/fabric-two-hosts/layout.json --format ranks
+commscheduler plan-distributed-alltoall --topology fabric.json --hierarchy hosts.json --format witness -o exchange.json
+commscheduler check-distributed exchange.json --format schedule -o exchange-plan.json
 ```
 
 Specify each inter-host link with `[host, device]` endpoints. Each link has
@@ -140,10 +140,10 @@ and the capacity limits on those links. The Python entry point is
 `select_fabric_devices`.
 
 ```sh
-msccl compose-fabric examples/fabric-two-hosts/layout.json -o complete-fabric.json
-msccl select-fabric complete-fabric.json --device right-host GPU1 --device left-host GPU0 \
+commscheduler compose-fabric examples/fabric-two-hosts/layout.json -o complete-fabric.json
+commscheduler select-fabric complete-fabric.json --device right-host GPU1 --device left-host GPU0 \
   --device right-host GPU7 --device left-host GPU2 -o visible-fabric.json
-msccl plan-distributed-alltoall --fabric visible-fabric.json --format witness -o visible-exchange.json
+commscheduler plan-distributed-alltoall --fabric visible-fabric.json --format witness -o visible-exchange.json
 ```
 
 Run `python examples/exchange_across_named_hosts.py` to verify the five-rank
@@ -154,8 +154,8 @@ per round.
 ### Replicate a local topology across hosts
 
 ```sh
-msccl topology line --ranks 2 --capacity 2 -o host.json
-msccl replicate-fabric host.json --hosts left right --remote-capacity 2 \
+commscheduler topology line --ranks 2 --capacity 2 -o host.json
+commscheduler replicate-fabric host.json --hosts left right --remote-capacity 2 \
   --ingress-capacity 2 --egress-capacity 2 --devices GPU2 GPU0 --leader 1 -o repeated-fabric.json
 ```
 
@@ -175,9 +175,9 @@ resolved names for shared capacity groups. Binding verifies that the profile
 describes every directed link and shared group in the fabric.
 
 ```sh
-msccl compose-fabric examples/fabric-two-hosts/layout.json -o named-fabric.json
-msccl bind-fabric-profile named-fabric.json examples/fabric-two-hosts/performance.json -o profile.json
-msccl estimate-cost exchange-plan.json --profile profile.json --count 1024 --element-bytes 4
+commscheduler compose-fabric examples/fabric-two-hosts/layout.json -o named-fabric.json
+commscheduler bind-fabric-profile named-fabric.json examples/fabric-two-hosts/performance.json -o profile.json
+commscheduler estimate-cost exchange-plan.json --profile profile.json --count 1024 --element-bytes 4
 ```
 
 Use the `exchange-plan.json` from the capture example. Reordering hosts
@@ -199,18 +199,18 @@ The binder verifies every surviving link's capacity and routing cost and
 checks the remaining shared capacity groups.
 
 ```sh
-msccl bind-fabric-profile visible-fabric.json examples/fabric-two-hosts/performance.json \
+commscheduler bind-fabric-profile visible-fabric.json examples/fabric-two-hosts/performance.json \
   --from-fabric complete-fabric.json -o visible-profile.json
-msccl check-distributed visible-exchange.json --format schedule -o visible-plan.json
-msccl estimate-cost visible-plan.json --profile visible-profile.json --count 1024 --element-bytes 4
+commscheduler check-distributed visible-exchange.json --format schedule -o visible-plan.json
+commscheduler estimate-cost visible-plan.json --profile visible-profile.json --count 1024 --element-bytes 4
 ```
 
 ### Move a verified plan to equivalent ranks
 
 ```sh
-msccl match-topology examples/isomorphism-source-topology.json examples/isomorphism-target-topology.json
-msccl plan allgather --topology examples/isomorphism-source-topology.json -o source.json
-msccl transplant source.json examples/isomorphism-target-topology.json -o target.json
+commscheduler match-topology examples/isomorphism-source-topology.json examples/isomorphism-target-topology.json
+commscheduler plan allgather --topology examples/isomorphism-source-topology.json -o source.json
+commscheduler transplant source.json examples/isomorphism-target-topology.json -o target.json
 ```
 
 The mapping lists the target rank for each source rank in order. Matching
@@ -224,8 +224,8 @@ When you have both named fabric bundles, derive the mapping from their device
 locations and check that it preserves the topology limits.
 
 ```sh
-msccl migrate-fabric-plan source-plan.json source-fabric.json target-fabric.json -o target-plan.json
-msccl migrate-fabric-plan source-plan.json source-fabric.json target-fabric.json \
+commscheduler migrate-fabric-plan source-plan.json source-fabric.json target-fabric.json -o target-plan.json
+commscheduler migrate-fabric-plan source-plan.json source-fabric.json target-fabric.json \
   --format inputs --inputs source-inputs.json --elements-per-chunk 2 -o target-inputs.json
 ```
 
@@ -240,10 +240,10 @@ input offsets.
 ### Repair a schedule after a topology change
 
 ```sh
-msccl plan broadcast --root 0 --chunks 4 \
+commscheduler plan broadcast --root 0 --chunks 4 \
   --topology examples/replan-base-topology.json -o original.json
-msccl replan original.json examples/replan-failed-topology.json -o repaired.json
-msccl check repaired.json
+commscheduler replan original.json examples/replan-failed-topology.json -o repaired.json
+commscheduler check repaired.json
 ```
 
 Repair preserves the longest executable prefix and each original result slot.
@@ -293,9 +293,9 @@ and reports conflicts in destination ranks. Use `--format inputs` to pack
 the original scalar buffers for the resulting plan.
 
 ```sh
-msccl repair-fabric-plan source-plan.json source-fabric.json changed-fabric.json \
+commscheduler repair-fabric-plan source-plan.json source-fabric.json changed-fabric.json \
   --format details -o repaired-fabric.json
-msccl repair-fabric-plan source-plan.json source-fabric.json changed-fabric.json \
+commscheduler repair-fabric-plan source-plan.json source-fabric.json changed-fabric.json \
   --format inputs --inputs source-inputs.json --elements-per-chunk 2 -o repaired-inputs.json
 ```
 
@@ -313,9 +313,9 @@ Repacking gives those inputs to the replacement rank. The reported prefix
 counts rounds of the original schedule that can execute on the new fabric.
 
 ```sh
-msccl compose-fabric examples/fabric-spare/source-layout.json -o original-fabric.json
-msccl compose-fabric examples/fabric-spare/spare-layout.json -o spare-fabric.json
-msccl repair-fabric-plan examples/fabric-spare/original-plan.json original-fabric.json spare-fabric.json \
+commscheduler compose-fabric examples/fabric-spare/source-layout.json -o original-fabric.json
+commscheduler compose-fabric examples/fabric-spare/spare-layout.json -o spare-fabric.json
+commscheduler repair-fabric-plan examples/fabric-spare/original-plan.json original-fabric.json spare-fabric.json \
   --replace-device right GPU-retired right GPU-spare --exact-suffix --max-rounds 3 \
   --format details -o replacement-plan.json
 ```

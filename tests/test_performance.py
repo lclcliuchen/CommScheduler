@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     CustomRequest,
     LinkPerformance,
     PerformanceProfile,
@@ -21,7 +21,7 @@ from msccl import (
     select_plan_by_cost,
     validate,
 )
-from msccl.io import read_plan
+from commscheduler.io import read_plan
 
 _REPO = Path(__file__).resolve().parents[1]
 _PROFILE = "examples/performance-broadcast-profile.json"
@@ -238,7 +238,7 @@ class PerformanceTests(unittest.TestCase):
     def test_cli_estimate_selection_and_atomic_output(self):
         def run(command, *arguments, check=True):
             return subprocess.run(
-                [sys.executable, "-m", "msccl", command, *arguments],
+                [sys.executable, "-m", "commscheduler", command, *arguments],
                 cwd=_REPO,
                 check=check,
                 text=True,
@@ -251,14 +251,14 @@ class PerformanceTests(unittest.TestCase):
             run("estimate-cost", _RELAY, *options, "--count", "1200").stdout
         )
         self.assertEqual(
-            (estimate["format"], estimate["duration_ns"]), ("msccl.plan-cost/v2", 4800)
+            (estimate["format"], estimate["duration_ns"]), ("commscheduler.plan-cost/v2", 4800)
         )
         selection = json.loads(
             run("select-plan", _SHORTCUT, _RELAY, *options, "--count", "96").stdout
         )
         self.assertEqual(
             (selection["format"], selection["selected_index"]),
-            ("msccl.cost-selection/v2", 0),
+            ("commscheduler.cost-selection/v2", 0),
         )
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "winner.json"

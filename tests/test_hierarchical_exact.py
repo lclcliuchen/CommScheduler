@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     CatalogQuery,
     HierarchicalSearchError,
@@ -23,16 +23,16 @@ from msccl import (
     compile_exact_hierarchical_reduction,
     compile_hierarchical_plan,
     compile_plan,
-    export_msccl_xml,
-    read_msccl_xml,
+    export_commscheduler_xml,
+    read_commscheduler_xml,
     replay_plan,
     replay_runtime_message,
     validate,
     validate_hierarchical_reduction,
 )
-from msccl.exact import _ExactUnproved
-from msccl.hierarchical_exact import _HostedEncoding
-from msccl.io import read_plan, read_topology
+from commscheduler.exact import _ExactUnproved
+from commscheduler.hierarchical_exact import _HostedEncoding
+from commscheduler.io import read_plan, read_topology
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 TOPOLOGY = EXAMPLES / "hierarchy-shared-rails-topology.json"
@@ -266,7 +266,7 @@ class ExactHierarchyTests(unittest.TestCase):
                     kind, 4, request.chunks * width, 4, topology=topology
                 )
                 replay = replay_runtime_message(
-                    read_msccl_xml(export_msccl_xml(plan)), query, flat_inputs
+                    read_commscheduler_xml(export_commscheduler_xml(plan)), query, flat_inputs
                 )
                 for rank, output in enumerate(replay.values):
                     offsets = (
@@ -357,7 +357,7 @@ class ExactHierarchyTests(unittest.TestCase):
             validate_hierarchical_reduction(extra, groups)
 
     def test_cli_plan_report_and_independent_check(self):
-        command = [sys.executable, "-m", "msccl"]
+        command = [sys.executable, "-m", "commscheduler"]
         options = [
             "plan-hierarchical",
             "allreduce",

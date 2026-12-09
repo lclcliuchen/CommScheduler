@@ -5,11 +5,11 @@
 import json
 from pathlib import Path
 
-from msccl import (
+from commscheduler import (
     compile_distributed_alltoall,
-    export_msccl_xml,
+    export_commscheduler_xml,
     load_fabric_layout,
-    read_msccl_xml,
+    read_commscheduler_xml,
     verify_runtime_replay,
 )
 
@@ -22,7 +22,7 @@ def main():
     inputs = tuple(
         tuple(100 * rank + peer for peer in range(ranks)) for rank in range(ranks)
     )
-    runtime = read_msccl_xml(export_msccl_xml(plan, channels=2))
+    runtime = read_commscheduler_xml(export_commscheduler_xml(plan, channels=2))
     replay = verify_runtime_replay(plan, runtime, inputs, dtype="int32")
     print(
         json.dumps(

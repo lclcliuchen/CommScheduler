@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from test_cli import command
 
-from msccl import (
+from commscheduler import (
     CapacityGroup,
     Link,
     Request,
@@ -13,7 +13,7 @@ from msccl import (
     certify_variant_bounds,
     replay_plan,
 )
-from msccl.io import read_plan, read_topology, topology_document
+from commscheduler.io import read_plan, read_topology, topology_document
 
 
 class RobustCLITests(unittest.TestCase):
@@ -40,7 +40,7 @@ class RobustCLITests(unittest.TestCase):
             explanation = command("inspect-variants", *flags)
             self.assertEqual(explanation.returncode, 0, explanation.stderr)
             report = json.loads(explanation.stdout)
-            self.assertEqual(report["format"], "msccl.topology-variant-report/v1")
+            self.assertEqual(report["format"], "commscheduler.topology-variant-report/v1")
             self.assertEqual(report["topology"], json.loads(intersected.stdout))
             self.assertEqual(
                 report["missing_links"],
@@ -87,7 +87,7 @@ class RobustCLITests(unittest.TestCase):
             reference = certify_variant_bounds(
                 {"fast": first, "maintenance": second}, Request("broadcast", 2, root=0)
             )
-            self.assertEqual(bounds["format"], "msccl.variant-bounds/v1")
+            self.assertEqual(bounds["format"], "commscheduler.variant-bounds/v1")
             self.assertEqual(bounds["common"]["rounds"], reference.common.rounds)
             self.assertEqual(
                 {key: value["rounds"] for key, value in bounds["by_variant"].items()},

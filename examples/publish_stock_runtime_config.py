@@ -7,15 +7,15 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from msccl import (
+from commscheduler import (
     CatalogQuery,
     Slot,
     load_runtime_catalog,
     replay_runtime_message,
     write_native_config,
 )
-from msccl.catalog_compaction import write_compact_catalog
-from msccl.catalog_memory import catalog_scratch
+from commscheduler.catalog_compaction import write_compact_catalog
+from commscheduler.catalog_memory import catalog_scratch
 
 
 def publish(directory):
