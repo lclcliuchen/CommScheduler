@@ -2,6 +2,8 @@
 
 """Build and verify topology-aware collective plans offline."""
 
+__version__ = "2.0.0"
+
 from .authoring import (
     DType,
     InputValue,
@@ -280,6 +282,7 @@ from .workload_exact import WorkloadPlanningError, compile_workload
 from .workload_joint import WorkloadRequest, compile_joint_workload, read_joint_workload
 
 __all__ = (
+    "__version__",
     "CapacityGroup",
     "CatalogEntry",
     "CatalogMatch",

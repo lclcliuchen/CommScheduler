@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import (
+    __version__,
     CatalogQuery,
     Collective,
     CostProof,
@@ -2164,6 +2165,9 @@ def _cost_search_arguments(parser):
 def _parser():
     parser = argparse.ArgumentParser(
         prog="commscheduler", description="Compile and verify collective schedules offline"
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
     )
     subcommands = parser.add_subparsers(required=True)
 
