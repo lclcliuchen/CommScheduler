@@ -161,13 +161,27 @@ def _verified_origins(plan, *, record_round=None):
     outputs, stats = _execute(
         plan, initial, _combine_origins, record_round=record_round
     )
+    shared = _shared_expected(plan, max((len(row) for row in outputs), default=0))
     for rank, row in enumerate(outputs):
         for output, origins in enumerate(row):
-            if origins != _expected(plan, rank, output):
+            expected = (
+                shared[output] if shared is not None else _expected(plan, rank, output)
+            )
+            if origins != expected:
                 raise ValueError(
                     f"rank {rank} output {output} has incorrect collective provenance"
                 )
     return outputs, stats
+
+
+def _shared_expected(plan, outputs_per_rank):
+    request = plan.request
+    if isinstance(request, CustomRequest) or request.collective is not Collective.ALLREDUCE:
+        return None
+    return tuple(
+        Counter(Slot(source, index) for source in range(plan.topology.ranks))
+        for index in range(outputs_per_rank)
+    )
 
 
 def validate(plan: Plan) -> PlanStats:
