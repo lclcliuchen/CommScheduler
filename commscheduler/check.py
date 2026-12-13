@@ -175,6 +175,8 @@ def _verified_origins(plan, *, record_round=None):
 
 
 def _same_origins(left, right):
+    if len(left) == len(right) and dict.__eq__(left, right):
+        return True
     for key, count in right.items():
         if left.get(key, 0) != count:
             return False
