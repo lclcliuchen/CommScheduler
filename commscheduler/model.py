@@ -193,6 +193,9 @@ class Slot:
         _integer(self.rank, "slot rank", 0)
         _integer(self.index, "slot index", 0)
 
+    def __hash__(self):
+        return (self.rank * 1000003) ^ self.index
+
 
 @dataclass(frozen=True, slots=True)
 class CustomRequest:
