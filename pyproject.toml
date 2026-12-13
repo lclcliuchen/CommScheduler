@@ -21,6 +21,9 @@ commscheduler = "commscheduler.__main__:main"
 [tool.setuptools.packages.find]
 include = ["commscheduler", "commscheduler.*"]
 
+[tool.setuptools.package-data]
+commscheduler = ["py.typed"]
+
 [tool.coverage.run]
 source = ["commscheduler"]
 patch = ["subprocess"]
