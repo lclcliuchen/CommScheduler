@@ -147,8 +147,10 @@ def _expected(plan, rank, output):
 
 def _combine_origins(origins):
     combined = Counter()
+    get = combined.get
     for origin in origins:
-        combined.update(origin)
+        for slot, count in origin.items():
+            combined[slot] = get(slot, 0) + count
     return combined
 
 
