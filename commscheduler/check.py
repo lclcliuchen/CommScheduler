@@ -167,11 +167,21 @@ def _verified_origins(plan, *, record_round=None):
             expected = (
                 shared[output] if shared is not None else _expected(plan, rank, output)
             )
-            if origins != expected:
+            if not _same_origins(origins, expected):
                 raise ValueError(
                     f"rank {rank} output {output} has incorrect collective provenance"
                 )
     return outputs, stats
+
+
+def _same_origins(left, right):
+    for key, count in right.items():
+        if left.get(key, 0) != count:
+            return False
+    for key, count in left.items():
+        if right.get(key, 0) != count:
+            return False
+    return True
 
 
 def _shared_expected(plan, outputs_per_rank):
