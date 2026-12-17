@@ -6,6 +6,7 @@ import csv
 import json
 from collections import Counter
 from dataclasses import asdict
+from functools import lru_cache
 from io import StringIO
 
 from .model import (
@@ -25,11 +26,23 @@ PLAN_FORMAT = "commscheduler.schedule/v2"
 COLLECTIVE_FORMAT = "commscheduler.collective/v2"
 
 
+@lru_cache(maxsize=128)
+def _record_schema(required, optional):
+    return frozenset(required), frozenset(optional)
+
+
 def _record(value, name, required, optional=()):
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be an object")
-    missing = set(required) - value.keys()
-    unknown = value.keys() - set(required) - set(optional)
+    try:
+        required_fields, optional_fields = _record_schema(required, optional)
+    except TypeError:
+        required_fields, optional_fields = frozenset(required), frozenset(optional)
+    keys = value.keys()
+    if not optional_fields and keys == required_fields:
+        return value
+    missing = required_fields - keys
+    unknown = keys - required_fields - optional_fields
     if missing or unknown:
         raise ValueError(
             f"invalid {name} fields: missing {sorted(missing)}, unknown {sorted(unknown)}"
@@ -123,11 +136,19 @@ def _slot_document(slot):
     return [slot.rank, slot.index]
 
 
+@lru_cache(maxsize=65536)
+def _cached_slot(rank, index):
+    return Slot(rank, index)
+
+
 def _read_slot(value):
     pair = _array(value, "slot")
     if len(pair) != 2:
         raise ValueError("a slot must contain its rank and index")
-    return Slot(*pair)
+    rank, index = pair
+    if type(rank) is int and type(index) is int:
+        return _cached_slot(rank, index)
+    return Slot(rank, index)
 
 
 def custom_collective_document(request):
