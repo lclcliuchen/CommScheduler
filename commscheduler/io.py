@@ -198,16 +198,19 @@ def _operation_document(op):
 
 
 def _read_operation(value):
-    op = _record(value, "operation", ("kind", "target"), ("source", "sources"))
-    if op["kind"] == "transfer":
-        _record(op, "transfer", ("kind", "target", "source"))
+    if not isinstance(value, dict):
+        raise ValueError("operation must be an object")
+    kind = value.get("kind")
+    if kind == "transfer":
+        op = _record(value, "transfer", ("kind", "target", "source"))
         return Transfer(_read_slot(op["source"]), _read_slot(op["target"]))
-    if op["kind"] == "reduce":
-        _record(op, "reduce", ("kind", "target", "sources"))
+    if kind == "reduce":
+        op = _record(value, "reduce", ("kind", "target", "sources"))
         sources = tuple(
             _read_slot(src) for src in _array(op["sources"], "reduction sources")
         )
         return Reduce(sources, _read_slot(op["target"]))
+    op = _record(value, "operation", ("kind", "target"), ("source", "sources"))
     raise ValueError(f"unknown operation kind {op['kind']!r}")
 
 
