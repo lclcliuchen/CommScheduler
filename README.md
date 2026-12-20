@@ -69,6 +69,7 @@ Planner rounds describe dependency and capacity constraints. The XML checker fol
 ## Collective layouts and authored schedules
 
 - <a name="inspect-link-capacity"></a>[Inspect link capacity](docs/collectives.md#inspect-link-capacity)
+- <a name="compare-two-schedules"></a>[Compare two schedules](docs/collectives.md#compare-two-schedules)
 - <a name="collectives-and-chunk-order"></a>[Collectives and chunk order](docs/collectives.md#collectives-and-chunk-order)
 - <a name="rooted-prefix-and-multiroot-collectives"></a>[Rooted, prefix, and multiroot collectives](docs/collectives.md#rooted-prefix-and-multiroot-collectives)
 - <a name="define-a-custom-collective"></a>[Define a custom collective](docs/collectives.md#define-a-custom-collective)

@@ -40,6 +40,7 @@ from .catalog_migration import RuntimeCatalogMigration, migrate_fabric_catalog
 from .check import PlanStats, validate, validate_with_capacity
 from .collectives import StockCollective, broadcast_as_custom_plan, stock_request
 from .composition import compose_plans
+from .plan_comparison import compare_plans
 from .cost_portfolio import (
     CostPortfolio,
     CostPortfolioPoint,
@@ -407,6 +408,7 @@ __all__ = (
     "compile_joint_workload",
     "compile_pareto_frontier",
     "compile_pipeline",
+    "compare_plans",
     "compile_plan",
     "compile_program",
     "compile_workload",

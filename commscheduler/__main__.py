@@ -155,6 +155,7 @@ from .io import (
 )
 from .isomorphism import DEFAULT_ISOMORPHISM_STATES
 from .message import DEFAULT_MESSAGE_WORK_ITEMS
+from .plan_comparison import compare_plans
 from .performance import DEFAULT_COST_WORK_ITEMS, performance_profile_document
 from .replan import DEFAULT_MAX_EXTRA_TRANSFERS, replan_collective
 from .replication import DEFAULT_MAX_WORK_ITEMS
@@ -1231,6 +1232,14 @@ def _check(args):
     if group_peaks:
         report["capacity_group_peaks"] = dict(group_peaks)
     _write_json(args.output, report)
+
+
+def _compare_plans(args):
+    if args.baseline == "-" and args.candidate == "-":
+        raise ValueError("only one schedule can come from standard input")
+    baseline = read_plan(_read(args.baseline))
+    candidate = read_plan(_read(args.candidate))
+    _write_json(args.output, compare_plans(baseline, candidate))
 
 
 def _lower_broadcast(args):
@@ -2818,6 +2827,15 @@ def _parser():
     )
     check.set_defaults(handler=_check)
     _output_argument(check)
+
+    comparison = subcommands.add_parser(
+        "compare-plans",
+        help="compare two schedules by topology, request, outputs and rounds",
+    )
+    comparison.add_argument("baseline")
+    comparison.add_argument("candidate")
+    comparison.set_defaults(handler=_compare_plans)
+    _output_argument(comparison)
 
     replay = subcommands.add_parser(
         "replay",

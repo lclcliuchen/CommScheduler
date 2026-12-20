@@ -20,6 +20,21 @@ Python callers can use `stats, capacity = commscheduler.validate_with_capacity(p
 The interpreter accumulates counts during validation without storing a
 link-by-round matrix.
 
+## Compare two schedules
+
+Use `compare-plans` to validate two schedules and compare their topology,
+request, outputs, round count and resource summary. The `identical` flag is
+true only when the topology, request, outputs and complete round operations
+match. `rounds.changed` counts differing shared round positions and
+`rounds.first_difference` is the first differing zero-based round.
+
+```sh
+commscheduler compare-plans baseline.json candidate.json
+```
+
+In Python call `commscheduler.compare_plans(baseline, candidate)` with loaded
+`Plan` objects.
+
 ## Collectives and chunk order
 
 | Collective | Inputs per rank | Outputs per rank |
