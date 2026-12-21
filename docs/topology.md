@@ -6,6 +6,12 @@ Describe the available links and their shared resources before planning. Run com
 
 Topology documents declare `commscheduler.topology/v2`. Each directed link has a positive `capacity` in chunks per round and a positive `cost` for route selection. The directed ring, bidirectional line, and complete graph are built in. [Weighted topology example](../examples/weighted-topology.json)
 
+Use `inspect-topology` to summarize a topology document without compiling a plan. It reports rank and link counts, total link capacity, capacity and cost distributions, per-rank in and out degree, isolated ranks, and capacity groups.
+
+```sh
+commscheduler inspect-topology examples/weighted-topology.json
+```
+
 To model links that share a switch, NIC, or half-duplex connection, add an optional `capacity_groups` array to the topology document. Each entry has a unique `name`, a positive integer `capacity` in chunks per round, and a list of existing directed `links` as `[source, target]` pairs. For example, this group limits the aggregate traffic in both directions between ranks 0 and 1 to one chunk per round.
 
 ```json

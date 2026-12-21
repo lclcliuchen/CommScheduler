@@ -256,6 +256,7 @@ from .topology_peer_access import (
     restrict_nvidia_peer_access,
 )
 from .topology_selection import select_topology_ranks
+from .topology_summary import summarize_topology
 from .variant_deployment import (
     VariantDeployment,
     VariantDeploymentPlan,
@@ -492,6 +493,7 @@ __all__ = (
     "select_variant_plan",
     "select_variant_portfolio",
     "stock_request",
+    "summarize_topology",
     "synthesize_cost_portfolio",
     "synthesize_pipeline",
     "synthesize_plan_by_cost",

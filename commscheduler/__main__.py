@@ -95,6 +95,7 @@ from . import (
     select_variant_plan,
     select_variant_portfolio,
     stock_request,
+    summarize_topology,
     synthesize_cost_portfolio,
     synthesize_pipeline,
     synthesize_plan_by_cost,
@@ -199,6 +200,11 @@ def _write_json(filename, data):
 def _topology(args):
     topology = Topology.preset(args.shape, args.ranks, args.capacity)
     _write_json(args.output, topology_document(topology))
+
+
+def _inspect_topology(args):
+    topology = read_topology(_read(args.topology))
+    _write_json(args.output, summarize_topology(topology))
 
 
 def _capture_text(source):
@@ -2188,6 +2194,13 @@ def _parser():
     )
     topology.set_defaults(handler=_topology)
     _output_argument(topology)
+
+    inspected_topology = subcommands.add_parser(
+        "inspect-topology", help="summarize ranks, links and capacity groups"
+    )
+    inspected_topology.add_argument("topology")
+    _output_argument(inspected_topology)
+    inspected_topology.set_defaults(handler=_inspect_topology)
 
     imported = subcommands.add_parser(
         "import-topology", help="read a saved NVIDIA GPU topology matrix"
