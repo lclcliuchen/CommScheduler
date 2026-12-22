@@ -51,8 +51,8 @@ def _execute(plan, state, combine, *, record_round=None):
 
     for index, operations in enumerate(plan.rounds):
         pending = {}
-        usage = Counter()
-        group_usage = Counter()
+        usage = {}
+        group_usage = {}
         for op in operations:
             target = op.target
             if target.rank >= ranks:
@@ -71,17 +71,20 @@ def _execute(plan, state, combine, *, record_round=None):
                     raise ValueError(
                         f"round {index} uses missing link {edge[0]}->{edge[1]}"
                     )
-                usage[edge] += 1
-                if usage[edge] > capacity[edge]:
+                load = usage.get(edge, 0) + 1
+                if load > capacity[edge]:
                     raise ValueError(
                         f"round {index} exceeds capacity of link {edge[0]}->{edge[1]}"
                     )
+                usage[edge] = load
                 for group in groups_by_link[edge]:
-                    group_usage[group.name] += 1
-                    if group_usage[group.name] > group.capacity:
+                    name = group.name
+                    load = group_usage.get(name, 0) + 1
+                    if load > group.capacity:
                         raise ValueError(
-                            f"round {index} exceeds shared capacity of group {group.name!r}"
+                            f"round {index} exceeds shared capacity of group {name!r}"
                         )
+                    group_usage[name] = load
                 transfers += 1
             else:
                 sources = op.sources
@@ -146,7 +149,7 @@ def _expected(plan, rank, output):
 
 
 def _combine_origins(origins):
-    combined = Counter()
+    combined = {}
     get = combined.get
     for origin in origins:
         for slot, count in origin.items():
@@ -156,10 +159,11 @@ def _combine_origins(origins):
 
 def _verified_origins(plan, *, record_round=None):
     initial = {}
-    for rank in range(plan.topology.ranks):
-        for index in range(plan.request.input_count(plan.topology.ranks, rank)):
+    ranks = plan.topology.ranks
+    for rank in range(ranks):
+        for index in range(plan.request.input_count(ranks, rank)):
             slot = Slot(rank, index)
-            initial[slot] = Counter((slot,))
+            initial[slot] = {slot: 1}
     outputs, stats = _execute(
         plan, initial, _combine_origins, record_round=record_round
     )
@@ -193,7 +197,7 @@ def _shared_expected(plan, outputs_per_rank):
     if isinstance(request, CustomRequest) or request.collective is not Collective.ALLREDUCE:
         return None
     return tuple(
-        Counter(Slot(source, index) for source in range(plan.topology.ranks))
+        {Slot(source, index): 1 for source in range(plan.topology.ranks)}
         for index in range(outputs_per_rank)
     )
 
