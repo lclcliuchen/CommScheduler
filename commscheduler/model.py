@@ -190,8 +190,14 @@ class Slot:
     index: int
 
     def __post_init__(self):
-        _integer(self.rank, "slot rank", 0)
-        _integer(self.index, "slot index", 0)
+        if type(self.rank) is not int or self.rank < 0:
+            raise ValueError(
+                "slot rank must be an integer greater than or equal to 0"
+            )
+        if type(self.index) is not int or self.index < 0:
+            raise ValueError(
+                "slot index must be an integer greater than or equal to 0"
+            )
 
     def __hash__(self):
         return (self.rank * 1000003) ^ self.index

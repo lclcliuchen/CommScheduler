@@ -42,7 +42,9 @@ def _execute(plan, state, combine, *, record_round=None):
     capacity = {
         (link.source, link.target): link.capacity for link in plan.topology.links
     }
-    groups_by_link = plan.topology.groups_by_link()
+    groups_by_link = (
+        plan.topology.groups_by_link() if plan.topology.capacity_groups else None
+    )
     group_peaks = dict.fromkeys(
         (group.name for group in plan.topology.capacity_groups), 0
     )
@@ -77,14 +79,15 @@ def _execute(plan, state, combine, *, record_round=None):
                         f"round {index} exceeds capacity of link {edge[0]}->{edge[1]}"
                     )
                 usage[edge] = load
-                for group in groups_by_link[edge]:
-                    name = group.name
-                    load = group_usage.get(name, 0) + 1
-                    if load > group.capacity:
-                        raise ValueError(
-                            f"round {index} exceeds shared capacity of group {name!r}"
-                        )
-                    group_usage[name] = load
+                if groups_by_link is not None:
+                    for group in groups_by_link[edge]:
+                        name = group.name
+                        load = group_usage.get(name, 0) + 1
+                        if load > group.capacity:
+                            raise ValueError(
+                                f"round {index} exceeds shared capacity of group {name!r}"
+                            )
+                        group_usage[name] = load
                 transfers += 1
             else:
                 sources = op.sources
@@ -149,9 +152,13 @@ def _expected(plan, rank, output):
 
 
 def _combine_origins(origins):
-    combined = {}
+    iterator = iter(origins)
+    combined = next(iterator, None)
+    if combined is None:
+        return {}
+    combined = combined.copy()
     get = combined.get
-    for origin in origins:
+    for origin in iterator:
         for slot, count in origin.items():
             combined[slot] = get(slot, 0) + count
     return combined
