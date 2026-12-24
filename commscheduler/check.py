@@ -37,7 +37,7 @@ class _Usage:
             self.saturated_rounds += 1
 
 
-def _execute(plan, state, combine, *, record_round=None):
+def _execute(plan, state, combine, *, record_round=None, slot_refs=None):
     ranks = plan.topology.ranks
     capacity = {
         (link.source, link.target): link.capacity for link in plan.topology.links
@@ -110,10 +110,24 @@ def _execute(plan, state, combine, *, record_round=None):
             record_round(index, usage, group_usage)
 
     try:
-        outputs = tuple(
-            tuple(state[Slot(rank, index)] for index in row)
-            for rank, row in enumerate(plan.outputs)
-        )
+        if slot_refs is None:
+            outputs = tuple(
+                tuple(state[Slot(rank, index)] for index in row)
+                for rank, row in enumerate(plan.outputs)
+            )
+        else:
+            outputs = tuple(
+                tuple(
+                    state[
+                        slot_refs[rank][index]
+                        if rank < len(slot_refs)
+                        and index < len(slot_refs[rank])
+                        else Slot(rank, index)
+                    ]
+                    for index in row
+                )
+                for rank, row in enumerate(plan.outputs)
+            )
     except KeyError as error:
         missing = error.args[0]
         raise ValueError(
@@ -130,24 +144,30 @@ def _execute(plan, state, combine, *, record_round=None):
     )
 
 
-def _expected(plan, rank, output):
+def _expected(plan, rank, output, slots=None):
     request = plan.request
     if isinstance(request, CustomRequest):
         return Counter(request.output_sources[rank][output])
     ranks = plan.topology.ranks
     if request.collective is Collective.BROADCAST:
-        return Counter((Slot(request.root, output),))
+        slot = slots[request.root][output] if slots is not None else Slot(request.root, output)
+        return Counter((slot,))
     if request.collective is Collective.ALLGATHER:
         source, index = divmod(output, request.chunks)
-        return Counter((Slot(source, index),))
+        slot = slots[source][index] if slots is not None else Slot(source, index)
+        return Counter((slot,))
     if request.collective is Collective.ALLTOALL:
         source, index = divmod(output, request.chunks)
-        return Counter((Slot(source, rank * request.chunks + index),))
+        position = rank * request.chunks + index
+        slot = slots[source][position] if slots is not None else Slot(source, position)
+        return Counter((slot,))
     index = (
         rank * request.chunks + output
         if request.collective is Collective.REDUCE_SCATTER
         else output
     )
+    if slots is not None:
+        return Counter(slots[source][index] for source in range(ranks))
     return Counter(Slot(source, index) for source in range(ranks))
 
 
@@ -166,19 +186,33 @@ def _combine_origins(origins):
 
 def _verified_origins(plan, *, record_round=None):
     initial = {}
+    slots = []
     ranks = plan.topology.ranks
     for rank in range(ranks):
+        rank_slots = []
         for index in range(plan.request.input_count(ranks, rank)):
             slot = Slot(rank, index)
+            rank_slots.append(slot)
             initial[slot] = {slot: 1}
+        slots.append(rank_slots)
     outputs, stats = _execute(
-        plan, initial, _combine_origins, record_round=record_round
+        plan,
+        initial,
+        _combine_origins,
+        record_round=record_round,
+        slot_refs=slots,
     )
-    shared = _shared_expected(plan, max((len(row) for row in outputs), default=0))
+    shared = _shared_expected(
+        plan,
+        max((len(row) for row in outputs), default=0),
+        slots,
+    )
     for rank, row in enumerate(outputs):
         for output, origins in enumerate(row):
             expected = (
-                shared[output] if shared is not None else _expected(plan, rank, output)
+                shared[output]
+                if shared is not None
+                else _expected(plan, rank, output, slots)
             )
             if not _same_origins(origins, expected):
                 raise ValueError(
@@ -199,12 +233,18 @@ def _same_origins(left, right):
     return True
 
 
-def _shared_expected(plan, outputs_per_rank):
+def _shared_expected(plan, outputs_per_rank, slots=None):
     request = plan.request
     if isinstance(request, CustomRequest) or request.collective is not Collective.ALLREDUCE:
         return None
+    ranks = plan.topology.ranks
+    if slots is not None:
+        return tuple(
+            {slots[source][index]: 1 for source in range(ranks)}
+            for index in range(outputs_per_rank)
+        )
     return tuple(
-        {Slot(source, index): 1 for source in range(plan.topology.ranks)}
+        {Slot(source, index): 1 for source in range(ranks)}
         for index in range(outputs_per_rank)
     )
 
