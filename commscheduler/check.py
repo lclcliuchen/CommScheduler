@@ -172,6 +172,15 @@ def _expected(plan, rank, output, slots=None):
 
 
 def _combine_origins(origins):
+    if len(origins) == 2:
+        left, right = origins
+        if len(left) < len(right):
+            left, right = right, left
+        combined = left.copy()
+        get = combined.get
+        for slot, count in right.items():
+            combined[slot] = get(slot, 0) + count
+        return combined
     iterator = iter(origins)
     combined = next(iterator, None)
     if combined is None:
