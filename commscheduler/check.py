@@ -4,6 +4,7 @@
 
 from collections import Counter
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from math import isfinite
 
 from .model import Collective, CustomRequest, Plan, Slot, Transfer
@@ -258,6 +259,7 @@ def _shared_expected(plan, outputs_per_rank, slots=None):
     )
 
 
+@lru_cache(maxsize=128)
 def validate(plan: Plan) -> PlanStats:
     """Check memory hazards, directed links, link slots, and collective outputs."""
     _, stats = _verified_origins(plan)
