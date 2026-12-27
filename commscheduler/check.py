@@ -266,8 +266,8 @@ def validate(plan: Plan) -> PlanStats:
     return stats
 
 
-def validate_with_capacity(plan: Plan) -> tuple[PlanStats, dict]:
-    """Validate once and summarize directed link and shared group loads."""
+@lru_cache(maxsize=128)
+def _validated_capacity(plan: Plan):
     links = {
         (link.source, link.target): _Usage(link.capacity)
         for link in plan.topology.links
@@ -283,12 +283,25 @@ def validate_with_capacity(plan: Plan) -> tuple[PlanStats, dict]:
             groups[name].record(index, load)
 
     _, stats = _verified_origins(plan, record_round=record)
+    link_rows = tuple(
+        (source, target, detail)
+        for (source, target), detail in sorted(links.items())
+    )
+    group_rows = tuple(
+        (name, groups[name]) for name in sorted(groups)
+    )
+    return stats, link_rows, group_rows
+
+
+def validate_with_capacity(plan: Plan) -> tuple[PlanStats, dict]:
+    """Validate once and summarize directed link and shared group loads."""
+    stats, links, groups = _validated_capacity(plan)
     return stats, {
         "links": [
             {"source": source, "target": target, **asdict(detail)}
-            for (source, target), detail in sorted(links.items())
+            for source, target, detail in links
         ],
-        "groups": {name: asdict(groups[name]) for name in sorted(groups)},
+        "groups": {name: asdict(detail) for name, detail in groups},
     }
 
 
