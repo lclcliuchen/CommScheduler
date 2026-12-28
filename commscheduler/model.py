@@ -2,7 +2,7 @@
 
 """Topology and round-based collective execution records."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -295,6 +295,12 @@ class Plan:
     request: Request | CustomRequest
     rounds: tuple[tuple[Operation, ...], ...]
     outputs: tuple[tuple[int, ...], ...]
+    _input_slots: tuple | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
+    _output_slots: tuple | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
 
     def __post_init__(self):
         if not isinstance(self.topology, Topology) or not isinstance(

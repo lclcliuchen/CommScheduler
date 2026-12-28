@@ -38,7 +38,33 @@ class _Usage:
             self.saturated_rounds += 1
 
 
-def _execute(plan, state, combine, *, record_round=None, slot_refs=None):
+def _input_slots(plan):
+    cached = plan._input_slots
+    if cached is None:
+        ranks = plan.topology.ranks
+        cached = tuple(
+            tuple(
+                Slot(rank, index)
+                for index in range(plan.request.input_count(ranks, rank))
+            )
+            for rank in range(ranks)
+        )
+        object.__setattr__(plan, "_input_slots", cached)
+    return cached
+
+
+def _output_slots(plan):
+    cached = plan._output_slots
+    if cached is None:
+        cached = tuple(
+            tuple(Slot(rank, index) for index in row)
+            for rank, row in enumerate(plan.outputs)
+        )
+        object.__setattr__(plan, "_output_slots", cached)
+    return cached
+
+
+def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
     capacity = {
         (link.source, link.target): link.capacity for link in plan.topology.links
@@ -111,24 +137,10 @@ def _execute(plan, state, combine, *, record_round=None, slot_refs=None):
             record_round(index, usage, group_usage)
 
     try:
-        if slot_refs is None:
-            outputs = tuple(
-                tuple(state[Slot(rank, index)] for index in row)
-                for rank, row in enumerate(plan.outputs)
-            )
-        else:
-            outputs = tuple(
-                tuple(
-                    state[
-                        slot_refs[rank][index]
-                        if rank < len(slot_refs)
-                        and index < len(slot_refs[rank])
-                        else Slot(rank, index)
-                    ]
-                    for index in row
-                )
-                for rank, row in enumerate(plan.outputs)
-            )
+        outputs = tuple(
+            tuple(state[slot] for slot in row)
+            for row in _output_slots(plan)
+        )
     except KeyError as error:
         missing = error.args[0]
         raise ValueError(
@@ -196,21 +208,15 @@ def _combine_origins(origins):
 
 def _verified_origins(plan, *, record_round=None):
     initial = {}
-    slots = []
-    ranks = plan.topology.ranks
-    for rank in range(ranks):
-        rank_slots = []
-        for index in range(plan.request.input_count(ranks, rank)):
-            slot = Slot(rank, index)
-            rank_slots.append(slot)
+    slots = _input_slots(plan)
+    for rank_slots in slots:
+        for slot in rank_slots:
             initial[slot] = {slot: 1}
-        slots.append(rank_slots)
     outputs, stats = _execute(
         plan,
         initial,
         _combine_origins,
         record_round=record_round,
-        slot_refs=slots,
     )
     shared = _shared_expected(
         plan,
