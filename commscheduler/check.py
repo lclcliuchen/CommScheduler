@@ -64,6 +64,21 @@ def _output_slots(plan):
     return cached
 
 
+def _origin_layout(plan):
+    cached = plan._origin_layout
+    if cached is None:
+        origins, stats = _verified_origins(plan)
+        cached = (
+            tuple(
+                tuple(tuple(sorted(cell)) for cell in row)
+                for row in origins
+            ),
+            stats,
+        )
+        object.__setattr__(plan, "_origin_layout", cached)
+    return cached
+
+
 def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
     capacity = {

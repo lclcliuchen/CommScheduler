@@ -7,7 +7,7 @@ from itertools import chain
 
 from .bounds import _Work, _WorkLimit
 from .catalog import CatalogQuery
-from .check import PlanStats, _execute, _verified_origins
+from .check import PlanStats, _execute, _input_slots, _origin_layout
 from .message import (
     DEFAULT_MESSAGE_WORK_ITEMS,
     RuntimeMessageResult,
@@ -96,18 +96,16 @@ def replay_plan(
     if arithmetic is not None:
         rows = arithmetic.prepare(rows)
     initial = {
-        Slot(rank, offset // width): row[offset : offset + width]
-        for rank, row in enumerate(rows)
-        for offset in range(0, len(row), width)
+        slot: row[index * width : (index + 1) * width]
+        for rank_slots, row in zip(_input_slots(plan), rows, strict=True)
+        for index, slot in enumerate(rank_slots)
     }
-    origins, stats = _verified_origins(plan)
+    origins, stats = _origin_layout(plan)
     combine = _sum_chunks if arithmetic is None else arithmetic.sum_chunks
     values, _ = _execute(plan, initial, combine)
     return PlanReplayResult(
         tuple(tuple(chain.from_iterable(row)) for row in values),
-        _scalar_origins(
-            tuple(tuple(tuple(sorted(cell)) for cell in row) for row in origins), width
-        ),
+        _scalar_origins(origins, width),
         width,
         stats,
     )

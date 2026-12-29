@@ -301,6 +301,9 @@ class Plan:
     _output_slots: tuple | None = field(
         init=False, default=None, repr=False, compare=False
     )
+    _origin_layout: tuple | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
 
     def __post_init__(self):
         if not isinstance(self.topology, Topology) or not isinstance(
