@@ -58,11 +58,18 @@ def _charge_plan(plan, inputs, width, work):
         + width * (total_inputs + outputs + origins)
     )
     for step in plan.rounds:
+        transfers = reductions = reduction_sources = 0
         for operation in step:
             if isinstance(operation, Transfer):
-                work.charge(2 * width)
+                transfers += 1
             else:
-                work.charge(width + len(operation.sources) * (width + total_inputs))
+                reductions += 1
+                reduction_sources += len(operation.sources)
+        work.charge(
+            2 * width * transfers
+            + width * reductions
+            + reduction_sources * (width + total_inputs)
+        )
 
 
 def replay_plan(

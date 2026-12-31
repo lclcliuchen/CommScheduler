@@ -184,8 +184,9 @@ class Request:
         return self.chunks
 
 
-@dataclass(frozen=True, order=True, slots=True)
+@dataclass(frozen=True, order=True)
 class Slot:
+    __slots__ = ("rank", "index", "_hash")
     rank: int
     index: int
 
@@ -198,9 +199,13 @@ class Slot:
             raise ValueError(
                 "slot index must be an integer greater than or equal to 0"
             )
+        object.__setattr__(self, "_hash", (self.rank * 1000003) ^ self.index)
 
     def __hash__(self):
-        return (self.rank * 1000003) ^ self.index
+        return self._hash
+
+    def __reduce__(self):
+        return (Slot, (self.rank, self.index))
 
 
 @dataclass(frozen=True, slots=True)

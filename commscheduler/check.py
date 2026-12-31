@@ -82,14 +82,19 @@ def _origin_layout(plan):
 def _execute(plan, state, combine, *, record_round=None):
     ranks = plan.topology.ranks
     capacity = {
-        (link.source, link.target): link.capacity for link in plan.topology.links
+        link.source * ranks + link.target: link.capacity
+        for link in plan.topology.links
     }
-    groups_by_link = (
-        plan.topology.groups_by_link() if plan.topology.capacity_groups else None
-    )
-    group_peaks = dict.fromkeys(
-        (group.name for group in plan.topology.capacity_groups), 0
-    )
+    groups_by_link = None
+    group_peaks = {}
+    if plan.topology.capacity_groups:
+        groups_by_link = {
+            link.source * ranks + link.target: [] for link in plan.topology.links
+        }
+        for group in plan.topology.capacity_groups:
+            for source, target in group.links:
+                groups_by_link[source * ranks + target].append(group)
+        group_peaks = {group.name: 0 for group in plan.topology.capacity_groups}
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
 
@@ -109,45 +114,52 @@ def _execute(plan, state, combine, *, record_round=None):
                 )
 
             if isinstance(op, Transfer):
-                sources = (op.source,)
-                edge = (op.source.rank, target.rank)
+                source = op.source
+                edge = source.rank * ranks + target.rank
                 if edge not in capacity:
                     raise ValueError(
-                        f"round {index} uses missing link {edge[0]}->{edge[1]}"
+                        f"round {index} uses missing link {source.rank}->{target.rank}"
                     )
                 load = usage.get(edge, 0) + 1
                 if load > capacity[edge]:
                     raise ValueError(
-                        f"round {index} exceeds capacity of link {edge[0]}->{edge[1]}"
+                        f"round {index} exceeds capacity of link {source.rank}->{target.rank}"
                     )
                 usage[edge] = load
+                if load > peak_link_load:
+                    peak_link_load = load
                 if groups_by_link is not None:
                     for group in groups_by_link[edge]:
                         name = group.name
-                        load = group_usage.get(name, 0) + 1
-                        if load > group.capacity:
+                        group_load = group_usage.get(name, 0) + 1
+                        if group_load > group.capacity:
                             raise ValueError(
                                 f"round {index} exceeds shared capacity of group {name!r}"
                             )
-                        group_usage[name] = load
+                        group_usage[name] = group_load
+                        if group_load > group_peaks[name]:
+                            group_peaks[name] = group_load
                 transfers += 1
+                try:
+                    value = state[source]
+                except KeyError:
+                    raise ValueError(
+                        f"round {index} reads unavailable rank {source.rank} slot {source.index}"
+                    ) from None
+                pending[target] = value
             else:
                 sources = op.sources
                 reductions += 1
-
-            try:
-                values = [state[source] for source in sources]
-            except KeyError as error:
-                missing = error.args[0]
-                raise ValueError(
-                    f"round {index} reads unavailable rank {missing.rank} slot {missing.index}"
-                ) from None
-            pending[target] = values[0] if isinstance(op, Transfer) else combine(values)
+                try:
+                    values = [state[source] for source in sources]
+                except KeyError as error:
+                    missing = error.args[0]
+                    raise ValueError(
+                        f"round {index} reads unavailable rank {missing.rank} slot {missing.index}"
+                    ) from None
+                pending[target] = combine(values)
             slots[target.rank] += 1
         state.update(pending)
-        peak_link_load = max(peak_link_load, max(usage.values(), default=0))
-        for name, load in group_usage.items():
-            group_peaks[name] = max(group_peaks[name], load)
         if record_round is not None:
             record_round(index, usage, group_usage)
 
@@ -299,7 +311,8 @@ def _validated_capacity(plan: Plan):
 
     def record(index, usage, group_usage):
         for edge, load in usage.items():
-            links[edge].record(index, load)
+            source, target = divmod(edge, plan.topology.ranks)
+            links[(source, target)].record(index, load)
         for name, load in group_usage.items():
             groups[name].record(index, load)
 
