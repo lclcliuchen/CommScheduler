@@ -97,6 +97,9 @@ def _execute(plan, state, combine, *, record_round=None):
         group_peaks = {group.name: 0 for group in plan.topology.capacity_groups}
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
+    states = [{} for _ in range(ranks)]
+    for slot, value in state.items():
+        states[slot.rank][slot.index] = value
 
     for index, operations in enumerate(plan.rounds):
         pending = {}
@@ -108,7 +111,11 @@ def _execute(plan, state, combine, *, record_round=None):
                 raise ValueError(
                     f"round {index} targets rank {target.rank} outside the topology"
                 )
-            if target in state or target in pending:
+            target_rank = states[target.rank]
+            target_pending = pending.get(target.rank)
+            if target.index in target_rank or (
+                target_pending is not None and target.index in target_pending
+            ):
                 raise ValueError(
                     f"round {index} overwrites rank {target.rank} slot {target.index}"
                 )
@@ -141,39 +148,55 @@ def _execute(plan, state, combine, *, record_round=None):
                             group_peaks[name] = group_load
                 transfers += 1
                 try:
-                    value = state[source]
-                except KeyError:
+                    value = states[source.rank][source.index]
+                except (KeyError, IndexError):
                     raise ValueError(
                         f"round {index} reads unavailable rank {source.rank} slot {source.index}"
                     ) from None
-                pending[target] = value
+                if target_pending is None:
+                    target_pending = pending[target.rank] = {}
+                target_pending[target.index] = value
             else:
                 sources = op.sources
                 reductions += 1
                 try:
-                    values = [state[source] for source in sources]
-                except KeyError as error:
-                    missing = error.args[0]
-                    raise ValueError(
-                        f"round {index} reads unavailable rank {missing.rank} slot {missing.index}"
-                    ) from None
-                pending[target] = combine(values)
+                    values = [
+                        states[source.rank][source.index] for source in sources
+                    ]
+                except (KeyError, IndexError):
+                    for source in sources:
+                        rank_state = (
+                            states[source.rank]
+                            if source.rank < ranks
+                            else None
+                        )
+                        if rank_state is None or source.index not in rank_state:
+                            raise ValueError(
+                                f"round {index} reads unavailable rank {source.rank} slot {source.index}"
+                            ) from None
+                    raise
+                if target_pending is None:
+                    target_pending = pending[target.rank] = {}
+                target_pending[target.index] = combine(values)
             slots[target.rank] += 1
-        state.update(pending)
+        for rank, changes in pending.items():
+            states[rank].update(changes)
         if record_round is not None:
             record_round(index, usage, group_usage)
 
-    try:
-        outputs = tuple(
-            tuple(state[slot] for slot in row)
-            for row in _output_slots(plan)
-        )
-    except KeyError as error:
-        missing = error.args[0]
-        raise ValueError(
-            f"rank {missing.rank} output refers to unavailable slot {missing.index}"
-        ) from None
-    return outputs, PlanStats(
+    outputs = []
+    for rank, row in enumerate(plan.outputs):
+        rank_state = states[rank]
+        values = []
+        for index in row:
+            try:
+                values.append(rank_state[index])
+            except KeyError:
+                raise ValueError(
+                    f"rank {rank} output refers to unavailable slot {index}"
+                ) from None
+        outputs.append(tuple(values))
+    return tuple(outputs), PlanStats(
         ranks,
         len(plan.rounds),
         transfers,
