@@ -82,10 +82,7 @@ def _sum_chunks(chunks):
 
 def _scalar_origins(chunk_origins, width):
     if width == 1:
-        return tuple(
-            tuple(tuple(chunk) for chunk in row)
-            for row in chunk_origins
-        )
+        return chunk_origins
     return tuple(
         tuple(
             tuple(Slot(source.rank, source.index * width + lane) for source in chunk)

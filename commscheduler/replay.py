@@ -41,30 +41,38 @@ class RuntimeReplayComparison:
 
 
 def _charge_plan(plan, inputs, width, work):
-    ranks = plan.topology.ranks
-    request = plan.request
-    outputs = sum(map(len, plan.outputs))
+    profile = plan._charge_profile
+    if profile is None:
+        ranks = plan.topology.ranks
+        request = plan.request
+        outputs = sum(map(len, plan.outputs))
+        if isinstance(request, CustomRequest):
+            origins = sum(len(cell) for row in request.output_sources for cell in row)
+        elif request.collective in (Collective.ALLREDUCE, Collective.REDUCE_SCATTER):
+            origins = outputs * ranks
+        else:
+            origins = outputs
+        base = (
+            len(plan.topology.links)
+            + sum(len(group.links) for group in plan.topology.capacity_groups)
+            + len(plan.rounds)
+        )
+        steps = []
+        for step in plan.rounds:
+            transfers = reductions = reduction_sources = 0
+            for operation in step:
+                if isinstance(operation, Transfer):
+                    transfers += 1
+                else:
+                    reductions += 1
+                    reduction_sources += len(operation.sources)
+            steps.append((transfers, reductions, reduction_sources))
+        profile = (base, outputs, origins, tuple(steps))
+        object.__setattr__(plan, "_charge_profile", profile)
+    base, outputs, origins, steps = profile
     total_inputs = sum(inputs)
-    if isinstance(request, CustomRequest):
-        origins = sum(len(cell) for row in request.output_sources for cell in row)
-    elif request.collective in (Collective.ALLREDUCE, Collective.REDUCE_SCATTER):
-        origins = outputs * ranks
-    else:
-        origins = outputs
-    work.charge(
-        len(plan.topology.links)
-        + sum(len(group.links) for group in plan.topology.capacity_groups)
-        + len(plan.rounds)
-        + width * (total_inputs + outputs + origins)
-    )
-    for step in plan.rounds:
-        transfers = reductions = reduction_sources = 0
-        for operation in step:
-            if isinstance(operation, Transfer):
-                transfers += 1
-            else:
-                reductions += 1
-                reduction_sources += len(operation.sources)
+    work.charge(base + width * (total_inputs + outputs + origins))
+    for transfers, reductions, reduction_sources in steps:
         work.charge(
             2 * width * transfers
             + width * reductions
