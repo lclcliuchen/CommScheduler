@@ -79,67 +79,125 @@ def _origin_layout(plan):
     return cached
 
 
-def _execute(plan, state, combine, *, record_round=None):
+def _execution_layout(plan):
+    cached = plan._execution_layout
+    if cached is not None:
+        return cached
     ranks = plan.topology.ranks
     capacity = {
         link.source * ranks + link.target: link.capacity
         for link in plan.topology.links
     }
-    groups_by_link = None
-    group_peaks = {}
+    groups_by_link = {}
     if plan.topology.capacity_groups:
-        groups_by_link = {
-            link.source * ranks + link.target: [] for link in plan.topology.links
-        }
+        for link in plan.topology.links:
+            groups_by_link[link.source * ranks + link.target] = []
         for group in plan.topology.capacity_groups:
             for source, target in group.links:
-                groups_by_link[source * ranks + target].append(group)
-        group_peaks = {group.name: 0 for group in plan.topology.capacity_groups}
+                groups_by_link[source * ranks + target].append(
+                    (group.name, group.capacity)
+                )
+        groups_by_link = {
+            edge: tuple(groups) for edge, groups in groups_by_link.items()
+        }
+    rounds = []
+    for operations in plan.rounds:
+        compiled = []
+        for operation in operations:
+            target = operation.target
+            if isinstance(operation, Transfer):
+                source = operation.source
+                edge = source.rank * ranks + target.rank
+                compiled.append(
+                    (
+                        0,
+                        target.rank,
+                        target.index,
+                        source.rank,
+                        source.index,
+                        edge,
+                        capacity.get(edge),
+                        groups_by_link.get(edge, ()),
+                    )
+                )
+            else:
+                compiled.append(
+                    (
+                        1,
+                        target.rank,
+                        target.index,
+                        tuple(
+                            (source.rank, source.index)
+                            for source in operation.sources
+                        ),
+                    )
+                )
+        rounds.append(tuple(compiled))
+    cached = (
+        tuple(rounds),
+        tuple(group.name for group in plan.topology.capacity_groups),
+    )
+    object.__setattr__(plan, "_execution_layout", cached)
+    return cached
+
+
+def _execute(plan, state, combine, *, record_round=None):
+    ranks = plan.topology.ranks
+    rounds, group_names = _execution_layout(plan)
+    group_peaks = dict.fromkeys(group_names, 0)
     transfers = reductions = peak_link_load = 0
     slots = [plan.request.input_count(ranks, rank) for rank in range(ranks)]
     states = [{} for _ in range(ranks)]
     for slot, value in state.items():
         states[slot.rank][slot.index] = value
 
-    for index, operations in enumerate(plan.rounds):
+    for index, operations in enumerate(rounds):
         pending = {}
         usage = {}
         group_usage = {}
-        for op in operations:
-            target = op.target
-            if target.rank >= ranks:
+        for operation in operations:
+            target_rank = operation[1]
+            target_index = operation[2]
+            if target_rank >= ranks:
                 raise ValueError(
-                    f"round {index} targets rank {target.rank} outside the topology"
+                    f"round {index} targets rank {target_rank} outside the topology"
                 )
-            target_rank = states[target.rank]
-            target_pending = pending.get(target.rank)
-            if target.index in target_rank or (
-                target_pending is not None and target.index in target_pending
+            target_state = states[target_rank]
+            target_pending = pending.get(target_rank)
+            if target_index in target_state or (
+                target_pending is not None and target_index in target_pending
             ):
                 raise ValueError(
-                    f"round {index} overwrites rank {target.rank} slot {target.index}"
+                    f"round {index} overwrites rank {target_rank} slot {target_index}"
                 )
 
-            if isinstance(op, Transfer):
-                source = op.source
-                edge = source.rank * ranks + target.rank
-                if edge not in capacity:
+            if operation[0] == 0:
+                (
+                    _,
+                    _,
+                    _,
+                    source_rank,
+                    source_index,
+                    edge,
+                    limit,
+                    groups,
+                ) = operation
+                if limit is None:
                     raise ValueError(
-                        f"round {index} uses missing link {source.rank}->{target.rank}"
+                        f"round {index} uses missing link {source_rank}->{target_rank}"
                     )
                 load = usage.get(edge, 0) + 1
-                if load > capacity[edge]:
+                if load > limit:
                     raise ValueError(
-                        f"round {index} exceeds capacity of link {source.rank}->{target.rank}"
+                        f"round {index} exceeds capacity of link {source_rank}->{target_rank}"
                     )
                 usage[edge] = load
                 if load > peak_link_load:
                     peak_link_load = load
-                if groups_by_link is not None:
-                    for group in groups_by_link[edge]:
-                        name = group.name
+                if groups:
+                    for name, capacity in groups:
                         group_load = group_usage.get(name, 0) + 1
-                        if group_load > group.capacity:
+                        if group_load > capacity:
                             raise ValueError(
                                 f"round {index} exceeds shared capacity of group {name!r}"
                             )
@@ -148,37 +206,36 @@ def _execute(plan, state, combine, *, record_round=None):
                             group_peaks[name] = group_load
                 transfers += 1
                 try:
-                    value = states[source.rank][source.index]
+                    value = states[source_rank][source_index]
                 except (KeyError, IndexError):
                     raise ValueError(
-                        f"round {index} reads unavailable rank {source.rank} slot {source.index}"
+                        f"round {index} reads unavailable rank {source_rank} slot {source_index}"
                     ) from None
                 if target_pending is None:
-                    target_pending = pending[target.rank] = {}
-                target_pending[target.index] = value
+                    target_pending = pending[target_rank] = {}
+                target_pending[target_index] = value
             else:
-                sources = op.sources
+                _, _, _, sources = operation
                 reductions += 1
                 try:
                     values = [
-                        states[source.rank][source.index] for source in sources
+                        states[source_rank][source_index]
+                        for source_rank, source_index in sources
                     ]
                 except (KeyError, IndexError):
-                    for source in sources:
-                        rank_state = (
-                            states[source.rank]
-                            if source.rank < ranks
-                            else None
-                        )
-                        if rank_state is None or source.index not in rank_state:
+                    for source_rank, source_index in sources:
+                        if (
+                            source_rank >= ranks
+                            or source_index not in states[source_rank]
+                        ):
                             raise ValueError(
-                                f"round {index} reads unavailable rank {source.rank} slot {source.index}"
+                                f"round {index} reads unavailable rank {source_rank} slot {source_index}"
                             ) from None
                     raise
                 if target_pending is None:
-                    target_pending = pending[target.rank] = {}
-                target_pending[target.index] = combine(values)
-            slots[target.rank] += 1
+                    target_pending = pending[target_rank] = {}
+                target_pending[target_index] = combine(values)
+            slots[target_rank] += 1
         for rank, changes in pending.items():
             states[rank].update(changes)
         if record_round is not None:

@@ -312,6 +312,9 @@ class Plan:
     _charge_profile: tuple | None = field(
         init=False, default=None, repr=False, compare=False
     )
+    _execution_layout: tuple | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
 
     def __post_init__(self):
         if not isinstance(self.topology, Topology) or not isinstance(
